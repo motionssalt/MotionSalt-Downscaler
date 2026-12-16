@@ -1,0 +1,84 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 60 items
+
+tests/test_actions_pipeline.py F..........................               [ 45%]
+tests/test_media_and_subtitles.py ...                                    [ 50%]
+tests/test_release_flow.py .........                                     [ 65%]
+tests/test_storage.py .....................                              [100%]
+
+=================================== FAILURES ===================================
+_________________________ test_download_encode_upload __________________________
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_download_encode_upload0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f4edf371340>
+
+    def test_download_encode_upload(tmp_path, monkeypatch):
+        src = tmp_path / "in.mp4"
+        _make_sample_mp4(src, with_sub=True, duration=2.0, size="640x480")
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(tmp_path))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setenv("MSD_ALLOW_PRIVATE", "1")
+        events, uploaded = [], []
+    
+        def upload(f):
+            shutil.copy(f, tmp_path / f.name)
+            uploaded.append(f.name)
+    
+        url = f"http://127.0.0.1:{server.server_port}/"
+        try:
+            failed = pipeline.process(
+                {"sources": [url + src.name, url + "missing.mp4"], "height": 360, "package": "zip"},
+                tmp_path / "work",
+                pipeline.Events("t", lambda e: events.append(e[-1])),
+                upload,
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+    
+        done = next(e for e in events if e["file"] == "file1-1" and e["stage"] == "done")
+>       assert failed == ["file2"] and uploaded == ["file1-1.mkv", "outputs.zip"]
+E       AssertionError: assert (['file2'] == ['file2']
+E         
+E         Full diff: (-: missing in left side, +: extra in left side)
+E           [
+E               'file2',
+E           ] and ['file1-1.mkv'] == ['file1-1.mkv', 'outputs.zip']
+E         
+E         Right contains one more item: 'outputs.zip'
+E         
+E         Full diff: (-: missing in left side, +: extra in left side)
+E           [
+E               'file1-1.mkv',
+E         -     'outputs.zip',
+E           ])
+
+tests/test_actions_pipeline.py:75: AssertionError
+----------------------------- Captured stdout call -----------------------------
+file1-1: df free=89491MiB used=58210MiB total=147718MiB
+----------------------------- Captured stderr call -----------------------------
+127.0.0.1 - - [16/Dec/2026 17:29:07] "GET /in.mp4 HTTP/1.1" 200 -
+127.0.0.1 - - [16/Dec/2026 17:29:07] code 404, message File not found
+127.0.0.1 - - [16/Dec/2026 17:29:07] "GET /missing.mp4 HTTP/1.1" 404 -
+=========================== short test summary info ============================
+FAILED tests/test_actions_pipeline.py::test_download_encode_upload - AssertionError: assert (['file2'] == ['file2']
+  
+  Full diff: (-: missing in left side, +: extra in left side)
+    [
+        'file2',
+    ] and ['file1-1.mkv'] == ['file1-1.mkv', 'outputs.zip']
+  
+  Right contains one more item: 'outputs.zip'
+  
+  Full diff: (-: missing in left side, +: extra in left side)
+    [
+        'file1-1.mkv',
+  -     'outputs.zip',
+    ])
+========================= 1 failed, 59 passed in 6.46s =========================
