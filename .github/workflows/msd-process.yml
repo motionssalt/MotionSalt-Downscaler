@@ -1,55 +1,109 @@
 name: msd-process
 run-name: msd-${{ inputs.job_id }}
+
 on:
   workflow_dispatch:
     inputs:
-      job_id: {description: Job id, required: true, type: string}
-permissions: {contents: read}
-concurrency: {group: "msd-${{ inputs.job_id }}", cancel-in-progress: false}
+      job_id:
+        description: Opaque job identifier
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "msd-${{ inputs.job_id }}"
+  cancel-in-progress: false
+
 jobs:
-  preflight:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+  process:
+    runs-on: ${{ vars.MSD_RUNNER_LABEL || 'ubuntu-24.04' }}
+    timeout-minutes: 355
     steps:
-      - name: Verify dispatch and deployment configuration
+      - name: Validate dispatch and private storage
         env:
           JOB_ID: ${{ inputs.job_id }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          RUNNER_READY: ${{ vars.MSD_PROCESS_RUNNER_READY }}
           GH_TOKEN: ${{ secrets.MSD_STORE_TOKEN }}
+          STORE_REPO: ${{ github.repository_owner }}/motionsalt-download-runner
         run: |
+          set -euo pipefail
           [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || {
             echo '::error::Dispatch must target the default branch.'; exit 1; }
           [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || {
             echo '::error::Invalid job identifier.'; exit 1; }
-          status=0
-          [[ -n "$GH_TOKEN" ]] || { echo '::error::MSD_STORE_TOKEN is not configured.'; status=1; }
-          [[ "$RUNNER_READY" == 'true' ]] || { echo '::error::Dedicated processing runner is not configured.'; status=1; }
-          exit "$status"
-        # Use the event's default branch rather than assuming a repository name or branch.
-      - name: Verify private storage access
-        env:
-          GH_TOKEN: ${{ secrets.MSD_STORE_TOKEN }}
-          STORE_REPO: ${{ github.repository_owner }}/motionsalt-download-runner
-        run: |
-          [[ "$(gh api "repos/$STORE_REPO" --jq .private 2>/dev/null)" == true ]] || {
+          [[ -n "$GH_TOKEN" ]] || {
+            echo '::error::MSD_STORE_TOKEN is not configured.'; exit 1; }
+          [[ "$(gh api "repos/$STORE_REPO" --jq .private 2>/dev/null || true)" == "true" ]] || {
             echo '::error::Cannot verify private storage repository.'; exit 1; }
-  process:
-    needs: preflight
-    runs-on: [self-hosted, linux, msd-media]
-    timeout-minutes: 355
-    steps:
+          echo "preflight ok"
+
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: |
-          for tool in ffmpeg ffprobe aria2c gh; do command -v "$tool" || exit 1; done
-          python -m pip install -q urllib3 faster-whisper 'av>=11,<17'
-      - env:
+
+      - name: Free scratch space on hosted runner if low
+        if: ${{ vars.MSD_RUNNER_LABEL == '' }}
+        run: |
+          avail_gb=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          if [ "${avail_gb:-0}" -lt 25 ]; then
+            sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift 2>/dev/null || true
+          fi
+          echo "scratch ready"
+
+      - name: Ensure media tools installed
+        run: |
+          set -euo pipefail
+          missing=()
+          for tool in ffmpeg ffprobe aria2c gh; do
+            command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            pkgs=()
+            for t in "${missing[@]}"; do
+              case "$t" in
+                ffmpeg|ffprobe) pkgs+=(ffmpeg) ;;
+                aria2c) pkgs+=(aria2) ;;
+                gh) pkgs+=(gh) ;;
+              esac
+            done
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -qq
+            sudo apt-get install -y -qq "${pkgs[@]}" >/dev/null
+          fi
+          python -m pip install -q urllib3
+
+      - name: Check optional subtitle dependency
+        id: subcheck
+        env:
           GH_TOKEN: ${{ secrets.MSD_STORE_TOKEN }}
           STORE_REPO: ${{ github.repository_owner }}/motionsalt-download-runner
           JOB_ID: ${{ inputs.job_id }}
+        run: |
+          set -euo pipefail
+          need="$(gh api "repos/$STORE_REPO/contents/jobs/$JOB_ID.json" -H "Accept: application/vnd.github.raw+json" \
+            | python -c "import json,sys; j=json.load(sys.stdin); print('true' if j.get('subtitles') in ('srt','embed') and j.get('action','process')=='process' else 'false')" 2>/dev/null || echo 'false')"
+          echo "need_whisper=$need" >> "$GITHUB_OUTPUT"
+
+      - name: Install AI subtitle engine (when requested)
+        if: steps.subcheck.outputs.need_whisper == 'true'
+        run: |
+          python -c "import faster_whisper" 2>/dev/null || python -m pip install -q faster-whisper 'av>=11,<17'
+
+      - name: Run private media pipeline
+        env:
+          GH_TOKEN: ${{ secrets.MSD_STORE_TOKEN }}
+          STORE_REPO: ${{ github.repository_owner }}/motionsalt-download-runner
+          PROCESS_REPO: ${{ github.repository }}
+          PROCESS_REF: ${{ github.event.repository.default_branch }}
+          MSD_SOFT_LIMIT_SECONDS: '19200'
+          JOB_ID: ${{ inputs.job_id }}
         run: python actions/pipeline.py "$JOB_ID"
+
+      - name: Clean temporary scratch files
+        if: always()
+        run: rm -rf "${RUNNER_TEMP:-/tmp}"/msd-* 2>/dev/null || true

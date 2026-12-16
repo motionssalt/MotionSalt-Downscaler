@@ -1,121 +1,726 @@
 """Download -> encode -> publish to a PRIVATE repo release. Public logs never see names or URLs."""
-import hashlib, json, os, queue, re, subprocess, sys, tempfile, threading, time, uuid, zipfile
+from __future__ import annotations
+
+import base64
 from collections import deque
-from pathlib import Path
-from urllib.parse import urlsplit
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
+from html.parser import HTMLParser
 from io import StringIO
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
+import uuid
+import zipfile
 
 JOB_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+ASSET_NAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 MEDIA_DEMUXERS = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,mpegts,mpeg,flv,ogg,asf"
 MEDIA_INPUT = ("-protocol_whitelist", "file,pipe", "-format_whitelist", MEDIA_DEMUXERS)
+VIDEO_EXTS = {".mkv", ".mp4", ".webm", ".avi", ".mov", ".m4v", ".mpeg", ".mpg", ".ts", ".flv", ".wmv", ".ogv"}
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-from msd.media import direct_response, drive_link
+from msd.media import direct_response, drive_link, looks_like_html
 
-MODES = {"visually_lossless": ("20", "slow"), "balanced": ("25", "medium"), "lossless": (None, "medium")}
-LIMIT = 2 * 1024**3  # GitHub release asset must be smaller than this
+MODES = {
+    "visually_lossless": ("20", "medium"),
+    "balanced": ("25", "medium"),
+    "lossless": (None, "medium"),
+}
+PRESETS = {"ultrafast", "fast", "medium", "slow"}
+AUDIO_MODES = {"copy", "aac", "opus"}
+SUB_KEEP_MODES = {"all", "none"}
+CONTAINERS = {"mkv", "mp4"}
+SUB_MODELS = {"tiny", "base", "small", "medium", "large-v3"}
+LIMIT = 2 * 1024**3  # GitHub release asset must be strictly smaller than 2 GiB.
+MAX_TORRENT_BYTES = 5 * 1024 * 1024
+MAX_CONTINUATIONS = 20
+DEFAULT_SOFT_LIMIT_S = 320 * 60  # 5h20m soft limit inside 355m workflow timeout (360m hard limit).
+PROGRESS_INTERVAL_S = 8.0
 
-def run(cmd, *, timeout=None):
-    # Media tools must not inherit the private storage credential or runner secrets.
-    env = None if cmd[0] == "gh" else {"PATH": os.defpath, "LANG": "C.UTF-8"}
-    p = subprocess.run(cmd, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=timeout)
+_GH_TOKEN: str | None = None
+_ENCODER_CACHE: str | None = None
+_ENCODER_LOCK = threading.Lock()
+
+
+def _safe_media_env() -> dict[str, str]:
+    """Minimal environment for media/download subprocesses with zero GitHub credentials."""
+    path = os.environ.get("PATH") or os.defpath
+    if "/usr/local/bin" not in path.split(os.pathsep):
+        path = f"/usr/local/bin{os.pathsep}{path}"
+    env = {"PATH": path, "LANG": "C.UTF-8"}
+    for key in ("HOME", "TMPDIR", "TEMP", "TMP", "RUNNER_TEMP", "LD_LIBRARY_PATH", "XDG_CACHE_HOME"):
+        val = os.environ.get(key)
+        if val:
+            env[key] = val
+    return env
+
+
+def _gh_env() -> dict[str, str]:
+    """Environment for `gh` CLI calls only."""
+    env = _safe_media_env()
+    token = _GH_TOKEN or os.environ.get("GH_TOKEN") or ""
+    if token:
+        env["GH_TOKEN"] = token
+    return env
+
+
+def run(cmd, *, timeout=None, binary=False, stdin_bytes=None):
+    env = _gh_env() if cmd[0] == "gh" else _safe_media_env()
+    p = subprocess.run(
+        cmd,
+        input=stdin_bytes if binary else (stdin_bytes.decode("utf-8") if stdin_bytes else None),
+        capture_output=True,
+        text=not binary,
+        env=env,
+        stdin=None if stdin_bytes is not None else subprocess.DEVNULL,
+        timeout=timeout,
+    )
     if p.returncode:
         raise RuntimeError(f"{cmd[0]} failed (exit {p.returncode})")
     return p.stdout
 
 
-def validate_job(job):
+# ---------------------------------------------------------------------------
+# Pure-Python bencode decoder for .torrent inspection (no external dependency)
+# ---------------------------------------------------------------------------
+
+def _bdecode_at(buf: bytes, idx: int):
+    if idx >= len(buf):
+        raise ValueError("unexpected end of bencode")
+    tag = buf[idx:idx + 1]
+    if tag == b"i":
+        end = buf.index(b"e", idx + 1)
+        return int(buf[idx + 1:end]), end + 1
+    if tag == b"l":
+        idx += 1
+        out = []
+        while buf[idx:idx + 1] != b"e":
+            val, idx = _bdecode_at(buf, idx)
+            out.append(val)
+        return out, idx + 1
+    if tag == b"d":
+        idx += 1
+        out = {}
+        while buf[idx:idx + 1] != b"e":
+            key, idx = _bdecode_at(buf, idx)
+            if not isinstance(key, bytes):
+                raise ValueError("bencode dict key must be bytes")
+            val, idx = _bdecode_at(buf, idx)
+            out[key] = val
+        return out, idx + 1
+    if b"0" <= tag <= b"9":
+        colon = buf.index(b":", idx)
+        length = int(buf[idx:colon])
+        if length < 0 or colon + 1 + length > len(buf):
+            raise ValueError("invalid bencode byte length")
+        start = colon + 1
+        return buf[start:start + length], start + length
+    raise ValueError("invalid bencode token")
+
+
+def _safe_decode_utf8(raw: bytes | str) -> str:
+    if isinstance(raw, str):
+        return raw
+    return raw.decode("utf-8", errors="replace")
+
+
+def parse_torrent_bytes(data: bytes) -> dict:
+    """Return torrent name and 1-based file list matching aria2c --select-file indices."""
+    root, _ = _bdecode_at(data, 0)
+    if not isinstance(root, dict) or b"info" not in root or not isinstance(root[b"info"], dict):
+        raise ValueError("invalid torrent metadata")
+    info = root[b"info"]
+    name = _safe_decode_utf8(info.get(b"name.utf-8") or info.get(b"name") or b"torrent").strip() or "torrent"
+    files = []
+    if b"files" in info and isinstance(info[b"files"], list):
+        for idx, entry in enumerate(info[b"files"], start=1):
+            if not isinstance(entry, dict):
+                continue
+            parts = entry.get(b"path.utf-8") or entry.get(b"path") or []
+            if not isinstance(parts, list) or not parts:
+                continue
+            rel = "/".join(_safe_decode_utf8(p).replace("\\", "/") for p in parts)
+            size = int(entry.get(b"length") or 0)
+            leaf = rel.rsplit("/", 1)[-1]
+            ext = Path(leaf).suffix.lower()
+            files.append({
+                "index": idx,
+                "name": leaf,
+                "path": rel,
+                "size": max(0, size),
+                "is_video": ext in VIDEO_EXTS,
+            })
+    else:
+        size = int(info.get(b"length") or 0)
+        ext = Path(name).suffix.lower()
+        files.append({
+            "index": 1,
+            "name": name,
+            "path": name,
+            "size": max(0, size),
+            "is_video": ext in VIDEO_EXTS,
+        })
+    return {"name": name, "files": files}
+
+
+def normalize_select_files(raw) -> list[int] | None:
+    """Parse select_files from list[int] or string like '1,3-5' into sorted 1-based ints."""
+    if raw is None or raw == "":
+        return None
+    indices: set[int] = set()
+    if isinstance(raw, list):
+        for item in raw:
+            if type(item) is not int or item < 1 or item > 100_000:
+                raise ValueError("invalid select_files entry")
+            indices.add(item)
+    elif isinstance(raw, str):
+        for part in raw.split(","):
+            token = part.strip()
+            if not token:
+                continue
+            if "-" in token:
+                a_s, _, b_s = token.partition("-")
+                if not a_s.strip().isdigit() or not b_s.strip().isdigit():
+                    raise ValueError("invalid select_files range")
+                a, b = int(a_s.strip()), int(b_s.strip())
+                if a < 1 or b < a or (b - a) > 10_000 or b > 100_000:
+                    raise ValueError("invalid select_files range")
+                indices.update(range(a, b + 1))
+            elif token.isdigit():
+                val = int(token)
+                if val < 1 or val > 100_000:
+                    raise ValueError("invalid select_files entry")
+                indices.add(val)
+            else:
+                raise ValueError("invalid select_files token")
+    else:
+        raise ValueError("invalid select_files type")
+    return sorted(indices) or None
+
+
+def _validate_url_or_magnet(source: str) -> str:
+    if not isinstance(source, str) or not source or len(source) > 16384 or any(ord(c) < 32 for c in source):
+        raise ValueError("invalid source")
+    url = urlsplit(source)
+    if (url.scheme in ("http", "https") and url.hostname) or (url.scheme == "magnet" and url.query):
+        return source
+    raise ValueError("unsupported source scheme")
+
+
+def normalize_source(entry, job_id: str | None = None) -> dict:
+    """Normalize a source entry (str or dict) into a canonical validated dict."""
+    if isinstance(entry, str):
+        return {"url": _validate_url_or_magnet(entry)}
+    if not isinstance(entry, dict):
+        raise ValueError("invalid source object")
+    out: dict = {}
+    if "url" in entry and entry["url"] is not None:
+        out["url"] = _validate_url_or_magnet(entry["url"])
+    elif "torrent_path" in entry and entry["torrent_path"] is not None:
+        tp = entry["torrent_path"]
+        if not isinstance(tp, str) or not tp.startswith("jobs/") or ".." in tp.split("/") or not tp.endswith(".torrent") or len(tp) > 256:
+            raise ValueError("invalid torrent_path")
+        if not re.fullmatch(r"jobs/[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,128}\.torrent", tp):
+            raise ValueError("invalid torrent_path")
+        if job_id is not None and not tp.startswith(f"jobs/{job_id}/"):
+            raise ValueError("torrent_path must belong to this job")
+        out["torrent_path"] = tp
+    elif "torrent_release_tag" in entry and "torrent_asset" in entry:
+        tag = entry["torrent_release_tag"]
+        asset = entry["torrent_asset"]
+        if not isinstance(tag, str) or not re.fullmatch(r"job-[A-Za-z0-9_-]{1,64}", tag):
+            raise ValueError("invalid torrent_release_tag")
+        if not isinstance(asset, str) or not ASSET_NAME_RE.fullmatch(asset) or not asset.endswith(".torrent"):
+            raise ValueError("invalid torrent_asset")
+        out["torrent_release_tag"] = tag
+        out["torrent_asset"] = asset
+    else:
+        raise ValueError("source requires url or torrent reference")
+    if "select_files" in entry and entry["select_files"] is not None:
+        sel = normalize_select_files(entry["select_files"])
+        if sel:
+            out["select_files"] = sel
+    if "name" in entry and isinstance(entry["name"], str) and entry["name"].strip():
+        out["name"] = _sanitize_display_name(entry["name"])
+    return out
+
+
+def _sanitize_display_name(name: str) -> str:
+    clean = os.path.basename(name.replace("\\", "/")).strip()
+    clean = re.sub(r"[\x00-\x1f\x7f<>:\"|?*]+", "_", clean)
+    return clean[:200] or "video"
+
+
+def validate_job(job, *, job_id: str | None = None):
     if not isinstance(job, dict):
         raise ValueError("job must be an object")
+    action = job.get("action", "process")
+    if action not in ("process", "inspect"):
+        raise ValueError("invalid action")
     sources = job.get("sources")
     if not isinstance(sources, list) or not 1 <= len(sources) <= 32:
         raise ValueError("job requires 1–32 sources")
     for source in sources:
-        if not isinstance(source, str) or not source or len(source) > 16384 or any(ord(c) < 32 for c in source):
-            raise ValueError("invalid source")
-        url = urlsplit(source)
-        if not ((url.scheme in ("http", "https") and url.hostname) or (url.scheme == "magnet" and url.query)):
-            raise ValueError("unsupported source scheme")
+        normalize_source(source, job_id=job_id)
     if job.get("mode", "visually_lossless") not in MODES:
         raise ValueError("invalid compression mode")
+    if job.get("preset") is not None and job.get("preset") not in PRESETS:
+        raise ValueError("invalid encoder preset")
     height = job.get("height")
     if height is not None and (type(height) is not int or not 144 <= height <= 2160 or height % 2):
         raise ValueError("invalid output height")
     if job.get("subtitles") not in (None, "srt", "embed"):
         raise ValueError("invalid subtitle mode")
+    if job.get("subtitles_when", "all") not in ("all", "missing_only"):
+        raise ValueError("invalid subtitles_when mode")
+    if job.get("model") is not None and job.get("model") not in SUB_MODELS:
+        raise ValueError("invalid subtitle model")
+    lang = job.get("language")
+    if lang is not None and (not isinstance(lang, str) or not re.fullmatch(r"[A-Za-z-]{2,12}", lang)):
+        raise ValueError("invalid subtitle language")
+    if job.get("audio_mode", "copy") not in AUDIO_MODES:
+        raise ValueError("invalid audio_mode")
+    if job.get("subtitle_keep", "all") not in SUB_KEEP_MODES:
+        raise ValueError("invalid subtitle_keep")
+    if job.get("container", "mkv") not in CONTAINERS:
+        raise ValueError("invalid container")
     if job.get("package") not in (None, "zip"):
         raise ValueError("invalid packaging mode")
+    if job.get("allow_gpu") is not None and type(job.get("allow_gpu")) is not bool:
+        raise ValueError("invalid allow_gpu")
     return job
 
-def encode_cmd(src, dst, mode, height, src_height, video_index=0, subtitles=()):
-    crf, preset = MODES[mode]
-    cmd = ["ffmpeg", "-nostdin", "-y", "-v", "error", *MEDIA_INPUT, "-i", str(src), "-map", "0", "-c", "copy",
-           f"-c:v:{video_index}", "libx265", f"-preset:v:{video_index}", preset]
-    cmd += [f"-x265-params:v:{video_index}", "lossless=1"] if crf is None else [f"-crf:v:{video_index}", crf]
+
+# ---------------------------------------------------------------------------
+# Hardware encoder detection (CPU libx265 unless a real GPU actually works)
+# ---------------------------------------------------------------------------
+
+def detect_encoder(*, allow_gpu: bool = True, force_cpu: bool = False) -> str:
+    global _ENCODER_CACHE
+    if force_cpu or not allow_gpu:
+        return "libx265"
+    with _ENCODER_LOCK:
+        if _ENCODER_CACHE is not None:
+            return _ENCODER_CACHE
+        chosen = "libx265"
+        try:
+            env = _safe_media_env()
+            smi = subprocess.run(["nvidia-smi"], capture_output=True, env=env, stdin=subprocess.DEVNULL, timeout=5)
+            if smi.returncode == 0:
+                probe = subprocess.run(
+                    ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-f", "lavfi",
+                     "-i", "color=black:s=64x64:d=0.1", "-c:v", "hevc_nvenc", "-f", "null", "-"],
+                    capture_output=True, env=env, stdin=subprocess.DEVNULL, timeout=15,
+                )
+                if probe.returncode == 0:
+                    chosen = "hevc_nvenc"
+        except Exception:
+            chosen = "libx265"
+        _ENCODER_CACHE = chosen
+        return chosen
+
+
+def encode_cmd(
+    src,
+    dst,
+    mode,
+    height,
+    src_height,
+    video_index=0,
+    subtitles=(),
+    *,
+    encoder="libx265",
+    preset=None,
+    audio_mode="copy",
+    subtitle_keep="all",
+    container="mkv",
+):
+    crf, default_preset = MODES[mode]
+    eff_preset = preset or default_preset
+    cmd = ["ffmpeg", "-nostdin", "-y", "-v", "error", *MEDIA_INPUT, "-i", str(src)]
+    if container == "mp4":
+        cmd += ["-map", f"0:v:{video_index}", "-map", "0:a?"]
+        mapped_subs = 0
+        if subtitle_keep == "all":
+            for idx, codec in enumerate(subtitles):
+                if (codec or "").lower() in ("srt", "subrip", "ass", "ssa", "webvtt", "mov_text", "tx3g"):
+                    cmd += ["-map", f"0:s:{idx}"]
+                    mapped_subs += 1
+        cmd += ["-dn", "-c", "copy"]
+        if mapped_subs:
+            cmd += ["-c:s", "mov_text"]
+        v_out_idx = 0
+    else:
+        cmd += ["-map", "0", "-map", "-0:d?", "-dn"]
+        if subtitle_keep == "none":
+            cmd += ["-map", "-0:s?"]
+        cmd += ["-c", "copy"]
+        if subtitle_keep == "all":
+            for index, codec in enumerate(subtitles):
+                if (codec or "").lower() in ("mov_text", "tx3g"):
+                    cmd += [f"-c:s:{index}", "srt"]
+        v_out_idx = video_index
+
+    if audio_mode == "aac":
+        cmd += ["-c:a", "aac", "-b:a", "192k"]
+    elif audio_mode == "opus":
+        cmd += ["-c:a", "libopus", "-b:a", "128k"]
+
+    if encoder == "hevc_nvenc":
+        nv_preset = {"ultrafast": "p1", "fast": "p3", "medium": "p5", "slow": "p6"}.get(eff_preset, "p5")
+        cmd += [f"-c:v:{v_out_idx}", "hevc_nvenc", f"-preset:v:{v_out_idx}", nv_preset]
+        if crf is None:
+            cmd += [f"-tune:v:{v_out_idx}", "lossless"]
+        else:
+            cmd += [f"-rc:v:{v_out_idx}", "vbr", f"-cq:v:{v_out_idx}", crf, f"-b:v:{v_out_idx}", "0"]
+    else:
+        cmd += [f"-c:v:{v_out_idx}", "libx265", f"-preset:v:{v_out_idx}", eff_preset,
+                f"-tag:v:{v_out_idx}", "hvc1"] if container == "mp4" else [
+                f"-c:v:{v_out_idx}", "libx265", f"-preset:v:{v_out_idx}", eff_preset]
+        if crf is None:
+            cmd += [f"-x265-params:v:{v_out_idx}", "lossless=1"]
+        else:
+            cmd += [f"-crf:v:{v_out_idx}", crf]
+
     if height and height < src_height:  # never upscale
-        cmd += [f"-filter:v:{video_index}", f"scale=-2:{height}"]
-    for index, codec in enumerate(subtitles):
-        if codec == "mov_text":  # MP4 text subtitles cannot be copied into Matroska.
-            cmd += [f"-c:s:{index}", "srt"]
+        cmd += [f"-filter:v:{v_out_idx}", f"scale=-2:{height}"]
+    if container == "mp4":
+        cmd += ["-movflags", "+faststart"]
     return cmd + [str(dst)]
 
+
 class Events:
-    def __init__(self, job_id, publish):
-        self.job_id, self.publish, self.items, self.lock = job_id, publish, deque(maxlen=200), threading.Lock()
+    def __init__(self, job_id, publish, initial=None):
+        self.job_id = job_id
+        self.publish = publish
+        self.items = deque(initial or (), maxlen=200)
+        self.lock = threading.Lock()
+
     def __call__(self, file, stage, **extra):
         with self.lock:
-            self.items.append({"job_id": self.job_id, "event_id": uuid.uuid4().hex, "ts": time.time(),
-                               "file": file, "stage": stage, **extra})
-            try:
-                self.publish(list(self.items))
-            except Exception:
-                if file == "job":  # Never report success without the private terminal state.
-                    raise
-                print("event publish failed")
+            self.items.append({
+                "job_id": self.job_id,
+                "event_id": uuid.uuid4().hex,
+                "ts": time.time(),
+                "file": file,
+                "stage": stage,
+                **extra,
+            })
+            snapshot = list(self.items)
+        try:
+            self.publish(snapshot)
+        except Exception:
+            if file == "job":  # Never report success without persisting private terminal state.
+                raise
+            print("event publish failed")
 
-def download(url, dest, progress=None):
-    url, _ = drive_link(url)
-    part = dest.with_suffix(".part")
-    with direct_response(url, allow_private=os.environ.get("MSD_ALLOW_PRIVATE") == "1") as (r, _):
-        if r.status != 200:
-            raise RuntimeError(f"HTTP {r.status}")
-        size = int(r.headers.get("Content-Length") or 0)
-        started = last = time.monotonic()
-        received = 0
-        with open(part, "wb") as f:
-            for chunk in r.stream(1 << 20):
-                received += f.write(chunk)
-                now = time.monotonic()
-                if progress and (now - last >= 10 or received == size):
-                    speed = received / max(0.001, now - started)
-                    progress(bytes=received, total_bytes=size or None, speed_bps=round(speed),
-                             percent=round(100 * received / size, 1) if size else None,
-                             eta_seconds=max(0, round((size - received) / speed)) if size and speed else None)
-                    last = now
-    if size and part.stat().st_size != size:
-        raise RuntimeError("incomplete download")
-    part.rename(dest)
 
-def fetch(source, work, i, progress=None):
-    parsed = urlsplit(source)
-    if parsed.scheme == "magnet" or parsed.path.lower().endswith(".torrent"):
+# ---------------------------------------------------------------------------
+# HTTP / Google Drive / Torrent downloading
+# ---------------------------------------------------------------------------
+
+class _DriveFormParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.action = None
+        self.fields = {}
+
+    def handle_starttag(self, tag, attrs):
+        d = dict(attrs)
+        if tag == "form" and d.get("action"):
+            self.action = d["action"]
+        elif tag == "input" and d.get("name"):
+            self.fields[d["name"]] = d.get("value", "")
+
+
+def resolve_drive_confirm(html_bytes: bytes, current_url: str) -> str | None:
+    text = html_bytes.decode("utf-8", errors="ignore")
+    parser = _DriveFormParser()
+    parser.feed(text)
+    if parser.action and "confirm" in parser.fields:
+        return parser.action + ("&" if "?" in parser.action else "?") + urlencode(parser.fields)
+    m = re.search(r'href="([^"]*export=download[^"]*confirm=[^"&]+[^"]*)"', text)
+    if m:
+        return m.group(1).replace("&amp;", "&")
+    m2 = re.search(r"confirm=([0-9A-Za-z_\-]+)", text)
+    if m2:
+        u = urlsplit(current_url)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        q["confirm"] = m2.group(1)
+        return f"{u.scheme}://{u.netloc}{u.path}?{urlencode(q)}"
+    return None
+
+
+def _filename_from_headers(headers, url: str) -> str | None:
+    cd = headers.get("Content-Disposition") or headers.get("content-disposition") or ""
+    m = re.search(r"filename\*=UTF-8''([^;\r\n]+)", cd, re.I)
+    if m:
+        return _sanitize_display_name(unquote(m.group(1)).strip().strip('"'))
+    m2 = re.search(r'filename="?([^";\r\n]+)"?', cd, re.I)
+    if m2:
+        return _sanitize_display_name(m2.group(1).strip())
+    path_name = unquote(Path(urlsplit(url).path).name)
+    if path_name and path_name not in ("download", "uc", "open", "view"):
+        return _sanitize_display_name(path_name)
+    return None
+
+
+def _extract_cookies(headers) -> str | None:
+    raw = headers.getlist("Set-Cookie") if hasattr(headers, "getlist") else []
+    if not raw:
+        single = headers.get("Set-Cookie")
+        if single:
+            raw = [single]
+    pairs = []
+    for item in raw:
+        pair = item.split(";", 1)[0].strip()
+        if "=" in pair:
+            pairs.append(pair)
+    return "; ".join(pairs) if pairs else None
+
+
+def download(url, dest: Path, progress=None) -> str | None:
+    """Download HTTP(S) or Google Drive file (handling Drive virus-scan HTML). Returns display name or None."""
+    resolved, is_drive = drive_link(url)
+    part = dest.with_suffix(dest.suffix + ".part")
+    allow_private = os.environ.get("MSD_ALLOW_PRIVATE") == "1"
+    headers = {}
+    for hop in range(3):
+        with direct_response(resolved, headers=headers, allow_private=allow_private, timeout_s=60.0) as (r, final_url):
+            if r.status != 200:
+                raise RuntimeError(f"HTTP {r.status}")
+            ct = r.headers.get("Content-Type") or ""
+            cookie = _extract_cookies(r.headers)
+            if cookie:
+                headers["Cookie"] = f"{headers['Cookie']}; {cookie}" if "Cookie" in headers else cookie
+            display_name = _filename_from_headers(r.headers, final_url)
+            size = int(r.headers.get("Content-Length") or 0)
+            stream = r.stream(1 << 20)
+            first_chunk = next(stream, b"")
+            if is_drive and looks_like_html(ct, first_chunk):
+                html_buf = bytearray(first_chunk)
+                for extra in stream:
+                    html_buf.extend(extra)
+                    if len(html_buf) > 512 * 1024:
+                        break
+                nxt = resolve_drive_confirm(bytes(html_buf), final_url)
+                if not nxt or hop == 2:
+                    raise RuntimeError("drive_confirm_required")
+                resolved = nxt
+                continue
+            started = last = time.monotonic()
+            received = 0
+            with open(part, "wb") as f:
+                if first_chunk:
+                    received += f.write(first_chunk)
+                for chunk in stream:
+                    received += f.write(chunk)
+                    now = time.monotonic()
+                    if progress and (now - last >= PROGRESS_INTERVAL_S or (size and received == size)):
+                        speed = received / max(0.001, now - started)
+                        progress(
+                            bytes=received,
+                            total_bytes=size or None,
+                            speed_bps=round(speed),
+                            percent=round(100 * received / size, 1) if size else None,
+                            eta_seconds=max(0, round((size - received) / speed)) if size and speed else None,
+                        )
+                        last = now
+            if progress:
+                speed = received / max(0.001, time.monotonic() - started)
+                progress(
+                    bytes=received,
+                    total_bytes=size or received or None,
+                    speed_bps=round(speed),
+                    percent=100.0 if (not size or received >= size) else round(100 * received / size, 1),
+                    eta_seconds=0,
+                )
+        if size and part.stat().st_size != size:
+            part.unlink(missing_ok=True)
+            raise RuntimeError("incomplete download")
+        part.rename(dest)
+        return display_name
+    raise RuntimeError("download_failed")
+
+
+_ARIA_PCT_RE = re.compile(r"\((\d{1,3})%\)")
+_ARIA_DL_RE = re.compile(r"DL:([0-9.]+)([KMG]?i?)B", re.I)
+_ARIA_ETA_RE = re.compile(r"ETA:([0-9hms]+)")
+_ARIA_SIZE_RE = re.compile(r"([0-9.]+)([KMG]?i?)B/([0-9.]+)([KMG]?i?)B", re.I)
+
+
+def _parse_unit_bytes(val_s: str, unit: str) -> int:
+    val = float(val_s)
+    u = unit.lower().rstrip("i")
+    mult = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}.get(u, 1)
+    return int(val * mult)
+
+
+def _parse_aria_eta(raw: str) -> int | None:
+    total = 0
+    matched = False
+    for num, unit in re.findall(r"(\d+)([hms])", raw):
+        matched = True
+        total += int(num) * {"h": 3600, "m": 60, "s": 1}[unit]
+    return total if matched else None
+
+
+def _run_aria2_with_progress(cmd: list[str], progress=None, *, timeout=None):
+    """Run aria2c capturing only numeric progress; never expose filenames, trackers, or peers."""
+    env = _safe_media_env()
+    last = 0.0
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                          env=env, text=True, errors="replace") as child:
+        started = time.monotonic()
+        for line in child.stdout:
+            if timeout and (time.monotonic() - started) > timeout:
+                child.kill()
+                child.wait()
+                raise RuntimeError("aria2c timed out")
+            if not progress:
+                continue
+            now = time.monotonic()
+            if now - last < PROGRESS_INTERVAL_S:
+                continue
+            m_pct = _ARIA_PCT_RE.search(line)
+            m_dl = _ARIA_DL_RE.search(line)
+            if not m_pct and not m_dl:
+                continue
+            payload = {}
+            if m_pct:
+                payload["percent"] = float(min(100, int(m_pct.group(1))))
+            if m_dl:
+                payload["speed_bps"] = _parse_unit_bytes(m_dl.group(1), m_dl.group(2))
+            m_sz = _ARIA_SIZE_RE.search(line)
+            if m_sz:
+                payload["bytes"] = _parse_unit_bytes(m_sz.group(1), m_sz.group(2))
+                payload["total_bytes"] = _parse_unit_bytes(m_sz.group(3), m_sz.group(4))
+            m_eta = _ARIA_ETA_RE.search(line)
+            if m_eta:
+                eta = _parse_aria_eta(m_eta.group(1))
+                if eta is not None:
+                    payload["eta_seconds"] = eta
+            if payload:
+                progress(**payload)
+                last = now
+        if child.wait() != 0:
+            raise RuntimeError("aria2c failed")
+
+
+def _fetch_private_torrent_from_repo(repo: str, torrent_path: str, dest: Path):
+    raw = run(["gh", "api", f"repos/{repo}/contents/{torrent_path}",
+               "-H", "Accept: application/vnd.github.raw+json"], binary=True, timeout=60)
+    if len(raw) > MAX_TORRENT_BYTES:
+        raise ValueError("torrent file too large")
+    dest.write_bytes(raw)
+
+
+def _fetch_private_torrent_from_release(repo: str, tag: str, asset_name: str, dest: Path):
+    out_dir = dest.parent
+    run(["gh", "release", "download", tag, "-R", repo, "-p", asset_name, "-D", str(out_dir), "--clobber"], timeout=60)
+    downloaded = out_dir / asset_name
+    if not downloaded.is_file() or downloaded.stat().st_size > MAX_TORRENT_BYTES:
+        raise ValueError("torrent asset missing or too large")
+    downloaded.replace(dest)
+
+
+def fetch(source, work: Path, i: int, progress=None, *, torrent_loader=None) -> list[tuple[Path, str | None]]:
+    """Fetch a normalized or raw source. Returns list of (local_path, private_display_name)."""
+    src_obj = normalize_source(source) if isinstance(source, str) else source
+    select_files = src_obj.get("select_files")
+    custom_name = src_obj.get("name")
+
+    is_torrent_ref = "torrent_path" in src_obj or "torrent_release_tag" in src_obj
+    url = src_obj.get("url", "")
+    parsed = urlsplit(url) if url else None
+    is_torrent = is_torrent_ref or (parsed is not None and (parsed.scheme == "magnet" or parsed.path.lower().endswith(".torrent")))
+
+    if is_torrent:
         out = work / f"t{i}"
-        if parsed.scheme != "magnet":
+        out.mkdir(parents=True, exist_ok=True)
+        target = url
+        if is_torrent_ref:
+            if torrent_loader is None:
+                raise RuntimeError("torrent_loader unavailable")
             metadata = work / f"t{i}.torrent"
-            download(source, metadata)
-            source = str(metadata)
-        run(["aria2c", "--no-conf=true", "--seed-time=0", "--bt-stop-timeout=600", "-d", str(out), "--", source])
-        return sorted(p for p in out.rglob("*") if p.is_file() and not p.is_symlink()
-                      and p.resolve().is_relative_to(out.resolve())
-                      and p.suffix.lower() in (".mkv", ".mp4", ".webm", ".avi", ".mov"))
-    dest = work / f"video{i}.bin"
-    download(source, dest, progress)
-    return [dest]
+            torrent_loader(src_obj, metadata)
+            target = str(metadata)
+        elif parsed.scheme != "magnet":
+            metadata = work / f"t{i}.torrent"
+            download(url, metadata)
+            target = str(metadata)
+        cmd = [
+            "aria2c", "--no-conf=true", "--seed-time=0", "--bt-stop-timeout=600",
+            "--allow-overwrite=true", "--file-allocation=none",
+            "--summary-interval=8", "--enable-dht=true", "--enable-peer-exchange=true",
+            "--bt-max-peers=80", "-d", str(out),
+        ]
+        if select_files:
+            cmd.append("--select-file=" + ",".join(str(x) for x in select_files))
+        cmd += ["--", target]
+        _run_aria2_with_progress(cmd, progress=progress)
+        out_root = out.resolve()
+        paths = sorted(
+            p for p in out.rglob("*")
+            if p.is_file() and not p.is_symlink()
+            and p.resolve().is_relative_to(out_root)
+            and p.suffix.lower() in VIDEO_EXTS
+        )
+        return [(p, _sanitize_display_name(p.name)) for p in paths]
 
+    dest = work / f"video{i}.bin"
+    detected_name = download(url, dest, progress)
+    return [(dest, custom_name or detected_name)]
+
+
+def inspect_torrent_source(src_obj: dict, work: Path, i: int, *, torrent_loader=None) -> tuple[dict, Path]:
+    """Fetch only metadata for a magnet or .torrent source and return (parsed_info, torrent_file_path)."""
+    meta_dir = work / f"meta{i}"
+    meta_dir.mkdir(parents=True, exist_ok=True)
+    metadata = work / f"meta-{i + 1}.torrent"
+    if "torrent_path" in src_obj or "torrent_release_tag" in src_obj:
+        if torrent_loader is None:
+            raise RuntimeError("torrent_loader unavailable")
+        torrent_loader(src_obj, metadata)
+    else:
+        url = src_obj["url"]
+        parsed = urlsplit(url)
+        if parsed.scheme == "magnet":
+            run([
+                "aria2c", "--no-conf=true", "--bt-metadata-only=true", "--bt-save-metadata=true",
+                "--bt-stop-timeout=150", "--enable-dht=true", "--enable-peer-exchange=true",
+                "-d", str(meta_dir), "--", url,
+            ], timeout=240)
+            saved = sorted(p for p in meta_dir.glob("*.torrent") if p.is_file() and not p.is_symlink())
+            if not saved:
+                raise RuntimeError("magnet_metadata_failed")
+            saved[0].replace(metadata)
+        else:
+            download(url, metadata)
+    data = metadata.read_bytes()
+    if len(data) > MAX_TORRENT_BYTES:
+        raise ValueError("torrent file too large")
+    return parse_torrent_bytes(data), metadata
+
+
+# ---------------------------------------------------------------------------
+# Encoding & Pipeline orchestration
+# ---------------------------------------------------------------------------
 
 def encode_with_progress(cmd, duration, emit):
     cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
-    env = {"PATH": os.defpath, "LANG": "C.UTF-8"}
+    env = _safe_media_env()
     started = last = time.monotonic()
     fields = {}
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
@@ -128,53 +733,182 @@ def encode_with_progress(cmd, duration, emit):
                 fields[key] = value
                 continue
             now = time.monotonic()
-            if now - last >= 10 or value == "end":
+            if now - last >= PROGRESS_INTERVAL_S or value == "end":
                 raw_time = fields.get("out_time_us", "")
                 pos = max(0, int(raw_time) / 1_000_000) if raw_time.lstrip("-").isdigit() else 0
                 rate = pos / max(0.001, now - started)
                 raw_size = fields.get("total_size", "")
-                emit(percent=round(min(100, 100 * pos / duration), 1) if duration else None,
-                     bytes=int(raw_size) if raw_size.isdigit() else None,
-                     speed_multiplier=round(rate, 2),
-                     eta_seconds=max(0, round((duration - pos) / rate)) if duration and rate else None)
+                emit(
+                    percent=round(min(100, 100 * pos / duration), 1) if duration else (100.0 if value == "end" else None),
+                    bytes=int(raw_size) if raw_size.isdigit() else None,
+                    speed_multiplier=round(rate, 2),
+                    eta_seconds=max(0, round((duration - pos) / rate)) if duration and rate else None,
+                )
                 last = now
             fields.clear()
         if child.wait() != 0:
             raise RuntimeError("ffmpeg encoding failed")
 
-def process(job, work, emit, upload):
-    """One downloader thread feeds the encoder; the small queue bounds disk use."""
-    validate_job(job)
+
+def _output_display_name(raw_name: str | None, fallback: str, container: str) -> str:
+    if not raw_name:
+        return fallback
+    stem = Path(raw_name).stem or Path(fallback).stem
+    return _sanitize_display_name(f"{stem}.{container}")
+
+
+def process(
+    job,
+    work: Path,
+    emit,
+    upload,
+    *,
+    completed: set[str] | None = None,
+    completed_sources: set[str] | None = None,
+    deadline: float | None = None,
+    torrent_loader=None,
+    asset_downloader=None,
+    existing_assets: set[str] | None = None,
+    state: dict | None = None,
+    job_id: str | None = None,
+):
+    """One downloader thread feeds the encoder; the small queue bounds disk use.
+
+    Supports resuming from `completed` file keys and pausing gracefully before `deadline`.
+    """
+    validate_job(job, job_id=job_id)
     work.mkdir(parents=True, exist_ok=True)
-    ready, failed = queue.Queue(maxsize=1), []
-    def producer():
-        for i, source in enumerate(job["sources"]):
-            name = f"file{i + 1}"
+    done_files = set(completed or ())
+    done_sources = set(completed_sources or ())
+    uploaded_names = set(existing_assets or ())
+    sources = [normalize_source(s, job_id=job_id) for s in job["sources"]]
+
+    if state is not None:
+        state.setdefault("timed_out", False)
+        state.setdefault("completed_count", len(done_files))
+        state.setdefault("skipped_files", [])
+        state.setdefault("remaining_sources", 0)
+
+    def past_deadline() -> bool:
+        return deadline is not None and time.monotonic() >= deadline
+
+    # Handle magnet/.torrent metadata inspection action.
+    if job.get("action") == "inspect":
+        failed = []
+        for i, src_obj in enumerate(sources):
+            key = f"inspect{i + 1}"
             try:
-                emit(name, "downloading")
-                paths = fetch(source, work, i, lambda **p: emit(name, "downloading", **p))
-                if not paths:
-                    raise ValueError("source has no supported video files")
-                for n, path in enumerate(paths):
-                    ready.put((f"{name}-{n + 1}", path))
+                emit(key, "inspecting")
+                parsed, meta_path = inspect_torrent_source(src_obj, work, i, torrent_loader=torrent_loader)
+                if upload:
+                    upload(meta_path)
+                emit(
+                    key,
+                    "inspected",
+                    torrent_name=parsed["name"],
+                    torrent_asset=meta_path.name,
+                    files=parsed["files"][:500],
+                    file_count=len(parsed["files"]),
+                )
             except Exception:
-                failed.append(name); emit(name, "failed", error="source_fetch_failed")
-        ready.put(None)
-    threading.Thread(target=producer, daemon=True).start()
-    package_files = []
-    while (item := ready.get()) is not None:
-        name, src = item
+                failed.append(key)
+                emit(key, "failed", error="inspect_failed")
+        return failed
+
+    ready: queue.Queue = queue.Queue(maxsize=1)
+    failed: list[str] = []
+    failed_lock = threading.Lock()
+    stop_event = threading.Event()
+    source_counts: dict[str, int] = {}
+    source_finished: dict[str, int] = {}
+    timed_out_flag = [False]
+    remaining_sources_flag = [0]
+
+    def producer():
         try:
-            mode = job.get("mode", "visually_lossless")
-            probe = json.loads(run(["ffprobe", "-v", "error", *MEDIA_INPUT, "-show_streams", "-show_format", "-of", "json", str(src)]))
+            for i, src_obj in enumerate(sources):
+                skey = f"source{i + 1}"
+                name = f"file{i + 1}"
+                if stop_event.is_set() or past_deadline():
+                    timed_out_flag[0] = True
+                    remaining_sources_flag[0] = len(sources) - i
+                    break
+                if skey in done_sources or (f"{name}-1" in done_files and not (
+                    "torrent_path" in src_obj or "torrent_release_tag" in src_obj
+                    or (src_obj.get("url", "").startswith("magnet:"))
+                    or src_obj.get("url", "").lower().endswith(".torrent")
+                )):
+                    if state is not None:
+                        state["skipped_files"].append(f"{name}-1")
+                    continue
+                try:
+                    emit(name, "downloading", **({"display_name": src_obj["name"]} if src_obj.get("name") else {}))
+                    items = fetch(
+                        src_obj,
+                        work,
+                        i,
+                        lambda **p: emit(name, "downloading", **p),
+                        torrent_loader=torrent_loader,
+                    )
+                    if not items:
+                        raise ValueError("source has no supported video files")
+                    source_counts[skey] = len(items)
+                    source_finished[skey] = 0
+                    for n, (path, disp) in enumerate(items):
+                        fkey = f"{name}-{n + 1}"
+                        if fkey in done_files:
+                            source_finished[skey] += 1
+                            path.unlink(missing_ok=True)
+                            if state is not None:
+                                state["skipped_files"].append(fkey)
+                            continue
+                        ready.put((fkey, skey, path, disp))
+                    if source_finished[skey] >= source_counts[skey]:
+                        done_sources.add(skey)
+                except Exception:
+                    with failed_lock:
+                        failed.append(name)
+                    emit(name, "failed", error="source_fetch_failed")
+        finally:
+            ready.put(None)
+
+    prod_thread = threading.Thread(target=producer, daemon=True)
+    prod_thread.start()
+
+    package_files: list[Path] = []
+    container = job.get("container", "mkv")
+    mode = job.get("mode", "visually_lossless")
+    preset = job.get("preset")
+    audio_mode = job.get("audio_mode", "copy")
+    subtitle_keep = job.get("subtitle_keep", "all")
+    allow_gpu = job.get("allow_gpu", True)
+
+    while (item := ready.get()) is not None:
+        name, skey, src, disp = item
+        if timed_out_flag[0] or past_deadline():
+            timed_out_flag[0] = True
+            stop_event.set()
+            src.unlink(missing_ok=True)
+            continue
+        out_files_to_clean: list[Path] = []
+        try:
+            emit(name, "probing", **({"display_name": disp} if disp else {}))
+            probe = json.loads(run([
+                "ffprobe", "-v", "error", *MEDIA_INPUT,
+                "-show_streams", "-show_format", "-of", "json", str(src),
+            ]))
             streams = probe["streams"]
             videos = [s for s in streams if s["codec_type"] == "video"]
-            video_index, video = next((i, s) for i, s in enumerate(videos)
-                                      if not s.get("disposition", {}).get("attached_pic"))
-            src_h = video["height"]
+            video_index, video = next(
+                (i, s) for i, s in enumerate(videos)
+                if not s.get("disposition", {}).get("attached_pic")
+            )
+            src_h = int(video["height"])
             subtitles = [s.get("codec_name") for s in streams if s["codec_type"] == "subtitle"]
-            out = work / f"{name}.mkv"
-            emit(name, "encoding", mode=mode)
+            has_audio = any(s.get("codec_type") == "audio" for s in streams)
+            out = work / f"{name}.{container}"
+            out_files_to_clean.append(out)
+            out_disp = _output_display_name(disp, out.name, container)
             raw_duration = probe.get("format", {}).get("duration")
             try:
                 duration = float(raw_duration)
@@ -182,55 +916,169 @@ def process(job, work, emit, upload):
                     duration = None
             except (TypeError, ValueError):
                 duration = None
-            encode_with_progress(encode_cmd(src, out, mode, job.get("height"), src_h, video_index, subtitles), duration,
-                                 lambda **p: emit(name, "encoding", **p))
+
+            encoder = detect_encoder(allow_gpu=allow_gpu)
+            emit(name, "encoding", mode=mode, encoder=encoder, display_name=out_disp)
+            try:
+                cmd = encode_cmd(
+                    src, out, mode, job.get("height"), src_h, video_index, subtitles,
+                    encoder=encoder, preset=preset, audio_mode=audio_mode,
+                    subtitle_keep=subtitle_keep, container=container,
+                )
+                encode_with_progress(cmd, duration, lambda **p: emit(name, "encoding", **p))
+            except RuntimeError:
+                if encoder == "hevc_nvenc":
+                    encoder = "libx265"
+                    out.unlink(missing_ok=True)
+                    emit(name, "encoding", mode=mode, encoder=encoder, fallback="cpu", display_name=out_disp)
+                    cmd = encode_cmd(
+                        src, out, mode, job.get("height"), src_h, video_index, subtitles,
+                        encoder=encoder, preset=preset, audio_mode=audio_mode,
+                        subtitle_keep=subtitle_keep, container=container,
+                    )
+                    encode_with_progress(cmd, duration, lambda **p: emit(name, "encoding", **p))
+                else:
+                    raise
+
             files = [out]
-            if job.get("subtitles"):
+            srt_asset_name = None
+            sub_mode = job.get("subtitles")
+            sub_when = job.get("subtitles_when", "all")
+            should_gen_sub = bool(sub_mode) and has_audio and (sub_when == "all" or len(subtitles) == 0)
+            if should_gen_sub:
                 from msd.subtitles_ai import generate_srt_for_video
                 srt = work / f"{name}.srt"
-                emit(name, "subtitles")
+                out_files_to_clean.append(srt)
+                emit(name, "subtitles", model=job.get("model", "small"))
                 with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-                    generate_srt_for_video(out, srt_out_path=srt, work_dir=work, model_name=job.get("model", "small"))
-                if job["subtitles"] == "embed":
+                    sub_info = generate_srt_for_video(
+                        out,
+                        srt_out_path=srt,
+                        work_dir=work,
+                        model_name=job.get("model", "small"),
+                        language=job.get("language", "auto"),
+                        on_progress=lambda p: emit(name, "subtitles", percent=p.get("pct")),
+                    )
+                if sub_mode == "embed" and container == "mkv":
                     muxed = work / f"{name}.sub.mkv"
-                    run(["ffmpeg", "-y", "-v", "error", "-i", str(out), "-i", str(srt), "-map", "0", "-map", "1", "-c", "copy", str(muxed)])
+                    out_files_to_clean.append(muxed)
+                    iso3 = (sub_info or {}).get("iso3") or "und"
+                    lang_name = (sub_info or {}).get("language_name") or "Generated"
+                    new_sub_idx = 0 if subtitle_keep == "none" else len(subtitles)
+                    run([
+                        "ffmpeg", "-nostdin", "-y", "-v", "error",
+                        "-i", str(out), "-i", str(srt),
+                        "-map", "0", "-map", "1", "-c", "copy",
+                        f"-metadata:s:s:{new_sub_idx}", f"language={iso3}",
+                        f"-metadata:s:s:{new_sub_idx}", f"title=Generated ({lang_name})",
+                        str(muxed),
+                    ])
                     muxed.replace(out)
+                    srt.unlink(missing_ok=True)
                 else:
                     files.append(srt)
-            run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", *MEDIA_INPUT, "-i", str(out),
-                 "-map", "0:v?", "-map", "0:a?", "-f", "null", "-"])
+                    srt_asset_name = srt.name
+
+            emit(name, "verifying")
+            run([
+                "ffmpeg", "-nostdin", "-v", "error", "-xerror", *MEDIA_INPUT,
+                "-i", str(out), "-map", "0:v?", "-map", "0:a?", "-f", "null", "-",
+            ])
             before, after = src.stat().st_size, out.stat().st_size
-            emit(name, "uploading", final_bytes=after)
+            reduction = round(100 * (1 - after / before), 1) if before > 0 else 0.0
+            emit(name, "uploading", final_bytes=after, display_name=out_disp)
             for f in files:
                 if f.stat().st_size >= LIMIT:
                     raise RuntimeError("output exceeds 2 GiB release limit")
                 upload(f)
+                uploaded_names.add(f.name)
                 if job.get("package") == "zip":
                     package_files.append(f)
                 else:
-                    f.unlink()
-            emit(name, "done", original_bytes=before, final_bytes=after,
-                 reduction_pct=round(100 * (1 - after / before), 1), duration=duration)
+                    f.unlink(missing_ok=True)
+            done_files.add(name)
+            source_finished[skey] = source_finished.get(skey, 0) + 1
+            if source_finished[skey] >= source_counts.get(skey, 1):
+                done_sources.add(skey)
+            extra = {
+                "asset_name": out.name,
+                "display_name": out_disp,
+                "original_bytes": before,
+                "final_bytes": after,
+                "reduction_pct": reduction,
+                "duration": duration,
+                "encoder": encoder,
+                "mode": mode,
+                "source_key": skey,
+            }
+            if srt_asset_name:
+                extra["srt_asset"] = srt_asset_name
+            emit(name, "done", **extra)
+            if state is not None:
+                state["completed_count"] = len(done_files)
         except Exception:
-            failed.append(name); emit(name, "failed", error="processing_or_publish_failed")
+            with failed_lock:
+                failed.append(name)
+            emit(name, "failed", error="processing_or_publish_failed")
+            for f in out_files_to_clean:
+                if f not in package_files:
+                    f.unlink(missing_ok=True)
         finally:
             src.unlink(missing_ok=True)
-    if package_files:
-        try:
-            archive = work / "outputs.zip"
-            # Encoded media is already compressed. Reject before building a known-oversize archive.
-            if sum(f.stat().st_size for f in package_files) >= LIMIT:
-                raise ValueError("package exceeds release limit")
-            with zipfile.ZipFile(archive, "w") as z:
+
+    prod_thread.join(timeout=30)
+
+    if timed_out_flag[0]:
+        for f in package_files:
+            f.unlink(missing_ok=True)
+        if state is not None:
+            state["timed_out"] = True
+            state["remaining_sources"] = remaining_sources_flag[0]
+            state["completed_count"] = len(done_files)
+        return failed
+
+    # Build optional ZIP archive only once all files are done (and not already uploaded on resume).
+    if job.get("package") == "zip" and "outputs.zip" not in uploaded_names:
+        # On resume, fetch any previously uploaded output assets if asset_downloader is provided.
+        if asset_downloader is not None and done_files:
+            local_names = {f.name for f in package_files}
+            for aname in sorted(uploaded_names):
+                if aname == "outputs.zip" or aname.endswith(".torrent") or aname in local_names:
+                    continue
+                target = work / aname
+                try:
+                    asset_downloader(aname, target)
+                    if target.is_file():
+                        package_files.append(target)
+                except Exception:
+                    pass
+        if package_files:
+            try:
+                archive = work / "outputs.zip"
+                if sum(f.stat().st_size for f in package_files) >= LIMIT:
+                    raise ValueError("package exceeds release limit")
+                emit("package", "packaging")
+                with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as z:
+                    for f in package_files:
+                        z.write(f, f.name)
+                if archive.stat().st_size >= LIMIT:
+                    raise ValueError("package exceeds release limit")
+                upload(archive)
+                emit("package", "done", asset_name="outputs.zip", final_bytes=archive.stat().st_size)
+                archive.unlink(missing_ok=True)
+            except Exception:
+                failed.append("package")
+                emit("package", "failed", error="package_or_publish_failed")
+            finally:
                 for f in package_files:
-                    z.write(f, f.name)
-            if archive.stat().st_size >= LIMIT:
-                raise ValueError("package exceeds release limit")
-            upload(archive)
-            emit("package", "done", final_bytes=archive.stat().st_size)
-        except Exception:
-            failed.append("package"); emit("package", "failed", error="package_or_publish_failed")
+                    f.unlink(missing_ok=True)
+
     return failed
+
+
+# ---------------------------------------------------------------------------
+# GitHub release asset upload recovery & continuation
+# ---------------------------------------------------------------------------
 
 def retry(operation, *, attempts=3):
     for attempt in range(attempts):
@@ -242,61 +1090,217 @@ def retry(operation, *, attempts=3):
             time.sleep(2 ** attempt)
 
 
-def upload_asset(repo, tag, asset):
-    """Recover a lost upload response without deleting a verified copy of the same bytes."""
+def upload_asset(repo: str, tag: str, asset: Path):
+    """Recover lost upload responses and delete stale incomplete starter assets before retrying."""
     with asset.open("rb") as source:
         digest = "sha256:" + hashlib.file_digest(source, "sha256").hexdigest()
     size = asset.stat().st_size
 
-    def matches():
-        meta = json.loads(run(["gh", "api", f"repos/{repo}/releases/tags/{tag}"], timeout=60))
-        return any(entry.get("name") == asset.name and entry.get("state") == "uploaded" and
-                   entry.get("size") == size and entry.get("digest") == digest
-                   for entry in meta.get("assets", []))
+    def inspect_release():
+        return json.loads(run(["gh", "api", f"repos/{repo}/releases/tags/{tag}"], timeout=60))
 
-    def upload():
-        if not matches():
-            run(["gh", "release", "upload", tag, str(asset), "-R", repo, "--clobber"], timeout=1800)
-        if not matches():
+    def matches(meta) -> bool:
+        return any(
+            entry.get("name") == asset.name
+            and entry.get("state") == "uploaded"
+            and entry.get("size") == size
+            and (entry.get("digest") in (None, digest))
+            for entry in meta.get("assets", [])
+        )
+
+    def cleanup_stale(meta):
+        for entry in meta.get("assets", []):
+            if entry.get("name") == asset.name and entry.get("state") != "uploaded" and entry.get("id"):
+                try:
+                    run(["gh", "api", "--method", "DELETE", f"repos/{repo}/releases/assets/{entry['id']}"], timeout=30)
+                except Exception:
+                    pass
+
+    def do_upload():
+        meta = inspect_release()
+        if matches(meta):
+            return
+        cleanup_stale(meta)
+        run(["gh", "release", "upload", tag, str(asset), "-R", repo, "--clobber"], timeout=1800)
+        if not matches(inspect_release()):
             raise RuntimeError("private release asset failed verification")
 
-    retry(upload)
+    retry(do_upload)
 
 
-def main(job_id):
+def _extract_checkpoint(history: list[dict], release_assets: list[dict]) -> tuple[set[str], set[str], set[str], int]:
+    """Derive already-completed file keys and source keys verified against uploaded release assets."""
+    uploaded_names = {
+        a["name"] for a in release_assets
+        if a.get("state") == "uploaded" and isinstance(a.get("name"), str)
+    }
+    latest_by_file: dict[str, dict] = {}
+    continuations = 0
+    for ev in history:
+        if not isinstance(ev, dict):
+            continue
+        f = ev.get("file")
+        if f == "job" and ev.get("stage") == "continuing":
+            continuations += 1
+        if isinstance(f, str):
+            latest_by_file[f] = ev
+    completed_files: set[str] = set()
+    completed_sources: set[str] = set()
+    for f, ev in latest_by_file.items():
+        if f in ("job", "package") or ev.get("stage") != "done":
+            continue
+        asset_name = ev.get("asset_name") or f"{f}.mkv"
+        if asset_name in uploaded_names:
+            completed_files.add(f)
+            sk = ev.get("source_key")
+            if isinstance(sk, str):
+                completed_sources.add(sk)
+    return completed_files, completed_sources, uploaded_names, continuations
+
+
+def main(job_id: str):
+    global _GH_TOKEN
     if not JOB_ID.fullmatch(job_id):
         sys.exit("invalid job id")
-    if not os.environ.get("GH_TOKEN"):
+    _GH_TOKEN = os.environ.pop("GH_TOKEN", None)
+    if not _GH_TOKEN:
         sys.exit("missing private storage credential")
-    repo = os.environ["STORE_REPO"]
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+    repo = os.environ.get("STORE_REPO", "")
+    if not REPO_RE.fullmatch(repo):
         sys.exit("invalid storage repository")
     tag = f"job-{job_id}"
-    if run(["gh", "api", f"repos/{repo}", "--jq", ".private"]).strip() != "true":
+    if run(["gh", "api", f"repos/{repo}", "--jq", ".private"], timeout=30).strip() != "true":
         sys.exit("storage repository is not private; refusing to publish")
-    job = validate_job(json.loads(run(["gh", "api", f"repos/{repo}/contents/jobs/{job_id}.json",
-                                       "-H", "Accept: application/vnd.github.raw+json"])))
-    existing = subprocess.run(["gh", "release", "view", tag, "-R", repo, "--json", "body"],
-                              capture_output=True, text=True)
-    if existing.returncode:
-        run(["gh", "release", "create", tag, "-R", repo, "--title", f"Job {job_id}", "--notes", "[]"])
+
+    job = validate_job(
+        json.loads(run([
+            "gh", "api", f"repos/{repo}/contents/jobs/{job_id}.json",
+            "-H", "Accept: application/vnd.github.raw+json",
+        ], timeout=60)),
+        job_id=job_id,
+    )
+
+    existing = subprocess.run(
+        ["gh", "api", f"repos/{repo}/releases/tags/{tag}"],
+        capture_output=True, text=True, env=_gh_env(), stdin=subprocess.DEVNULL, timeout=30,
+    )
+    history: list[dict] = []
+    release_assets: list[dict] = []
+    if existing.returncode != 0:
+        run(["gh", "release", "create", tag, "-R", repo, "--title", f"Job {job_id}", "--notes", "[]"], timeout=60)
     else:
-        history = json.loads(json.loads(existing.stdout)["body"])
+        rel_obj = json.loads(existing.stdout)
+        release_assets = rel_obj.get("assets") or []
+        try:
+            parsed_body = json.loads(rel_obj.get("body") or "[]")
+            if isinstance(parsed_body, list):
+                history = parsed_body
+        except ValueError:
+            history = []
         if history and history[-1].get("file") == "job" and history[-1].get("stage") == "done":
             print("job already complete; nothing to do")
             return
+
+    completed_files, completed_sources, uploaded_names, continuations = _extract_checkpoint(history, release_assets)
+    # Only trust completed_sources for multi-file torrents once we check all files; keep source skipping safe.
+    safe_completed_sources: set[str] = set()
+    for i, raw_src in enumerate(job["sources"]):
+        s = normalize_source(raw_src, job_id=job_id)
+        is_torrent = "torrent_path" in s or "torrent_release_tag" in s or s.get("url", "").startswith("magnet:") or s.get("url", "").lower().endswith(".torrent")
+        if not is_torrent and f"file{i + 1}-1" in completed_files:
+            safe_completed_sources.add(f"source{i + 1}")
+        elif is_torrent and s.get("select_files"):
+            expected = {f"file{i + 1}-{k}" for k in range(1, len(s["select_files"]) + 1)}
+            if expected.issubset(completed_files):
+                safe_completed_sources.add(f"source{i + 1}")
+
     def publish(ev):
-        # Retry the terminal marker; telemetry remains best-effort and time-limited.
+        trimmed = list(ev)
+        payload = json.dumps(trimmed, separators=(",", ":")).encode("utf-8")
+        while len(payload) > 115_000 and len(trimmed) > 2:
+            drop_idx = next(
+                (k for k, item in enumerate(trimmed[:-1]) if item.get("stage") not in ("done", "inspected", "failed")),
+                0,
+            )
+            trimmed.pop(drop_idx)
+            payload = json.dumps(trimmed, separators=(",", ":")).encode("utf-8")
         def edit():
-            return run(["gh", "release", "edit", tag, "-R", repo, "--notes", json.dumps(ev)], timeout=30)
+            return run(["gh", "release", "edit", tag, "-R", repo, "--notes-file", "-"], timeout=30, stdin_bytes=payload)
         return retry(edit) if ev[-1]["file"] == "job" else edit()
 
-    emit = Events(job_id, publish)
+    emit = Events(job_id, publish, initial=history[-180:] if history else None)
+    soft_limit = int(os.environ.get("MSD_SOFT_LIMIT_SECONDS") or DEFAULT_SOFT_LIMIT_S)
+    deadline = time.monotonic() + soft_limit if soft_limit > 0 else None
+    run_state: dict = {}
+
+    def torrent_loader(src_obj: dict, dest: Path):
+        if "torrent_path" in src_obj:
+            _fetch_private_torrent_from_repo(repo, src_obj["torrent_path"], dest)
+        elif "torrent_release_tag" in src_obj:
+            _fetch_private_torrent_from_release(repo, src_obj["torrent_release_tag"], src_obj["torrent_asset"], dest)
+
+    def asset_downloader(aname: str, dest: Path):
+        run(["gh", "release", "download", tag, "-R", repo, "-p", aname, "-D", str(dest.parent), "--clobber"], timeout=1800)
+
+    title = job.get("title")
+    emit(
+        "job",
+        "running",
+        resumed=bool(completed_files),
+        resumed_files=len(completed_files),
+        continuation=continuations,
+        **({"title": str(title)[:200]} if isinstance(title, str) and title.strip() else {}),
+    )
     with tempfile.TemporaryDirectory(prefix="msd-", dir=os.environ.get("RUNNER_TEMP")) as temp:
-        failed = process(job, Path(temp), emit, lambda f: upload_asset(repo, tag, f))
+        failed = process(
+            job,
+            Path(temp),
+            emit,
+            lambda f: upload_asset(repo, tag, f),
+            completed=completed_files,
+            completed_sources=safe_completed_sources,
+            deadline=deadline,
+            torrent_loader=torrent_loader,
+            asset_downloader=asset_downloader,
+            existing_assets=uploaded_names,
+            state=run_state,
+            job_id=job_id,
+        )
+
+    if run_state.get("timed_out"):
+        proc_repo = os.environ.get("PROCESS_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
+        proc_ref = os.environ.get("PROCESS_REF", "main")
+        if continuations < MAX_CONTINUATIONS and REPO_RE.fullmatch(proc_repo):
+            try:
+                run([
+                    "gh", "workflow", "run", "msd-process.yml",
+                    "-R", proc_repo, "--ref", proc_ref,
+                    "-f", f"job_id={job_id}",
+                ], timeout=60)
+                emit(
+                    "job",
+                    "continuing",
+                    continuation=continuations + 1,
+                    completed_count=run_state.get("completed_count", 0),
+                    remaining_sources=run_state.get("remaining_sources", 0),
+                )
+                print("checkpoint saved; continuation queued")
+                return
+            except Exception:
+                pass
+        emit(
+            "job",
+            "paused_timeout",
+            completed_count=run_state.get("completed_count", 0),
+            remaining_sources=run_state.get("remaining_sources", 0),
+        )
+        print("checkpoint saved; manual resume required")
+        return
+
     emit("job", "failed" if failed else "done", failed_count=len(failed))
     print(f"finished; {len(failed)} failed")
     sys.exit(1 if failed else 0)
+
 
 if __name__ == "__main__":
     try:
