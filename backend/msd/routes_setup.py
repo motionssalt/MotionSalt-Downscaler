@@ -1,5 +1,9 @@
+import time
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+
+from . import hardware
 
 
 class Start(BaseModel):
@@ -17,6 +21,19 @@ def build_router(ctx, require_auth):
     @router.get("/status")
     def status():
         return ctx.setup.status()
+
+    @router.get("/diagnostics")
+    def diagnostics():  # sync on purpose: it runs subprocesses, so FastAPI uses a worker thread
+        setup = ctx.setup.status()
+        torrent_version, torrent_error = ctx.deps.check("libtorrent")
+        return dict(
+            hardware.diagnostics(),
+            libtorrent={"version": torrent_version, "import_ok": torrent_version is not None, "error": torrent_error},
+            dependencies=setup["dependencies"],
+            setup_state=setup["state"],
+            ready=setup["ready"],
+            connection={"session_id": ctx.session_id, "uptime_s": round(time.time() - ctx.started, 1)},
+        )
 
     @router.post("/start", status_code=202)
     def start(body: Start = Start()):

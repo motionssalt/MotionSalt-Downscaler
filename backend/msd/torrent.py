@@ -9,14 +9,22 @@ from concurrent.futures import ThreadPoolExecutor
 import time
 from uuid import uuid4
 
+from . import deps
 from .errors import ApiError, busy, not_found
 from .media import SUBTITLES, VIDEOS
 from .subtitles import match_subtitles
 
-try:
-    import libtorrent as lt
-except ImportError:
-    lt = None
+# Bound on first use, never only at import time: Setup installs libtorrent after this module is loaded.
+lt = None
+
+
+def _load_lt():
+    """-> None when `lt` is usable, else why the import failed just now."""
+    global lt
+    if lt is not None:
+        return None
+    lt, error = deps.load("libtorrent")
+    return error
 
 
 def _fmt_hms(seconds: float) -> str:
@@ -63,8 +71,16 @@ class TorrentManager:
                 self._session = None
 
     def _require_libtorrent(self):
-        if lt is None:
-            raise ApiError(503, "libtorrent_missing", "libtorrent is not installed in this runtime. Run Setup first.")
+        error = _load_lt()
+        if error is None:
+            return
+        manager = getattr(self.ctx, "deps", None)
+        record = manager.items.get("libtorrent", {}) if manager else {}
+        if record.get("state") == deps.INSTALLING:
+            raise ApiError(503, "dependency_installing", "libtorrent is still installing. Wait for Setup to finish.")
+        detail = record.get("error") or error
+        raise ApiError(503, "libtorrent_missing",
+                       f"libtorrent cannot be imported by the backend ({detail}). Run Setup, then try again.")
 
     def _require_ack(self, ack: bool):
         if not ack:

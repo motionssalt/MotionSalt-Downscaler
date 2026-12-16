@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import time
 
 from .errors import ApiError
@@ -176,6 +177,44 @@ def _video_filter(src_probe: dict, target_h: int) -> str:
     return f"{scale_part},format=yuv420p"
 
 
+def _run_ffmpeg(cmd, name, dur_s, cancel_event, on_progress, alog):
+    """One FFmpeg attempt with progress -> (returncode, stderr). stderr goes to a file so it can never
+    fill a pipe and stall the encoder."""
+    with tempfile.TemporaryFile(mode="w+", errors="replace") as errors:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errors, text=True)
+        t_start = time.monotonic()
+        try:
+            for line in proc.stdout:
+                if cancel_event and cancel_event.is_set():
+                    break
+                k, _, v = line.strip().partition("=")
+                if k != "out_time_us" or dur_s <= 0:
+                    continue
+                try:
+                    sec = int(v) / 1_000_000.0
+                except ValueError:
+                    continue
+                pct = round(min(99.9, max(0.0, 100.0 * sec / dur_s)), 1)
+                speed = sec / max(0.05, time.monotonic() - t_start)
+                eta = round((dur_s - sec) / speed, 1) if speed > 0 and dur_s > sec else None
+                if on_progress:
+                    on_progress({"stage": "ffmpeg", "filename": name, "pct": pct, "speed_x": round(speed, 2), "eta_s": eta})
+                if alog:
+                    alog.progress(f"proc:{name}", f"Processing {name} — {pct:.0f}%", pct=pct, scope="process")
+            if cancel_event and cancel_event.is_set():
+                proc.terminate()
+                proc.wait(timeout=5)
+                raise ApiError(499, "cancelled", "Processing cancelled.")
+            proc.wait()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            proc.stdout.close()
+        errors.seek(0)
+        return proc.returncode, errors.read()[-4000:]
+
+
 def process_video_item(
     item: dict,
     config: dict,
@@ -294,17 +333,8 @@ def process_video_item(
         if ai_srt_temp is not None:
             cmd.extend(["-map", "1:0"])
 
-    if need_encode:
-        if use_nvenc and nvenc_available:
-            cmd.extend(["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(crf)])
-        else:
-            if use_nvenc and not nvenc_available and alog:
-                alog.warning("NVENC requested but unavailable; falling back to CPU libx264.", scope="process")
-            cmd.extend(["-c:v", "libx264", "-preset", preset, "-crf", str(crf)])
-        cmd.extend(["-vf", _video_filter(src_probe, target_h), "-pix_fmt", "yuv420p"])
-    else:
-        cmd.extend(["-c:v", "copy"])
-
+    # The video codec arguments are chosen per attempt, so keep their position and fill them in below.
+    video_at = len(cmd)
     cmd.extend(["-c:a", "copy"])
     if out_fmt == "mkv":
         cmd.extend(["-c:s", "copy", "-c:t", "copy"])
@@ -334,41 +364,37 @@ def process_video_item(
             op_desc += " + embedding AI subtitles"
         alog.info(op_desc, scope="process")
 
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    stderr_lines = []
-    t_start = time.monotonic()
+    def video_args(encoder):
+        if encoder == "copy":
+            return ["-c:v", "copy"]
+        if encoder == "h264_nvenc":
+            codec = ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", str(crf), "-b:v", "0"]
+        else:
+            codec = ["-c:v", "libx264", "-preset", preset, "-crf", str(crf)]
+        return codec + ["-vf", _video_filter(src_probe, target_h), "-pix_fmt", "yuv420p"]
 
+    if not need_encode:
+        encoder = "copy"
+    elif use_nvenc and nvenc_available:
+        encoder = "h264_nvenc"
+    else:
+        encoder = "libx264"
+        if use_nvenc and alog:
+            alog.warning("NVENC requested but unavailable; falling back to CPU libx264.", scope="process")
+
+    encoder_fallback = None
     try:
         while True:
-            if cancel_event and cancel_event.is_set():
-                proc.terminate()
-                proc.wait(timeout=5)
-                raise ApiError(499, "cancelled", "Processing cancelled.")
-            line = proc.stdout.readline() if proc.stdout else ""
-            if not line:
-                if proc.poll() is not None:
-                    break
-                continue
-            line = line.strip()
-            if "=" in line:
-                k, v = line.split("=", 1)
-                if k == "out_time_us" and dur_s > 0:
-                    try:
-                        us = int(v)
-                        sec = us / 1_000_000.0
-                        pct = round(min(99.9, max(0.0, 100.0 * sec / dur_s)), 1)
-                        elapsed = max(0.05, time.monotonic() - t_start)
-                        speed = sec / elapsed
-                        eta = round((dur_s - sec) / speed, 1) if speed > 0 and dur_s > sec else None
-                        if on_progress:
-                            on_progress({"stage": "ffmpeg", "filename": src_path.name, "pct": pct, "speed_x": round(speed, 2), "eta_s": eta})
-                        if alog:
-                            alog.progress(f"proc:{src_path.name}", f"Processing {src_path.name} — {pct:.0f}%", pct=pct, scope="process")
-                    except ValueError:
-                        pass
-        _, err_text = proc.communicate()
-        if proc.returncode != 0:
-            raise ApiError(500, "ffmpeg_failed", f"FFmpeg failed ({proc.returncode}): {(err_text or '').strip()[-300:]}")
+            full = cmd[:video_at] + video_args(encoder) + cmd[video_at:]
+            returncode, err_text = _run_ffmpeg(full, src_path.name, dur_s, cancel_event, on_progress, alog)
+            if returncode == 0:
+                break
+            if encoder != "h264_nvenc":
+                raise ApiError(500, "ffmpeg_failed", f"FFmpeg failed ({returncode}): {err_text.strip()[-300:]}")
+            encoder_fallback = err_text.strip()[-300:] or f"exit code {returncode}"
+            encoder = "libx264"
+            if alog:
+                alog.warning(f"GPU encode failed for {src_path.name}; retrying on CPU: {encoder_fallback}", scope="process")
         tmp_out.replace(out_path)
     finally:
         if tmp_out.exists():
@@ -408,6 +434,8 @@ def process_video_item(
             if Path(p).is_file()
         ],
         "downscaled": need_encode,
+        "encoder": encoder,
+        "encoder_fallback_reason": encoder_fallback,
         "container_fallback_reason": fallback_reason,
         "verification": verification,
         "ai_subtitle": ai_result if run_ai else {"skipped": True, "reason": ai_reason},

@@ -9,19 +9,18 @@ import time
 from collections import deque
 from pathlib import Path
 
-from . import priority
+from . import deps as depstate
+from . import hardware, priority
 from .errors import ApiError, busy
 
 STEPS = {
-    "gpu_check": "Detect GPU and NVENC",
-    "ffmpeg": "Verify FFmpeg and FFprobe",
-    "dependencies": "Check torrent and AI packages",
+    "python": "Detect Python",
+    "gpu_check": "Detect hardware and GPU",
+    "ffmpeg": "Verify FFmpeg and NVENC",
+    "dependencies": "Install missing packages",
     "verify": "Verify toolchain",
-}
-
-PACKAGE_PROBES = {
-    "libtorrent": (["libtorrent>=2.0"], "import libtorrent as lt; print(lt.__version__)"),
-    "faster_whisper": (["faster-whisper>=1.0"], "import faster_whisper as fw; print(getattr(fw, '__version__', 'ok'))"),
+    "download_engine": "Initialize download engine",
+    "processing_engine": "Initialize processing engine",
 }
 
 
@@ -63,12 +62,21 @@ class SetupManager:
             "ffprobe_version": None,
             "libtorrent_version": None,
             "faster_whisper_version": None,
+            "gpu_mem_total_mb": None,
+            "gpu_mem_free_mb": None,
+            "nvenc_reason": None,
+            "cuda": False,
+            "gpu_hint": None,
         }
+        self.deps = getattr(ctx, "deps", None) or depstate.DependencyManager()
 
     def status(self):
         with self.lock:
+            dependencies = self.deps.snapshot()
             return dict(
                 state=self.state,
+                ready=self.state == "done" and dependencies["state"] == depstate.INSTALLED,
+                dependencies=dependencies,
                 percent=round(sum(s["percent"] for s in self.steps) / len(self.steps), 1),
                 current_step=self.current["id"] if self.current else None,
                 started_at=self.started_at,
@@ -154,7 +162,7 @@ class SetupManager:
         )
         with self.lock:
             self.proc = proc
-        tail = deque(maxlen=25)
+        tail = deque(maxlen=40)
         try:
             assert proc.stdout is not None
             for line in proc.stdout:
@@ -172,7 +180,8 @@ class SetupManager:
                 if self.proc is proc:
                     self.proc = None
         if check and rc != 0:
-            snippet = " | ".join(list(tail)[-3:]) or f"exit code {rc}"
+            errors = [ln for ln in tail if ln.startswith("ERROR")]
+            snippet = " | ".join((errors or list(tail))[-6:]) or f"exit code {rc}"
             raise RuntimeError(f"{cmd[0]} failed ({rc}): {snippet}")
         return rc == 0
 
@@ -240,30 +249,23 @@ class LocalSetup:
     def __call__(self, step_id, install_optional=True):
         return getattr(self, step_id)(install_optional=install_optional)
 
+    def python(self, install_optional=True):
+        info = hardware.python_info()
+        self.m.log(f"Python {info['version']} at {info['path']}")
+
     def gpu_check(self, install_optional=True):
-        info = self.m.ctx.probes.gpu()
-        self.gpu = bool(info)
-        nvenc = False
-        if self.gpu and shutil.which("ffmpeg"):
-            try:
-                out = subprocess.run(
-                    ["ffmpeg", "-hide_banner", "-encoders"],
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                )
-                nvenc = "h264_nvenc" in (out.stdout or "")
-            except (OSError, subprocess.SubprocessError):
-                nvenc = False
-        self.nvenc = nvenc
+        found = hardware.gpus()
+        info = found[0] if found else {}
+        self.gpu = bool(found)
         with self.m.lock:
-            self.m.capabilities["gpu"] = self.gpu
-            self.m.capabilities["gpu_name"] = info.get("name") if info else None
-            self.m.capabilities["nvenc"] = nvenc
-        if info:
-            self.m.log(f"GPU detected: {info.get('name')} (NVENC={'yes' if nvenc else 'no'})")
+            self.m.capabilities.update(
+                gpu=self.gpu, gpu_name=info.get("name"), gpu_mem_total_mb=info.get("mem_total_mb"),
+                gpu_mem_free_mb=info.get("mem_free_mb"), nvenc=False,
+                gpu_hint=None if found else hardware.NO_GPU_HINT)
+        if found:
+            self.m.log(f"GPU detected: {info['name']} ({info.get('mem_free_mb')} of {info.get('mem_total_mb')} MB free)")
             return None
-        self.m.log("No GPU detected; CPU libx264 encoding and CPU Whisper fallback will be used")
+        self.m.log(hardware.NO_GPU_HINT)
         return "CPU runtime (no GPU attached)"
 
     def ffmpeg(self, install_optional=True):
@@ -281,65 +283,72 @@ class LocalSetup:
         enc = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=10)
         if "libx264" not in (enc.stdout or ""):
             raise RuntimeError("ffmpeg build lacks libx264 encoder")
+        usable, reason = hardware.nvenc_test() if self.gpu else (False, "no GPU allocated")
+        self.nvenc = usable
         with self.m.lock:
-            self.m.capabilities["ffmpeg_version"] = ff_line
-            self.m.capabilities["ffprobe_version"] = fp_line
-            self.m.capabilities["nvenc"] = "h264_nvenc" in (enc.stdout or "") and self.gpu
+            self.m.capabilities.update(ffmpeg_version=ff_line, ffprobe_version=fp_line, nvenc=usable,
+                                       nvenc_reason=reason)
         self.m.log(f"Verified {ff_line}")
+        self.m.log("NVENC test encode succeeded" if usable else f"NVENC not usable ({reason}); encoding uses libx264")
 
     def dependencies(self, install_optional=True):
         self.cache.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ, PIP_CACHE_DIR=str(self.cache), PYTHONUNBUFFERED="1")
-        items = list(PACKAGE_PROBES.items())
+        names = list(self.m.deps.packages)
         with self.m.lock:
-            self.m.current["sub"] = children = [row(k, k.replace("_", " ")) for k, _ in items]
-        for i, (key, (packages, probe)) in enumerate(items):
+            self.m.current["sub"] = children = [row(k, k.replace("_", " ")) for k in names]
+
+        def pip_install(argv):
+            self.m.command(argv, timeout=900, env=env)
+
+        failures = []
+        for i, name in enumerate(names):
             child = children[i]
             start = time.time()
             with self.m.lock:
                 child.update(state="running", started_at=start)
-            self.m.progress(f"Checking {key}", round(100 * i / len(items)))
-            try:
-                res = subprocess.run(
-                    [sys.executable, "-c", probe],
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                )
-                if res.returncode == 0:
-                    ver = (res.stdout or "").strip() or "ok"
-                    state = "skipped"
-                elif not install_optional:
-                    ver = None
-                    state = "skipped"
-                else:
-                    self.m.command([sys.executable, "-m", "pip", "install", "-q", *packages], timeout=900, env=env)
-                    res2 = subprocess.run(
-                        [sys.executable, "-c", probe],
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                        check=True,
-                    )
-                    ver = (res2.stdout or "").strip() or "ok"
-                    state = "done"
-                with self.m.lock:
-                    self.m.capabilities[f"{key}_version"] = ver
-                    child.update(state=state, percent=100, message=ver or "not installed", took_s=round(time.time() - start, 2))
-            except Exception as exc:
-                with self.m.lock:
-                    child.update(state="failed", message=str(exc), took_s=round(time.time() - start, 2))
-                raise
+            self.m.progress(f"Checking {name}", round(100 * i / len(names)))
+            record = self.m.deps.ensure(name, pip_install if install_optional else None)
+            if record["state"] == depstate.INSTALLED:
+                state = "done" if record.get("installed_now") else "skipped"
+                message = record["version"]
+            elif record["state"] == depstate.FAILED:
+                state, message = "failed", record["error"]
+                failures.append(f"{name}: {record['error']}")
+            else:
+                state, message = "skipped", "not installed"
+            with self.m.lock:
+                self.m.capabilities[f"{name}_version"] = record["version"]
+                child.update(state=state, percent=100, message=message, took_s=round(time.time() - start, 2))
+        if failures:
+            raise RuntimeError(" ; ".join(failures))
 
     def verify(self, install_optional=True):
         self.m.progress("Running final toolchain checks", 50)
         for prog in ("ffmpeg", "ffprobe"):
             if not shutil.which(prog):
                 raise RuntimeError(f"{prog} missing from PATH")
+        for name, record in self.m.deps.snapshot()["packages"].items():
+            if record["state"] == depstate.INSTALLED:
+                version, error = self.m.deps.check(name)
+                if not version:
+                    raise RuntimeError(f"{name} stopped importing: {error}")
         with self.m.lock:
-            caps = dict(self.m.capabilities)
-        self.m.log(
-            f"Ready: ffmpeg={'yes' if caps.get('ffmpeg_version') else 'no'}, "
-            f"libtorrent={caps.get('libtorrent_version') or 'missing'}, "
-            f"faster_whisper={caps.get('faster_whisper_version') or 'missing'}"
-        )
+            self.m.capabilities["cuda"] = bool(hardware.cuda_info()["ctranslate2_devices"])
+
+    def download_engine(self, install_optional=True):
+        if self.m.deps.items["libtorrent"]["state"] != depstate.INSTALLED:
+            return "Optional download engine not installed"
+        from . import torrent  # no session is opened here: that stays behind the acknowledgement
+        error = torrent._load_lt()
+        if error or not hasattr(torrent.lt, "session"):
+            raise RuntimeError(f"download engine failed to initialize: {error or 'no session class'}")
+
+    def processing_engine(self, install_optional=True):
+        test = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=s=128x128:d=0.2",
+             "-c:v", "libx264", "-preset", "ultrafast", "-f", "null", "-"],
+            capture_output=True, text=True, timeout=60)
+        if test.returncode != 0:
+            raise RuntimeError(f"CPU test encode failed: {test.stderr.strip()[-300:]}")
+        self.m.log(f"Processing engine ready (video encoder: {'h264_nvenc' if self.nvenc else 'libx264'})")
