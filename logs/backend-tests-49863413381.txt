@@ -1,0 +1,46 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 61 items
+
+tests/test_actions_pipeline.py ...........................               [ 44%]
+tests/test_media_and_subtitles.py ...                                    [ 49%]
+tests/test_release_flow.py .........F                                    [ 65%]
+tests/test_storage.py .....................                              [100%]
+
+=================================== FAILURES ===================================
+_________ test_extract_checkpoint_and_ledger_detect_deleted_split_part _________
+
+    def test_extract_checkpoint_and_ledger_detect_deleted_split_part():
+        assets_missing_part = [
+            {"id": 2, "name": "file1-1.mkv.part002", "size": 68133, "state": "uploaded"},
+            {"id": 3, "name": "file1-1.mkv.manifest.json", "size": 624, "state": "uploaded"},
+        ]
+        history = [
+            {
+                "file": "file1-1",
+                "stage": "done",
+                "source_key": "source1",
+                "manifest_asset": "file1-1.mkv.manifest.json",
+                "part_assets": ["file1-1.mkv.part001", "file1-1.mkv.part002"],
+            }
+        ]
+        ledger = [{
+            "job_id": "j1",
+            "source_file_id": "file1-1",
+            "assets": ["file1-1.mkv.part001", "file1-1.mkv.part002", "file1-1.mkv.manifest.json"],
+            "status": "verified",
+        }]
+>       completed_files, completed_sources, _, _ = pipeline._extract_checkpoint(
+                                                   ^^^^^^^^
+            history, assets_missing_part, state_ledger=ledger
+        )
+E       NameError: name 'pipeline' is not defined
+
+tests/test_release_flow.py:219: NameError
+=========================== short test summary info ============================
+FAILED tests/test_release_flow.py::test_extract_checkpoint_and_ledger_detect_deleted_split_part - NameError: name 'pipeline' is not defined
+========================= 1 failed, 60 passed in 8.73s =========================
