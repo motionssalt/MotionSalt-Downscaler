@@ -1,5 +1,6 @@
 """Download -> encode -> publish to a PRIVATE repo release. Public logs never see names or URLs."""
-import json, os, queue, re, subprocess, sys, tempfile, threading, time, uuid, zipfile
+import hashlib, json, os, queue, re, subprocess, sys, tempfile, threading, time, uuid, zipfile
+from collections import deque
 from pathlib import Path
 from urllib.parse import urlsplit
 from contextlib import redirect_stderr, redirect_stdout
@@ -14,10 +15,10 @@ from msd.media import direct_response, drive_link
 MODES = {"visually_lossless": ("20", "slow"), "balanced": ("25", "medium"), "lossless": (None, "medium")}
 LIMIT = 2 * 1024**3  # GitHub release asset must be smaller than this
 
-def run(cmd):
+def run(cmd, *, timeout=None):
     # Media tools must not inherit the private storage credential or runner secrets.
     env = None if cmd[0] == "gh" else {"PATH": os.defpath, "LANG": "C.UTF-8"}
-    p = subprocess.run(cmd, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+    p = subprocess.run(cmd, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=timeout)
     if p.returncode:
         raise RuntimeError(f"{cmd[0]} failed (exit {p.returncode})")
     return p.stdout
@@ -60,14 +61,16 @@ def encode_cmd(src, dst, mode, height, src_height, video_index=0, subtitles=()):
 
 class Events:
     def __init__(self, job_id, publish):
-        self.job_id, self.publish, self.items, self.lock = job_id, publish, [], threading.Lock()
+        self.job_id, self.publish, self.items, self.lock = job_id, publish, deque(maxlen=200), threading.Lock()
     def __call__(self, file, stage, **extra):
         with self.lock:
             self.items.append({"job_id": self.job_id, "event_id": uuid.uuid4().hex, "ts": time.time(),
                                "file": file, "stage": stage, **extra})
             try:
-                self.publish(self.items[-200:])
+                self.publish(list(self.items))
             except Exception:
+                if file == "job":  # Never report success without the private terminal state.
+                    raise
                 print("event publish failed")
 
 def download(url, dest, progress=None):
@@ -229,6 +232,37 @@ def process(job, work, emit, upload):
             failed.append("package"); emit("package", "failed", error="package_or_publish_failed")
     return failed
 
+def retry(operation, *, attempts=3):
+    for attempt in range(attempts):
+        try:
+            return operation()
+        except (RuntimeError, subprocess.TimeoutExpired):
+            if attempt == attempts - 1:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def upload_asset(repo, tag, asset):
+    """Recover a lost upload response without deleting a verified copy of the same bytes."""
+    with asset.open("rb") as source:
+        digest = "sha256:" + hashlib.file_digest(source, "sha256").hexdigest()
+    size = asset.stat().st_size
+
+    def matches():
+        meta = json.loads(run(["gh", "api", f"repos/{repo}/releases/tags/{tag}"], timeout=60))
+        return any(entry.get("name") == asset.name and entry.get("state") == "uploaded" and
+                   entry.get("size") == size and entry.get("digest") == digest
+                   for entry in meta.get("assets", []))
+
+    def upload():
+        if not matches():
+            run(["gh", "release", "upload", tag, str(asset), "-R", repo, "--clobber"], timeout=1800)
+        if not matches():
+            raise RuntimeError("private release asset failed verification")
+
+    retry(upload)
+
+
 def main(job_id):
     if not JOB_ID.fullmatch(job_id):
         sys.exit("invalid job id")
@@ -251,9 +285,15 @@ def main(job_id):
         if history and history[-1].get("file") == "job" and history[-1].get("stage") == "done":
             print("job already complete; nothing to do")
             return
-    emit = Events(job_id, lambda ev: run(["gh", "release", "edit", tag, "-R", repo, "--notes", json.dumps(ev)]))
+    def publish(ev):
+        # Retry the terminal marker; telemetry remains best-effort and time-limited.
+        def edit():
+            return run(["gh", "release", "edit", tag, "-R", repo, "--notes", json.dumps(ev)], timeout=30)
+        return retry(edit) if ev[-1]["file"] == "job" else edit()
+
+    emit = Events(job_id, publish)
     with tempfile.TemporaryDirectory(prefix="msd-", dir=os.environ.get("RUNNER_TEMP")) as temp:
-        failed = process(job, Path(temp), emit, lambda f: run(["gh", "release", "upload", tag, str(f), "-R", repo, "--clobber"]))
+        failed = process(job, Path(temp), emit, lambda f: upload_asset(repo, tag, f))
     emit("job", "failed" if failed else "done", failed_count=len(failed))
     print(f"finished; {len(failed)} failed")
     sys.exit(1 if failed else 0)
