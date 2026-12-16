@@ -175,8 +175,8 @@ def test_sweeper_persists_backoff_and_generation():
     def fake_gh(args, inp=None):
         if args[0] == "workflow":
             dispatches.append(args); return ""
-        if args[0] == "api" and args[1] != "--method":
-            p = args[1]
+        if args[0] == "api" and "--method" not in args:
+            p = args[-1]
             if p.endswith("/contents/state"):
                 return json.dumps([{"name": "j1.json", "path": "state/j1.json"}])
             cp = p.split("/contents/", 1)[1]
