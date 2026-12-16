@@ -1,0 +1,201 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.7.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core:processResources NO-SOURCE
+> Task :core:processTestResources NO-SOURCE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :colabhost:preBuild UP-TO-DATE
+> Task :colabhost:preDebugBuild UP-TO-DATE
+> Task :colabhost:processDebugNavigationResources
+> Task :app:processDebugNavigationResources
+> Task :colabhost:generateDebugResources
+> Task :colabhost:packageDebugResources
+> Task :colabhost:parseDebugLocalResources
+> Task :colabhost:javaPreCompileDebug
+> Task :app:parseDebugLocalResources
+> Task :app:javaPreCompileDebug
+> Task :colabhost:writeDebugAarMetadata
+> Task :colabhost:generateDebugRFile
+> Task :app:generateDebugRFile
+> Task :app:mapDebugSourceSetPaths
+> Task :app:checkDebugAarMetadata
+> Task :app:compileDebugNavigationResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :colabhost:extractDeepLinksDebug
+> Task :colabhost:mapDebugSourceSetPaths
+> Task :colabhost:compileDebugLibraryResources
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :colabhost:generateDebugAssets UP-TO-DATE
+> Task :colabhost:mergeDebugAssets
+> Task :colabhost:processDebugManifest
+> Task :app:mergeDebugResources
+> Task :app:mergeDebugAssets
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+
+> Task :app:mergeDebugUnitTestManifest
+/home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest5782507498915467675.xml:25:5-88:19 Warning:
+	application@android:usesCleartextTraffic was tagged at tempFile2ProcessTestManifest5782507498915467675.xml:25 to replace other declarations but no other declaration present
+
+> Task :app:processDebugUnitTestManifest
+> Task :app:processDebugManifestForPackage
+> Task :app:processDebugResources
+> Task :app:packageDebugUnitTestForUnitTest
+> Task :app:generateDebugUnitTestConfig
+
+> Task :core:compileKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/main/kotlin/com/motionsalt/core/dl/DlNotifications.kt:123:73 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Long'.
+
+> Task :core:compileJava NO-SOURCE
+> Task :core:classes UP-TO-DATE
+> Task :core:jar
+
+> Task :core:compileTestKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/GitHubIntegrationTest.kt:22:35 The corresponding parameter in the supertype 'Dispatcher' is named 'request'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/GitHubIntegrationTest.kt:109:35 The corresponding parameter in the supertype 'Dispatcher' is named 'request'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/GitHubIntegrationTest.kt:147:35 The corresponding parameter in the supertype 'Dispatcher' is named 'request'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:102:35 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobVerification'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:103:35 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobVerification'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:104:40 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobVerification'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:106:40 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobAiSubtitleResult'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:107:34 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobAiSubtitleResult'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/dl/DlNotificationsTest.kt:76:83 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/dl/DlNotificationsTest.kt:78:79 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/dl/DlNotificationsTest.kt:78:120 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/dl/DownloaderTest.kt:321:68 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Double'.
+
+> Task :core:compileTestJava NO-SOURCE
+> Task :core:testClasses UP-TO-DATE
+> Task :colabhost:compileDebugKotlin
+> Task :core:test
+> Task :colabhost:compileDebugJavaWithJavac NO-SOURCE
+> Task :colabhost:processDebugJavaRes
+> Task :colabhost:bundleLibRuntimeToJarDebug
+> Task :colabhost:bundleLibCompileToJarDebug
+
+> Task :app:compileDebugKotlin FAILED
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/data/GitHubDownloadManager.kt:207:81 No parameter with name 'plan' found.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/data/GitHubDownloadManager.kt:301:86 Smart cast to 'Long' is impossible, because 'runId' is a public API property declared in different module.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/data/GitHubDownloadManager.kt:356:84 No parameter with name 'plan' found.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:41:17 Property delegate must have a 'getValue(Nothing?, KProperty0<??? (Unknown type for type parameter T)>)' method. None of the following functions is applicable:
+fun <T> State<T>.getValue(thisObj: Any?, property: KProperty<*>): T
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:41:20 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:41:30 Unresolved reference 'records'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:41:38 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:50:44 Function invocation 'size(...)' expected.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:180:50 Unresolved reference 'id'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:181:51 Unresolved reference 'id'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:182:46 Unresolved reference 'doneBytes'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:186:36 Unresolved reference 'name'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:188:33 No parameter with name 'text' found.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:191:33 No value passed for parameter 'label'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:194:37 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:194:37 Inapplicable candidate(s): fun <T : Any> listOfNotNull(vararg elements: T?): List<T>
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:195:31 Unresolved reference 'state'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:196:31 None of the following candidates is applicable:
+
+fun Modifier.size(size: Dp): Modifier:
+  Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
+fun Modifier.size(size: Dp): Modifier
+
+fun Modifier.size(width: Dp, height: Dp): Modifier:
+  Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
+fun Modifier.size(width: Dp, height: Dp): Modifier
+
+fun Modifier.size(size: DpSize): Modifier:
+  Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
+fun Modifier.size(size: DpSize): Modifier
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:196:37 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:196:37 Cannot infer type for type parameter 'R'. Specify it explicitly.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:196:37 Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
+fun <T, R> T.let(block: (T) -> R): R
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:196:41 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:200:36 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:201:27 Unresolved reference 'message'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:201:36 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:201:36 Cannot infer type for type parameter 'R'. Specify it explicitly.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:201:40 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:202:38 None of the following candidates is applicable:
+
+fun Modifier.size(size: Dp): Modifier:
+  Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
+fun Modifier.size(size: Dp): Modifier
+
+fun Modifier.size(width: Dp, height: Dp): Modifier:
+  Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
+fun Modifier.size(width: Dp, height: Dp): Modifier
+
+fun Modifier.size(size: DpSize): Modifier:
+  Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
+fun Modifier.size(size: DpSize): Modifier
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:203:50 Unresolved reference 'compareTo'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:204:82 None of the following candidates is applicable:
+
+fun div(other: Byte): Float:
+  Argument type mismatch: actual type is 'Any', but 'Byte' was expected.
+
+fun div(other: Short): Float:
+  Argument type mismatch: actual type is 'Any', but 'Short' was expected.
+
+fun div(other: Int): Float:
+  Argument type mismatch: actual type is 'Any', but 'Int' was expected.
+
+fun div(other: Long): Float:
+  Argument type mismatch: actual type is 'Any', but 'Long' was expected.
+
+fun div(other: Float): Float:
+  Argument type mismatch: actual type is 'Any', but 'Float' was expected.
+
+fun div(other: Double): Double:
+  Argument type mismatch: actual type is 'Any', but 'Double' was expected.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:205:36 Condition type mismatch: inferred type is 'WideNavigationRailValue' but 'Boolean' was expected.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:205:39 Unresolved reference 'state'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:207:85 Unresolved reference 'id'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:208:35 Unresolved reference 'state'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:209:38 Condition type mismatch: inferred type is 'WideNavigationRailValue' but 'Boolean' was expected.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:209:41 Unresolved reference 'state'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:210:35 Unresolved reference 'state'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:211:33 Condition type mismatch: inferred type is 'WideNavigationRailValue' but 'Boolean' was expected.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt:211:36 Unresolved reference 'state'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:104:39 No value passed for parameter 'shapes'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:104:39 No value passed for parameter 'content'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:104:108 Syntax error: Expecting '"'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:104:108 Syntax error: Expecting ','.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:105:17 Unresolved reference 'Copy'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:105:17 Literals must be surrounded by whitespace.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:105:22 Unresolved reference 'all'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:105:26 Literals must be surrounded by whitespace.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:105:35 Syntax error: Expecting '"'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:105:35 Syntax error: Expecting ','.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:106:13 'if' must have both main and 'else' branches when used as an expression.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:106:13 Argument type mismatch: actual type is 'Unit', but 'CharSequence' was expected.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:106:54 @Composable invocations can only happen from the context of a @Composable function
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:106:112 Syntax error: Expecting ')'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:107:10 Syntax error: Expecting ')'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:109:2 Syntax error: Expecting '}'.
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1797423250323.json
+
+[Incubating] Problems report is available at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 47s
+44 actionable tasks: 44 executed
