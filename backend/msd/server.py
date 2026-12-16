@@ -11,7 +11,7 @@ from .auth import extract_token, token_ok
 from .errors import ApiError
 from .version import API_VERSION, MIN_APP_VERSION
 
-ROUTE_MODULES = ["routes_setup", "routes_inputs", "routes_jobs", "routes_files", "routes_package", "routes_misc"]
+ROUTE_MODULES = ["routes_setup", "routes_inputs", "routes_jobs", "routes_files", "routes_package", "routes_transfers", "routes_misc"]
 
 
 def create_app(ctx):

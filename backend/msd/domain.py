@@ -7,6 +7,7 @@ from .selftest import SelfTestManager
 from .setup import SetupManager
 from .sources import SourceManager
 from .torrent import TorrentManager
+from .transfers import TransferManager
 
 
 def attach(ctx):
@@ -15,6 +16,7 @@ def attach(ctx):
         "ai_subtitles": True,
         "gofile": True,
         "range_download": True,
+        "github_transfers": True,
     }
     ctx.limits = {
         "max_concurrent_downloads": 8,
@@ -26,5 +28,6 @@ def attach(ctx):
     ctx.torrents = TorrentManager(ctx)
     ctx.sources = SourceManager(ctx)
     ctx.jobs = JobManager(ctx)
+    ctx.transfers = TransferManager(ctx)
     ctx.engine = None
-    ctx.managers.extend([ctx.setup, ctx.torrents, ctx.sources, ctx.jobs])
+    ctx.managers.extend([ctx.setup, ctx.torrents, ctx.sources, ctx.jobs, ctx.transfers])

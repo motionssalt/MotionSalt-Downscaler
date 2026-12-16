@@ -22,17 +22,36 @@ class Cancelled(Exception):
     pass
 
 
-def source_files(out_root: Path) -> list[Path]:
-    return [p for p in sorted(out_root.rglob("*")) if p.is_file() and PACKAGE_DIR not in p.relative_to(out_root).parts]
+def _normalize_selected(out_root: Path, selected_rel_paths: list[str] | None) -> set[str] | None:
+    if selected_rel_paths is None:
+        return None
+    base = out_root.resolve()
+    wanted: set[str] = set()
+    for raw in selected_rel_paths:
+        rel = str(raw or "").strip().lstrip("/").replace("\\", "/")
+        if not rel or ".." in Path(rel).parts:
+            continue
+        candidate = (base / rel).resolve()
+        if candidate != base and base in candidate.parents and candidate.is_file():
+            wanted.add(str(candidate.relative_to(base)).replace("\\", "/"))
+    return wanted
 
 
-def make_zip(out_root: Path, dest: Path, on_bytes=lambda n: None, stop=lambda: False) -> Path:
+def source_files(out_root: Path, selected_rel_paths: list[str] | None = None) -> list[Path]:
+    all_files = [p for p in sorted(out_root.rglob("*")) if p.is_file() and PACKAGE_DIR not in p.relative_to(out_root).parts]
+    wanted = _normalize_selected(out_root, selected_rel_paths)
+    if wanted is None:
+        return all_files
+    return [p for p in all_files if str(p.relative_to(out_root)).replace("\\", "/") in wanted]
+
+
+def make_zip(out_root: Path, dest: Path, on_bytes=lambda n: None, stop=lambda: False, selected_rel_paths: list[str] | None = None) -> Path:
     """Stored (uncompressed) ZIP keeping the folder structure; video does not compress further."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".tmp")
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
-            for p in source_files(out_root):
+            for p in source_files(out_root, selected_rel_paths):
                 info = zipfile.ZipInfo.from_file(p, str(p.relative_to(out_root)))
                 with z.open(info, "w", force_zip64=True) as w, open(p, "rb") as r:
                     for blk in iter(lambda: r.read(BUF), b""):
@@ -121,15 +140,16 @@ class PackageManager:
                 raise not_found("Package")
             return self._public(self.tasks[pid])
 
-    def create(self, job_id: str, zip_it: bool, gofile: bool, part_mb: int = DEFAULT_PART_MB):
+    def create(self, job_id: str, zip_it: bool, gofile: bool, part_mb: int = DEFAULT_PART_MB, selected_rel_paths: list[str] | None = None):
         job = self.ctx.jobs.get(job_id)
         if job["state"] in ("running", "queued"):
             raise ApiError(409, "job_active", "Wait for the job to finish before packaging.")
         with self.ctx.jobs.lock:
             out_root = Path(self.ctx.jobs.jobs[job_id]["_out_root"])
-        files = source_files(out_root)
+        files = source_files(out_root, selected_rel_paths)
         if not files:
-            raise ApiError(422, "no_outputs", "This job has no output files.")
+            msg = "None of the selected files exist on this runtime." if selected_rel_paths is not None else "This job has no output files."
+            raise ApiError(422, "no_outputs", msg)
         if not zip_it and not gofile:
             raise ApiError(422, "nothing_to_do", "Choose ZIP, a temp link, or both.")
         if part_mb < 1:
@@ -140,7 +160,7 @@ class PackageManager:
             "done_bytes": 0, "total_bytes": sum(p.stat().st_size for p in files), "file_count": len(files),
             "source_bytes": (job.get("summary") or {}).get("total_source_bytes"),
             "parts": [], "links": [], "error": None,
-            "_zip": zip_it, "_gofile": gofile, "_part": part_mb * 1024 * 1024, "_out": out_root,
+            "_zip": zip_it, "_gofile": gofile, "_part": part_mb * 1024 * 1024, "_out": out_root, "_selected": list(selected_rel_paths) if selected_rel_paths is not None else None,
             "_stop": threading.Event(), "_token": None, "_folder": None,
         }
         with self.lock:
@@ -199,10 +219,12 @@ class PackageManager:
     def _prepare(self, t, stop):
         out = t["_out"]
         pack = out / PACKAGE_DIR
-        files = source_files(out)
+        sel = t.get("_selected")
+        files = source_files(out, sel)
         if t["_zip"]:
             add = self._progress(t, "zipping", sum(p.stat().st_size for p in files))
-            files = [make_zip(out, pack / f"MotionSalt-{t['job_id']}.zip", add, stop)]
+            zip_name = f"MotionSalt-{t['job_id']}-selected.zip" if sel is not None else f"MotionSalt-{t['job_id']}.zip"
+            files = [make_zip(out, pack / zip_name, add, stop, selected_rel_paths=sel)]
         parts = []
         for f in files:
             if t["_gofile"] and f.stat().st_size > t["_part"]:

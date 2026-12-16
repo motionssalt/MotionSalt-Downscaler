@@ -240,6 +240,116 @@ class SourceManager:
             b["state"] = "ready" if b["items"] else b["state"]
         return ok
 
+    def begin_remote_batch(self, transfer_id: str, save_dir: Path, expected: int = 0, auto_process: dict | None = None, source_type: str = "github_actions") -> tuple[str, str | None]:
+        """Create a batch fed by a remote downloader (e.g. GitHub Actions) as each verified file lands."""
+        bid = f"gh-{transfer_id}"
+        save_dir.mkdir(parents=True, exist_ok=True)
+        job_id = None
+        if auto_process is not None:
+            job = self.ctx.jobs.create_streaming(bid, auto_process, expected=max(0, int(expected)))
+            job_id = job["id"]
+        with self.lock:
+            self.batches[bid] = {
+                "id": bid,
+                "source_type": source_type,
+                "transfer_id": transfer_id,
+                "state": "downloading",
+                "items": [],
+                "unmatched_subtitles": [],
+                "ambiguous_subtitles": [],
+                "errors": [],
+                "progress": {"done_links": 0, "total_links": max(0, int(expected)), "current_file": None, "pct": 0.0, "speed_bps": 0.0, "files": []},
+                "auto_process": bool(auto_process is not None),
+                "job_id": job_id,
+                "created_at": time.time(),
+                "_dir": str(save_dir),
+            }
+        return bid, job_id
+
+    def ingest_remote_file(self, bid: str, local_path: Path, rel_path: str | None = None, source_type: str = "github_actions") -> dict | None:
+        """Validate one transferred file on disk, add to the batch, and feed into Colab's processing queue immediately."""
+        with self.lock:
+            b = self.batches.get(bid)
+            if not b:
+                raise not_found("Batch")
+            root_dir = Path(b["_dir"]).resolve()
+            jid = b.get("job_id") if b.get("auto_process") else None
+        target = local_path.resolve()
+        if target != root_dir and root_dir not in target.parents:
+            raise ApiError(400, "invalid_path", "File path escapes batch directory.")
+        if not target.is_file():
+            raise not_found("File")
+        ext = target.suffix.lower()
+        rel = (rel_path or str(target.relative_to(root_dir))).replace("\\", "/")
+        if ext in SUBTITLES:
+            return None
+        if ext not in VIDEOS:
+            raise ApiError(422, "not_media", f"{target.name} is not a supported video format.")
+        subs = [p for p in root_dir.rglob("*") if p.is_file() and p.suffix.lower() in SUBTITLES]
+        errors: list[dict] = []
+        before_items = []
+        with self.lock:
+            before_items = list(self.batches[bid]["items"])
+        if any(it.get("rel_path") == rel for it in before_items):
+            return next(it for it in before_items if it.get("rel_path") == rel)
+        probe = inspect_video(target)
+        sub_rels = [str(p.relative_to(root_dir)).replace("\\", "/") for p in subs]
+        sub_map = {str(p.relative_to(root_dir)).replace("\\", "/"): str(p) for p in subs}
+        matched = match_subtitles([rel], sub_rels)
+        ext_subs = [
+            {**m, "filename": os.path.basename(m["path"]), "abs_path": sub_map.get(m["path"]),
+             "companion_abs_path": sub_map.get(m.get("companion")) if m.get("companion") else None}
+            for m in matched["matches"].get(rel, [])
+        ]
+        item = {
+            "id": uuid4().hex[:10],
+            "filename": target.name,
+            "rel_path": rel,
+            "abs_path": str(target),
+            "source_type": source_type,
+            "selected": True,
+            "probe": probe,
+            "external_subtitles": ext_subs,
+        }
+        with self.lock:
+            b = self.batches[bid]
+            b["items"].append(item)
+            b["progress"]["done_links"] = len(b["items"])
+            tot = max(b["progress"].get("total_links") or 0, len(b["items"]))
+            b["progress"]["total_links"] = tot
+            b["progress"]["current_file"] = target.name
+            b["progress"]["pct"] = round(100.0 * len(b["items"]) / tot, 1) if tot else 100.0
+            b["errors"].extend(errors)
+        self.ctx.alog.info(f"Verified {target.name} from GitHub transfer; ready for processing.", scope="process")
+        if jid:
+            self.ctx.jobs.feed(jid, item)
+        return item
+
+    def finish_remote_batch(self, bid: str, errors: list[dict] | None = None, cancelled: bool = False) -> dict:
+        with self.lock:
+            b = self.batches.get(bid)
+            if not b:
+                raise not_found("Batch")
+            jid = b.get("job_id") if b.get("auto_process") else None
+            if errors:
+                b["errors"].extend(errors)
+        if cancelled and jid:
+            self.ctx.jobs.cancel_feed_if_any(jid)
+        elif jid:
+            self.ctx.jobs.end_feed(jid)
+        with self.lock:
+            b = self.batches[bid]
+            if cancelled:
+                b["state"] = "cancelled"
+            elif b["items"]:
+                b["state"] = "ready"
+            elif b["errors"]:
+                b["state"] = "failed"
+            else:
+                b["state"] = "empty"
+            b["progress"]["pct"] = 100.0
+        return self.get_batch(bid)
+
     def _finish_streaming(self, bid: str, errors: list[dict], jid: str):
         self.ctx.jobs.end_feed(jid)
         with self.lock:

@@ -1,0 +1,94 @@
+name: MotionSalt Remote Download
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Remote download job ID"
+        required: true
+        type: string
+      urls_json:
+        description: "JSON array of HTTP(S) or Google Drive URLs"
+        required: true
+        type: string
+      transfer_id:
+        description: "Optional Colab transfer session ID for direct streaming"
+        required: false
+        default: ""
+        type: string
+      colab_url:
+        description: "Optional active Colab tunnel base URL"
+        required: false
+        default: ""
+        type: string
+      transfer_token:
+        description: "Optional short-lived scoped Colab transfer token"
+        required: false
+        default: ""
+        type: string
+      transfer_mode:
+        description: "auto | direct_colab | artifact"
+        required: false
+        default: "auto"
+        type: string
+      connections:
+        description: "Connections per file (1-8)"
+        required: false
+        default: "4"
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: msd-dl-${{ github.event.inputs.job_id }}
+  cancel-in-progress: true
+
+jobs:
+  download:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install downloader HTTP dependency
+        run: python -m pip install --quiet requests
+      - name: Mask ephemeral transfer token
+        env:
+          RAW_TOKEN: ${{ github.event.inputs.transfer_token }}
+        run: |
+          if [ -n "$RAW_TOKEN" ]; then
+            echo "::add-mask::$RAW_TOKEN"
+          fi
+      - name: Run MotionSalt Remote Downloader
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MSD_JOB_ID: ${{ github.event.inputs.job_id }}
+          MSD_URLS_JSON: ${{ github.event.inputs.urls_json }}
+          MSD_TRANSFER_ID: ${{ github.event.inputs.transfer_id }}
+          MSD_COLAB_URL: ${{ github.event.inputs.colab_url }}
+          MSD_TRANSFER_TOKEN: ${{ github.event.inputs.transfer_token }}
+          MSD_TRANSFER_MODE: ${{ github.event.inputs.transfer_mode }}
+          MSD_CONNECTIONS: ${{ github.event.inputs.connections }}
+        run: python .github/scripts/msd_gh_downloader.py
+      - name: Upload ephemeral staged files (artifact fallback)
+        if: always() && hashFiles('_msd_out/artifacts/**') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: msd-job-${{ github.event.inputs.job_id }}
+          path: _msd_out/artifacts/
+          retention-days: 1
+          if-no-files-found: ignore
+      - name: Upload structured telemetry summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: msd-telemetry-${{ github.event.inputs.job_id }}
+          path: _msd_out/state.json
+          retention-days: 1
+          if-no-files-found: ignore

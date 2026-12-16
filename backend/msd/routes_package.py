@@ -1,6 +1,5 @@
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-
 from .package import DEFAULT_PART_MB, PackageManager
 
 
@@ -9,6 +8,7 @@ class PackageInput(BaseModel):
     zip: bool = False
     gofile: bool = False
     part_size_mb: int = DEFAULT_PART_MB
+    selected_rel_paths: list[str] | None = None
 
 
 def build_router(ctx, require_auth):
@@ -18,7 +18,13 @@ def build_router(ctx, require_auth):
 
     @r.post("", status_code=202)
     def create(body: PackageInput):
-        return packages.create(body.job_id, body.zip, body.gofile, body.part_size_mb)
+        return packages.create(
+            body.job_id,
+            body.zip,
+            body.gofile,
+            body.part_size_mb,
+            selected_rel_paths=body.selected_rel_paths,
+        )
 
     @r.get("/{pid}")
     def get(pid: str):

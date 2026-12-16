@@ -4,6 +4,7 @@ import collections
 import json
 import os
 import queue
+import re
 import threading
 import time
 
@@ -11,6 +12,7 @@ LEVELS = ("debug", "info", "warn", "error", "success")
 SOURCES = ("system", "setup", "pip", "download", "engine", "ffmpeg", "gpu", "app")
 VITALS_KEEP = 120  # one-second samples kept for replay (two minutes), never more
 OUTPUT_KINDS = ("log", "progress")  # kinds that count as "real output" for the watchdog
+_TOKEN_PATTERNS = re.compile(r"\b(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9_]{20,})\b")
 
 
 class EventBus:
@@ -53,7 +55,7 @@ class EventBus:
         for s in self._secrets:
             if s in text:
                 text = text.replace(s, "***")
-        return text
+        return _TOKEN_PATTERNS.sub("[redacted-token]", text)
 
     @property
     def last_seq(self):
