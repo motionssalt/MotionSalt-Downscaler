@@ -127,7 +127,10 @@ class DownloadNotificationTest {
 
     private fun assertIdentical(id: String) {
         val uri = Uri.parse(record(id).dest)
-        assertArrayEquals(data, File(uri.path!!).readBytes())
+        // Finished files are moved into the dedicated MediaStore folder, so the record holds a content:// URI.
+        val bytes = if (uri.scheme == "file") File(uri.path!!).readBytes()
+        else instrumentation.targetContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+        assertArrayEquals(data, bytes)
     }
 
     private fun shot(name: String) {
