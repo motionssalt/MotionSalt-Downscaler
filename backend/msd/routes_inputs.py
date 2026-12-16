@@ -5,6 +5,8 @@ from pydantic import BaseModel
 class LinksInput(BaseModel):
     urls: list[str]
     connections: int = 4
+    # When set, every video is processed with this config as soon as it has downloaded (same fields as POST /jobs, minus batch_id).
+    auto_process: dict | None = None
 
 
 class MagnetInput(BaseModel):
@@ -27,7 +29,11 @@ def build_router(ctx, require_auth):
 
     @r.post("/links", status_code=202)
     def add_links(body: LinksInput):
-        return ctx.sources.add_links(body.urls, connections=body.connections)
+        cfg = None
+        if body.auto_process is not None:
+            from .routes_jobs import CreateJobInput
+            cfg = CreateJobInput(batch_id="auto", **{k: v for k, v in body.auto_process.items() if k != "batch_id"}).model_dump(exclude={"batch_id"})
+        return ctx.sources.add_links(body.urls, connections=body.connections, auto_process=cfg)
 
     @r.post("/torrent/magnet", status_code=202)
     def add_magnet(body: MagnetInput):

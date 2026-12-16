@@ -51,7 +51,7 @@ class SourceManager:
                 raise not_found("Batch")
         shutil.rmtree(self.root / "batches" / bid, ignore_errors=True)
 
-    def add_links(self, urls: list[str], connections: int = 4) -> dict:
+    def add_links(self, urls: list[str], connections: int = 4, auto_process: dict | None = None) -> dict:
         clean = [u.strip() for u in urls if u and u.strip()]
         if not clean:
             raise ApiError(422, "empty_links", "Paste at least one HTTP(S) or Google Drive link.")
@@ -73,6 +73,10 @@ class SourceManager:
             "created_at": time.time(),
             "_dir": str(batch_dir),
         }
+        if auto_process:
+            job = self.ctx.jobs.create_streaming(bid, auto_process, expected=len(clean))
+            batch["auto_process"] = True
+            batch["job_id"] = job["id"]
         with self.lock:
             self.batches[bid] = batch
             self._cancel_events[bid] = cancel_ev
@@ -83,6 +87,8 @@ class SourceManager:
     def _run_links_batch(self, bid: str, urls: list[str], batch_dir: Path, connections: int, cancel_ev: threading.Event):
         downloaded_files = []
         errors = []
+        with self.lock:
+            streaming_job = (self.batches.get(bid) or {}).get("job_id") if (self.batches.get(bid) or {}).get("auto_process") else None
         for idx, url in enumerate(urls):
             if cancel_ev.is_set() or self.closed.is_set():
                 break
@@ -107,10 +113,10 @@ class SourceManager:
                     on_progress=on_p,
                     alog=self.ctx.alog,
                 )
-                if res["extracted"]:
-                    downloaded_files.extend(Path(p) for p in res["extracted"])
-                else:
-                    downloaded_files.append(Path(res["path"]))
+                new_files = [Path(p) for p in res["extracted"]] if res["extracted"] else [Path(res["path"])]
+                downloaded_files.extend(new_files)
+                if streaming_job:
+                    self._stream_files(bid, batch_dir, downloaded_files, new_files, errors, streaming_job)
             except ApiError as exc:
                 errors.append({"url": url, "message": exc.message, "code": exc.code})
                 self.ctx.alog.error(f"Link failed: {exc.message}", scope="http", detail=url)
@@ -121,7 +127,51 @@ class SourceManager:
                 if bid in self.batches:
                     self.batches[bid]["progress"]["done_links"] = idx + 1
 
-        self._finalize_batch_files(bid, batch_dir, downloaded_files, errors, source_type="links")
+        if streaming_job:
+            self._finish_streaming(bid, errors, streaming_job)
+        else:
+            self._finalize_batch_files(bid, batch_dir, downloaded_files, errors, source_type="links")
+
+    def _stream_files(self, bid, root_dir: Path, all_files: list[Path], new_files: list[Path], errors: list[dict], jid: str):
+        """Inspect freshly downloaded files, add them to the batch, and hand each video to the running job."""
+        sub_paths = [p for p in all_files if p.suffix.lower() in SUBTITLES and p.is_file()]
+        vid_paths = [p for p in new_files if p.suffix.lower() in VIDEOS and p.is_file()]
+        if not vid_paths:
+            return
+        rel = lambda p: str(p.relative_to(root_dir)).replace("\\", "/")
+        sub_rels = [rel(p) for p in sub_paths]
+        sub_map = {rel(p): str(p) for p in sub_paths}
+        matched = match_subtitles([rel(p) for p in vid_paths], sub_rels)
+        for p in vid_paths:
+            r = rel(p)
+            try:
+                probe = inspect_video(p)
+            except ApiError as exc:
+                errors.append({"file": r, "message": exc.message, "code": exc.code})
+                self.ctx.alog.warning(f"Skipped {p.name}: {exc.message}", scope="inspect")
+                continue
+            ext_subs = [
+                {**m, "filename": os.path.basename(m["path"]), "abs_path": sub_map.get(m["path"]),
+                 "companion_abs_path": sub_map.get(m.get("companion")) if m.get("companion") else None}
+                for m in matched["matches"].get(r, [])
+            ]
+            item = {"id": uuid4().hex[:10], "filename": p.name, "rel_path": r, "abs_path": str(p), "source_type": "links",
+                    "selected": True, "probe": probe, "external_subtitles": ext_subs}
+            with self.lock:
+                b = self.batches.get(bid)
+                if b is not None:
+                    b["items"].append(item)
+            self.ctx.alog.info(f"{p.name} downloaded; processing starts now while the next download continues.", scope="process")
+            self.ctx.jobs.feed(jid, item)
+
+    def _finish_streaming(self, bid: str, errors: list[dict], jid: str):
+        self.ctx.jobs.end_feed(jid)
+        with self.lock:
+            b = self.batches.get(bid)
+            if b is not None:
+                b["errors"] = errors
+                b["state"] = "ready" if b["items"] else ("failed" if errors else "empty")
+                b["progress"]["pct"] = 100.0
 
     def import_torrent_selection(self, tid: str) -> dict:
         tor = self.ctx.torrents.get(tid)
@@ -222,6 +272,9 @@ class SourceManager:
                 ev.set()
             if b["state"] in ("downloading", "inspecting"):
                 b["state"] = "cancelled"
+        jid = b.get("job_id")
+        if jid:
+            self.ctx.jobs.cancel_feed_if_any(jid)
         self.ctx.alog.warning(f"Cancelled download batch {bid}", scope="http")
         return self.get_batch(bid)
 

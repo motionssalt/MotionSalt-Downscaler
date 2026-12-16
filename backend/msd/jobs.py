@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import copy
+import queue
 import os
 from pathlib import Path
 import shutil
@@ -143,6 +144,62 @@ class JobManager:
         self.pool.submit(self._run_job, jid, cancel_ev)
         return self.get(jid)
 
+    # ---- streaming: process each file as soon as it has downloaded -------------------------------------------
+    def create_streaming(self, batch_id: str, config: dict, expected: int = 0) -> dict:
+        """A job that starts empty and is fed items while downloads are still running."""
+        jid = uuid4().hex[:12]
+        job_dir = self.root / jid
+        out_root = job_dir / "outputs"
+        work_dir = job_dir / "work"
+        out_root.mkdir(parents=True, exist_ok=True)
+        work_dir.mkdir(parents=True, exist_ok=True)
+        target_label = config.get("target_height", "720p") if config.get("downscale_enabled", True) else "original"
+        ai_mode = ((config.get("ai_subtitles") or {}).get("mode") or "off")
+        title = f"Auto-process · {target_label}" + (f" · AI subs ({ai_mode})" if ai_mode != "off" else "")
+        job = {
+            "id": jid, "batch_id": batch_id, "state": "queued", "streaming": True, "title": title,
+            "config": copy.deepcopy(config), "current_file": None,
+            "stage": {"id": "queued", "title": "Waiting for the first download", "index": 0, "total": 0},
+            "stages": [], "progress": {"pct": 0.0, "speed_bps": None, "eta_s": None, "elapsed_s": 0.0},
+            "counts": {"done": 0, "total": expected, "failed": 0, "remaining": expected},
+            "results": [], "summary": {"total_source_bytes": 0, "total_output_bytes": 0},
+            "error": None, "output": None, "output_dir": str(out_root), "created_at": time.time(), "finished_at": None,
+            "_items": [], "_queue": queue.Queue(), "_out_root": str(out_root), "_work_dir": str(work_dir),
+        }
+        cancel_ev = threading.Event()
+        with self.lock:
+            self.jobs[jid] = job
+            self._cancel_events[jid] = cancel_ev
+        self.ctx.alog.info("Auto-processing is on: each video starts as soon as it has downloaded.", scope="process")
+        self.pool.submit(self._run_job, jid, cancel_ev)
+        return self.get(jid)
+
+    def feed(self, jid: str, item: dict) -> None:
+        with self.lock:
+            j = self.jobs.get(jid)
+            if not j or j.get("state") in ("cancelled", "failed", "completed"):
+                return
+            j["_items"].append(item)
+            c = j["counts"]
+            c["total"] = max(c["total"], len(j["_items"]))
+            c["remaining"] = max(0, c["total"] - c["done"] - c["failed"])
+            j["summary"]["total_source_bytes"] += int((item.get("probe") or {}).get("size_bytes") or 0)
+            q = j["_queue"]
+        q.put(item)
+
+    def end_feed(self, jid: str) -> None:
+        with self.lock:
+            j = self.jobs.get(jid)
+            q = j.get("_queue") if j else None
+        if q is not None:
+            q.put(None)
+
+    def cancel_feed_if_any(self, jid: str) -> None:
+        try:
+            self.cancel(jid)
+        except Exception:
+            pass
+
     def _run_job(self, jid: str, cancel_ev: threading.Event):
         with self.lock:
             job = self.jobs.get(jid)
@@ -150,6 +207,7 @@ class JobManager:
                 return
             job["state"] = "running"
             items = list(job["_items"])
+            stream_q = job.get("_queue")
             config = copy.deepcopy(job["config"])
             out_root = Path(job["_out_root"])
             work_dir = Path(job["_work_dir"])
@@ -163,10 +221,32 @@ class JobManager:
         total = len(items)
         results = []
 
+        def _source():
+            if stream_q is None:
+                yield from items
+                return
+            while True:
+                try:
+                    nxt = stream_q.get(timeout=1.0)
+                except queue.Empty:
+                    if cancel_ev.is_set() or self.closed.is_set():
+                        return
+                    with self.lock:
+                        j = self.jobs.get(jid)
+                        if j:
+                            j["stage"] = {"id": "waiting", "title": "Waiting for the next download to finish", "index": done_cnt + failed_cnt, "total": j["counts"]["total"]}
+                    continue
+                if nxt is None:
+                    return
+                yield nxt
+
         try:
-            for idx, item in enumerate(items):
+            for idx, item in enumerate(_source()):
                 if cancel_ev.is_set() or self.closed.is_set():
                     break
+                if stream_q is not None:
+                    with self.lock:
+                        total = max(total, job["counts"]["total"])
 
                 # Disk space monitoring before processing next file
                 free_bytes = shutil.disk_usage(self.ctx.content_dir).free
@@ -270,12 +350,15 @@ class JobManager:
                 return
             j["finished_at"] = time.time()
             j["progress"]["elapsed_s"] = round(time.monotonic() - t0, 1)
+            if stream_q is not None:
+                total = len(results)
+                j["counts"].update({"total": total, "remaining": 0})
             if cancel_ev.is_set():
                 j["state"] = "cancelled"
                 j["stage"] = {"id": "cancelled", "title": "Cancelled", "index": done_cnt, "total": total}
-            elif done_cnt == 0 and (failed_cnt > 0 or j.get("error")):
+            elif done_cnt == 0 and (failed_cnt > 0 or j.get("error") or (stream_q is not None and not results)):
                 j["state"] = "failed"
-                first_err = next((r.get("error") for r in results if r.get("status") == "failed"), "Processing failed")
+                first_err = next((r.get("error") for r in results if r.get("status") == "failed"), "No video could be downloaded and processed")
                 j["error"] = j.get("error") or {"message": first_err, "code": "process_failed"}
                 j["stage"] = {"id": "failed", "title": "Failed", "index": done_cnt, "total": total}
             else:
