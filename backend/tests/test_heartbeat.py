@@ -73,7 +73,7 @@ def test_health_reports_watchdog_and_gpu(client, ctx):
     h = client.get("/api/v1/health").json()
     assert h["api_version"] == "1.0.0" and h["min_app_version"] == "1.0.0"
     assert h["gpu"]["name"] == "Fake T4" and h["session_id"] == "sess1"
-    for k in ("setup", "engine", "active_job", "queue_length", "disk_free_gb", "uptime_s", "last_seq"):
+    for k in ("setup", "active_job", "queue_length", "disk_free_gb", "uptime_s", "last_seq", "activity_rev"):
         assert k in h
 
 

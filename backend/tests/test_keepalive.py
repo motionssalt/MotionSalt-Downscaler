@@ -58,9 +58,11 @@ PROBE = ("import json,os,sys;sys.stdin.readline();"
          "print(json.dumps({'kind':'result','result':{'nice':os.nice(0),'omp':os.environ.get('OMP_NUM_THREADS')}}))")
 
 
-def test_engine_worker_children_are_niced_with_capped_threads(ctx):
-    ctx.engine.command = [sys.executable, "-u", "-c", PROBE]
-    result = ctx.engine.run("t", {})
+def test_worker_children_are_niced_with_capped_threads():
+    cmd = priority.low_priority([sys.executable, "-u", "-c", PROBE])
+    proc = subprocess.run(cmd, input="go\n", capture_output=True, text=True, env=priority.child_env(), timeout=20)
+    assert proc.returncode == 0, proc.stderr
+    result = json.loads(proc.stdout.strip())["result"]
     if priority._prefix(priority.NICE):
         assert result["nice"] == min(19, os.nice(0) + priority.NICE)
     assert result["omp"] == str(priority.thread_cap())
