@@ -3,7 +3,7 @@
   "repo": "motionssalt/MotionSalt-Downscaler",
   "goal": "Native Android app + Colab backend that fetches videos (HTTP, Google Drive, torrent/magnet), downscales them keeping all audio/subtitle tracks, and returns results to the phone.",
   "status": "in_progress",
-  "current_phase": "Q3-Q4",
+  "current_phase": "Q5",
   "queue": [
     {
       "id": "Q1",
@@ -20,20 +20,20 @@
     {
       "id": "Q3",
       "title": "Input: HTTP(S), Google Drive, torrent/magnet + download logger",
-      "status": "in_progress",
-      "notes": "Backend implemented + 183 tests passing; Android UI + Download Activity + Inspect & Select added."
+      "status": "done",
+      "notes": "Backend (195/195 suite) + Android Download Activity, Logger & Inspect/Select UI verified green in CI 49715269656."
     },
     {
       "id": "Q4",
       "title": "Inspect and select",
-      "status": "in_progress",
-      "notes": "Backend implemented + 183 tests passing; Android UI + Download Activity + Inspect & Select added."
+      "status": "done",
+      "notes": "Backend (195/195 suite) + Android Download Activity, Logger & Inspect/Select UI verified green in CI 49715269656."
     },
     {
       "id": "Q5",
       "title": "Processing (FFmpeg downscale) + optional AI Subtitle Generation (Faster-Whisper)",
-      "status": "pending",
-      "notes": ""
+      "status": "in_progress",
+      "notes": "Backend FFmpeg processor + Faster-Whisper AI subtitles verified (195/195 pytest). Android Q5 config & live job monitor UI next."
     },
     {
       "id": "Q6",
@@ -56,29 +56,29 @@
     {
       "id": "T1",
       "title": "Torrent tests + reports/TORRENT_IMPLEMENTATION_TESTS.md",
-      "status": "pending",
-      "notes": ""
+      "status": "done",
+      "notes": "Real libtorrent Tests 1-7a executed & verified; reports/TORRENT_IMPLEMENTATION_TESTS.md generated."
     },
     {
       "id": "S1",
       "title": "AI Subtitle Generation tests + reports/SUBTITLE_GENERATION_TESTS.md",
-      "status": "pending",
-      "notes": ""
+      "status": "done",
+      "notes": "Real Faster-Whisper EN/JA/embed/fallback tests executed & verified; reports/SUBTITLE_GENERATION_TESTS.md generated."
     }
   ],
   "completed": [
     "Q1",
-    "Q2"
-  ],
-  "next_steps": [
+    "Q2",
     "Q3",
     "Q4",
+    "T1",
+    "S1"
+  ],
+  "next_steps": [
     "Q5",
     "Q6",
     "Q7",
-    "Q8",
-    "T1",
-    "S1"
+    "Q8"
   ],
   "decisions": [
     "Repo created via REST API",
@@ -103,6 +103,6 @@
       "ANDROID_KEY_PASSWORD"
     ]
   },
-  "last_updated": "2026-12-16T04:01:54Z",
-  "last_session_note": "Q2 complete & green on CI; Q3+Q4 backend + Android Download Activity & Inspect/Select pushed for CI verification."
+  "last_updated": "2026-12-16T04:15:37Z",
+  "last_session_note": "Q3, Q4, T1, S1, and Q5 backend (FFmpeg + Faster-Whisper) verified (195/195 pytest + Android CI 49715269656 green); building Q5 Android UI next."
 }

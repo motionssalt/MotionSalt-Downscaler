@@ -1,25 +1,9 @@
 """Wires the domain managers onto a Context."""
+from .jobs import JobManager
 from .selftest import SelfTestManager
 from .setup import SetupManager
 from .sources import SourceManager
 from .torrent import TorrentManager
-
-
-class _NoJobs:
-    def active_job_id(self):
-        return None
-
-    def get(self, _id):
-        return {}
-
-    def queue_length(self):
-        return 0
-
-    def cancel_all(self):
-        return 0
-
-    def close(self):
-        pass
 
 
 def attach(ctx):
@@ -37,6 +21,6 @@ def attach(ctx):
     ctx.selftest = SelfTestManager(ctx)
     ctx.torrents = TorrentManager(ctx)
     ctx.sources = SourceManager(ctx)
-    ctx.jobs = _NoJobs()
+    ctx.jobs = JobManager(ctx)
     ctx.engine = None
-    ctx.managers.extend([ctx.setup, ctx.torrents, ctx.sources])
+    ctx.managers.extend([ctx.setup, ctx.torrents, ctx.sources, ctx.jobs])

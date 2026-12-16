@@ -280,8 +280,29 @@ def test_real_magnet_metadata_timeout_retry_and_cancel(tmp_path):
             "notes_unwanted.txt",
         }
 
-        # Test 7: Cancel active torrent cleanly
-        c_res = client.post(f"/api/v1/inputs/torrent/{tid}/cancel", headers=hdrs)
+        # Complete selective magnet download and verify byte-identical output
+        ep1_idx = [f["index"] for f in ready_tor["files"] if f["filename"] == "Episode_01.mkv"]
+        client.post(f"/api/v1/inputs/torrent/{tid}/select", headers=hdrs, json={"file_indices": ep1_idx}).raise_for_status()
+        ctx.torrents.add_peer(tid, "127.0.0.1", seed_port)
+        mag_done = None
+        for _ in range(80):
+            cur = client.get(f"/api/v1/inputs/torrent/{tid}", headers=hdrs).json()
+            if cur["status"] == "completed":
+                mag_done = cur
+                break
+            time.sleep(0.15)
+        assert mag_done is not None
+        assert _sha256(Path(mag_done["save_dir"]) / "AnimePack/Episode_01.mkv") == bundle["hashes"]["AnimePack/Episode_01.mkv"]
+
+        # Test 7: Cancel a newly added magnet cleanly
+        r_mag2 = client.post(
+            "/api/v1/inputs/torrent/magnet",
+            headers=hdrs,
+            json={"uri": bundle["magnet"], "torrent_ack": True, "metadata_timeout_s": 10.0},
+        )
+        assert r_mag2.status_code == 202
+        tid2 = r_mag2.json()["id"]
+        c_res = client.post(f"/api/v1/inputs/torrent/{tid2}/cancel", headers=hdrs)
         assert c_res.status_code == 200
         assert c_res.json()["status"] == "cancelled"
     finally:
