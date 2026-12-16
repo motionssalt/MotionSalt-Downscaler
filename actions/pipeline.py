@@ -1667,8 +1667,22 @@ def main(job_id: str):
         except ValueError:
             history = []
         if history and history[-1].get("file") == "job" and history[-1].get("stage") == "done":
-            print("job already complete; nothing to do")
-            return
+            # Verify release assets still satisfy any recorded ledger before early-exiting.
+            ledger_ok = True
+            try:
+                _chk_store = _open_store(repo, job_id)
+                _chk_st = _chk_store.read()
+                _chk_ledger = _chk_st.get("ledger") or []
+                if _chk_ledger:
+                    _, _miss = storage.verify_ledger_against_release(_chk_ledger, release_assets)
+                    if _miss:
+                        ledger_ok = False
+                        print(f"missing {len(_miss)} ledger asset(s); resuming recovery", flush=True)
+            except Exception:
+                pass
+            if ledger_ok:
+                print("job already complete; nothing to do")
+                return
 
     runner_id = uuid.uuid4().hex
     store = None
