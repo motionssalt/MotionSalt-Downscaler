@@ -41,3 +41,9 @@ GitHub push protection rejected my first backend commit: backend/tests/test_dlog
 - Existing: foreground progress notification (setup/job/server-side download), alerts for setup done / job done / job failed / session lost. MISSING: phone-side download (Q6) so no download progress or download-complete/failed notifications, and no range-capable file route (ROUTE_MODULES listed routes_files but it did not exist).
 - Added backend/msd/routes_files.py: GET/HEAD /api/v1/files/{job}/{path} with single-range 206, suffix/open ranges, 416, If-Range+ETag, traversal-safe; GET /api/v1/files/{job} lists size+etag+sha256. Tests: backend/tests/test_files_q6.py (6 pass locally).
 - Plan: core/Downloader (segmented, resumable, JVM-tested vs local HTTP server) -> DownloadNotificationModel -> Android DownloadService (progress + completed/failed notifications) -> UI.
+
+## 2026-12-16T04:50:00Z  Session 3: backend CI red on two commits - root cause and fix
+- backend-tests runs 49716816230 and 49718272041 failed 4 tests: `TypeError: open() got an unexpected keyword argument 'metadata_errors'` raised from faster_whisper/audio.py:46 (`av.open(..., metadata_errors="ignore")`).
+- Cause: requirements left `av` unpinned, pip resolved PyAV 19.1.0, which no longer accepts that keyword. faster-whisper 1.2.1 still passes it.
+- Verified in a clean venv: av 19.1.0 reproduces the failure; av 16.1.0 decodes audio fine with faster-whisper 1.2.1 (`decode_audio` returned 16000 samples for a 1 s tone).
+- Fix: pin `av>=11,<17` in backend/requirements.txt. The notebook installs from this file, so Colab gets the same pin.
