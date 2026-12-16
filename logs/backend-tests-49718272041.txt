@@ -1,0 +1,242 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 201 items
+
+tests/test_auth.py ...........                                           [  5%]
+tests/test_colab.py .............                                        [ 11%]
+tests/test_connection.py .............................                   [ 26%]
+tests/test_dlog.py ...........                                           [ 31%]
+tests/test_events.py .......                                             [ 35%]
+tests/test_files_q6.py ......                                            [ 38%]
+tests/test_heartbeat.py .......                                          [ 41%]
+tests/test_inputs_http.py ....                                           [ 43%]
+tests/test_keepalive.py ..............                                   [ 50%]
+tests/test_memguard.py .............                                     [ 57%]
+tests/test_misc.py ..                                                    [ 58%]
+tests/test_notebook.py .                                                 [ 58%]
+tests/test_processor_q5.py ....F..                                       [ 62%]
+tests/test_setup.py ..                                                   [ 63%]
+tests/test_subtitles.py .............                                    [ 69%]
+tests/test_subtitles_ai.py .FFF.                                         [ 72%]
+tests/test_torrent_real.py ..                                            [ 73%]
+tests/test_tunnel.py ............................................        [ 95%]
+tests/test_vitals.py ..........                                          [100%]
+
+=================================== FAILURES ===================================
+__________ test_mp4_embed_mkv_falls_back_to_external_srt_with_warning __________
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_mp4_embed_mkv_falls_back_0')
+
+    def test_mp4_embed_mkv_falls_back_to_external_srt_with_warning(tmp_path):
+        bus = EventBus("s_mp4", log_dir=str(tmp_path / "logs"))
+        alog = ActivityLog(bus)
+        try:
+            src = tmp_path / "Clip_720p.mkv"
+            # Use speech audio so faster-whisper generates real SRT
+            speech = Path(__file__).resolve().parent / "fixtures" / "speech_en.ogg"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=24:duration=4.5",
+                    "-i", str(speech),
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-shortest",
+                    str(src),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            item = {"id": "e1", "filename": src.name, "rel_path": src.name, "abs_path": str(src), "probe": inspect_video(src), "external_subtitles": []}
+>           res = process_video_item(
+                item,
+                {
+                    "downscale_enabled": False,
+                    "output_format": "mp4",
+                    "ai_subtitles": {"mode": "missing_only", "model": "tiny", "language": "auto", "output_mode": "embed_mkv"},
+                },
+                out_root=tmp_path / "out",
+                work_dir=tmp_path / "work",
+                alog=alog,
+            )
+
+tests/test_processor_q5.py:269: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+msd/processor.py:267: in process_video_item
+    ai_result = generate_srt_for_video(
+msd/subtitles_ai.py:233: in generate_srt_for_video
+    seg_iter, info = model.transcribe(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/faster_whisper/transcribe.py:876: in transcribe
+    audio = decode_audio(audio, sampling_rate=sampling_rate)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/faster_whisper/audio.py:46: in decode_audio
+    with av.open(input_file, mode="r", metadata_errors="ignore") as container:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+>   ???
+E   TypeError: open() got an unexpected keyword argument 'metadata_errors'
+
+generated/av/container/core.py:482: TypeError
+----------------------------- Captured stderr call -----------------------------
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+------------------------------ Captured log call -------------------------------
+WARNING  huggingface_hub.utils._http:_http.py:1043 Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+________ test_ai_subtitles_english_and_japanese_external_srt_autodetect ________
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_ai_subtitles_english_and_0')
+
+    def test_ai_subtitles_english_and_japanese_external_srt_autodetect(tmp_path):
+        bus = EventBus("s1", log_dir=str(tmp_path / "logs"))
+        alog = ActivityLog(bus)
+        try:
+            # 1. English speech, auto-detect, External SRT (default)
+            en_vid = tmp_path / "src" / "Lesson_EN.mkv"
+            _make_speech_video(en_vid, FIXTURES / "speech_en.ogg")
+            en_item = {"id": "en1", "filename": en_vid.name, "rel_path": en_vid.name, "abs_path": str(en_vid), "probe": inspect_video(en_vid), "external_subtitles": []}
+>           res_en = process_video_item(
+                en_item,
+                {
+                    "downscale_enabled": False,
+                    "output_format": "mkv",
+                    "ai_subtitles": {"mode": "missing_only", "model": "tiny", "language": "auto", "output_mode": "external_srt"},
+                },
+                out_root=tmp_path / "out_en",
+                work_dir=tmp_path / "work_en",
+                alog=alog,
+            )
+
+tests/test_subtitles_ai.py:82: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+msd/processor.py:267: in process_video_item
+    ai_result = generate_srt_for_video(
+msd/subtitles_ai.py:233: in generate_srt_for_video
+    seg_iter, info = model.transcribe(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/faster_whisper/transcribe.py:876: in transcribe
+    audio = decode_audio(audio, sampling_rate=sampling_rate)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/faster_whisper/audio.py:46: in decode_audio
+    with av.open(input_file, mode="r", metadata_errors="ignore") as container:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+>   ???
+E   TypeError: open() got an unexpected keyword argument 'metadata_errors'
+
+generated/av/container/core.py:482: TypeError
+_ test_ai_subtitles_missing_only_skips_and_embed_mkv_preserves_multiaudio_and_existing_subs _
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_ai_subtitles_missing_only0')
+
+    def test_ai_subtitles_missing_only_skips_and_embed_mkv_preserves_multiaudio_and_existing_subs(tmp_path):
+        vid = tmp_path / "src" / "DualAudio_WithSub.mkv"
+        _make_speech_video(vid, FIXTURES / "speech_en.ogg", second_audio=FIXTURES / "speech_ja.ogg", embedded_ass=True)
+        probe = inspect_video(vid)
+        assert probe["audio_count"] == 2
+        assert probe["subtitle_count"] == 1
+        assert probe["subtitle_tracks"][0]["default"] is True
+    
+        item = {"id": "da1", "filename": vid.name, "rel_path": vid.name, "abs_path": str(vid), "probe": probe, "external_subtitles": []}
+    
+        # 1. missing_only MUST skip when existing embedded subtitles exist
+        res_skip = process_video_item(
+            item,
+            {
+                "downscale_enabled": False,
+                "output_format": "mkv",
+                "ai_subtitles": {"mode": "missing_only", "model": "tiny", "language": "auto", "output_mode": "embed_mkv"},
+            },
+            out_root=tmp_path / "out_skip",
+            work_dir=tmp_path / "work_skip",
+        )
+        assert res_skip["ai_subtitle"]["skipped"] is True
+    
+        # 2. all + embed_mkv embeds as track #1 without video re-encoding and keeps original default flag untouched
+>       res_embed = process_video_item(
+            item,
+            {
+                "downscale_enabled": False,
+                "output_format": "mkv",
+                "ai_subtitles": {"mode": "all", "model": "tiny", "language": "en", "output_mode": "embed_mkv"},
+            },
+            out_root=tmp_path / "out_embed",
+            work_dir=tmp_path / "work_embed",
+        )
+
+tests/test_subtitles_ai.py:154: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+msd/processor.py:267: in process_video_item
+    ai_result = generate_srt_for_video(
+msd/subtitles_ai.py:233: in generate_srt_for_video
+    seg_iter, info = model.transcribe(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/faster_whisper/transcribe.py:876: in transcribe
+    audio = decode_audio(audio, sampling_rate=sampling_rate)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/faster_whisper/audio.py:46: in decode_audio
+    with av.open(input_file, mode="r", metadata_errors="ignore") as container:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+>   ???
+E   TypeError: open() got an unexpected keyword argument 'metadata_errors'
+
+generated/av/container/core.py:482: TypeError
+_____________ test_ai_subtitles_all_never_overwrites_existing_srt ______________
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_ai_subtitles_all_never_ov0')
+
+    def test_ai_subtitles_all_never_overwrites_existing_srt(tmp_path):
+        vid = tmp_path / "src" / "Episode_Existing.mkv"
+        _make_speech_video(vid, FIXTURES / "speech_en.ogg")
+        ext_orig = tmp_path / "src" / "Episode_Existing.srt"
+        orig_text = "1\n00:00:00,000 --> 00:00:01,500\nOriginal human subtitle\n"
+        ext_orig.write_text(orig_text, encoding="utf-8")
+        out_dir = tmp_path / "out"
+        out_dir.mkdir(parents=True)
+    
+        item = {
+            "id": "ex1",
+            "filename": vid.name,
+            "rel_path": vid.name,
+            "abs_path": str(vid),
+            "probe": inspect_video(vid),
+            "external_subtitles": [{"path": ext_orig.name, "abs_path": str(ext_orig)}],
+        }
+>       res = process_video_item(
+            item,
+            {
+                "downscale_enabled": False,
+                "output_format": "mkv",
+                "ai_subtitles": {"mode": "all", "model": "tiny", "language": "en", "output_mode": "external_srt"},
+            },
+            out_root=out_dir,
+            work_dir=tmp_path / "work",
+        )
+
+tests/test_subtitles_ai.py:193: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+msd/processor.py:267: in process_video_item
+    ai_result = generate_srt_for_video(
+msd/subtitles_ai.py:233: in generate_srt_for_video
+    seg_iter, info = model.transcribe(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/faster_whisper/transcribe.py:876: in transcribe
+    audio = decode_audio(audio, sampling_rate=sampling_rate)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/faster_whisper/audio.py:46: in decode_audio
+    with av.open(input_file, mode="r", metadata_errors="ignore") as container:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+>   ???
+E   TypeError: open() got an unexpected keyword argument 'metadata_errors'
+
+generated/av/container/core.py:482: TypeError
+=========================== short test summary info ============================
+FAILED tests/test_processor_q5.py::test_mp4_embed_mkv_falls_back_to_external_srt_with_warning - TypeError: open() got an unexpected keyword argument 'metadata_errors'
+FAILED tests/test_subtitles_ai.py::test_ai_subtitles_english_and_japanese_external_srt_autodetect - TypeError: open() got an unexpected keyword argument 'metadata_errors'
+FAILED tests/test_subtitles_ai.py::test_ai_subtitles_missing_only_skips_and_embed_mkv_preserves_multiaudio_and_existing_subs - TypeError: open() got an unexpected keyword argument 'metadata_errors'
+FAILED tests/test_subtitles_ai.py::test_ai_subtitles_all_never_overwrites_existing_srt - TypeError: open() got an unexpected keyword argument 'metadata_errors'
+=================== 4 failed, 197 passed in 60.61s (0:01:00) ===================
