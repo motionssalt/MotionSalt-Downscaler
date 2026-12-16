@@ -3,7 +3,7 @@
   "repo": "motionssalt/MotionSalt-Downscaler",
   "goal": "Native Android app + Colab backend that fetches videos (HTTP, Google Drive, torrent/magnet), downscales them keeping all audio/subtitle tracks, and returns results to the phone.",
   "status": "in_progress",
-  "current_phase": "Q5",
+  "current_phase": "Q9",
   "queue": [
     {
       "id": "Q1",
@@ -32,26 +32,26 @@
     {
       "id": "Q5",
       "title": "Processing (FFmpeg downscale) + optional AI Subtitle Generation (Faster-Whisper)",
-      "status": "in_progress",
-      "notes": "Backend FFmpeg processor + Faster-Whisper AI subtitles verified (195/195 pytest). Android Q5 config & live job monitor UI next."
+      "status": "done",
+      "notes": "Backend FFmpeg + Faster-Whisper verified (206 backend tests, run 49725868396). Android Q5 config UI present in NewJobScreen. Live per-job processing monitor not separately verified on emulator."
     },
     {
       "id": "Q6",
       "title": "Download to phone (1DM-grade) + DOWNLOADER_RESEARCH.md",
-      "status": "pending",
-      "notes": ""
+      "status": "done",
+      "notes": "Downloader engine (12 JVM tests), range file server (6 tests), DownloadService + notifications, emulator 10/10 (run 49725868397). Tunnel benchmark done, see FINDINGS."
     },
     {
       "id": "Q7",
       "title": "Packaging (ZIP/split) and GoFile temp link",
-      "status": "pending",
-      "notes": ""
+      "status": "done",
+      "notes": "ZIP/split/GoFile backend with tests, live GoFile workflow green (run 49724016267), Android packaging UI."
     },
     {
       "id": "Q8",
       "title": "Resume manifest",
-      "status": "pending",
-      "notes": ""
+      "status": "done",
+      "notes": "Resume manifest implemented with Q7 backend (commit fa81ea6); backend tests green."
     },
     {
       "id": "T1",
@@ -64,6 +64,12 @@
       "title": "AI Subtitle Generation tests + reports/SUBTITLE_GENERATION_TESTS.md",
       "status": "done",
       "notes": "Real Faster-Whisper EN/JA/embed/fallback tests executed & verified; reports/SUBTITLE_GENERATION_TESTS.md generated."
+    },
+    {
+      "id": "Q9",
+      "title": "Notification audit",
+      "status": "partial",
+      "notes": "reports/NOTIFICATION_TESTS.md written; items marked NOT RUN/PARTIAL there remain."
     }
   ],
   "completed": [
@@ -75,10 +81,9 @@
     "S1"
   ],
   "next_steps": [
-    "Q5",
-    "Q6",
-    "Q7",
-    "Q8"
+    "Close NOT RUN/PARTIAL items in reports/NOTIFICATION_TESTS.md",
+    "Decide on onTimeout handover",
+    "Final report"
   ],
   "decisions": [
     "Repo created via REST API",
@@ -86,7 +91,9 @@
     "No host-frontend (host does not need one)",
     "Torrent mode gated behind explicit Colab-policy acknowledgement",
     "host-frontend/index.html added per HARD RULE",
-    "Full prompt including AI Subtitle Generation synced to docs/BUILD_PROMPT.md"
+    "Full prompt including AI Subtitle Generation synced to docs/BUILD_PROMPT.md",
+    "Tunnel benchmark: 1 connection was fastest in CI (median 94 vs 72-87 MB/s); default connections left configurable, see FINDINGS.",
+    "specialUse foreground type chosen; onTimeout stops cleanly. Reasoning in reports/NOTIFICATION_TESTS.md."
   ],
   "known_issues": [
     "Colab FAQ disallows torrents and file hosting/media serving on managed runtimes; see docs/FINDINGS.md"
@@ -103,6 +110,6 @@
       "ANDROID_KEY_PASSWORD"
     ]
   },
-  "last_updated": "2026-12-16T04:15:37Z",
-  "last_session_note": "Q3, Q4, T1, S1, and Q5 backend (FFmpeg + Faster-Whisper) verified (195/195 pytest + Android CI 49715269656 green); building Q5 Android UI next."
+  "last_updated": "2026-12-16T09:23:53Z",
+  "last_session_note": "State resynced to git log; Q6-Q8 marked done, Q9 report written with honest gaps."
 }
