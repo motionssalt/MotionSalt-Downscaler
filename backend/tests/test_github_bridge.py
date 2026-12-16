@@ -6,6 +6,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+import subprocess
 import threading
 import time
 import zipfile
@@ -149,7 +150,14 @@ def _zip_bytes(filename: str, payload: bytes) -> bytes:
 
 
 def test_colab_github_bridge_configure_dispatch_pull_and_cleanup(tmp_path):
-    media = b"sample-video-bytes" * 20
+    vid_path = tmp_path / "clip.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10:duration=0.4",
+         "-f", "lavfi", "-i", "sine=frequency=440:duration=0.4",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(vid_path)],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    media = vid_path.read_bytes()
     sha = hashlib.sha256(media).hexdigest()
     art_zip = _zip_bytes("clip.mp4", media)
     sas_holder: dict = {}

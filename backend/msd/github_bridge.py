@@ -335,7 +335,7 @@ class GitHubActionsBridge:
                 self.ctx.transfers.cancel(tid)
             except Exception:
                 pass
-        self.ctx.alog.warn(f"Cancelled GitHub Actions job {job_id}.")
+        self.ctx.alog.warning(f"Cancelled GitHub Actions job {job_id}.")
         return dict(rec)
 
     def _watch_job(
@@ -437,7 +437,7 @@ class GitHubActionsBridge:
                                     self._jobs[job_id]["current_operation"] = op
                             self.ctx.transfers.ingest_event(tid, {"workflow_state": wf_st, "stage": wf_st, "current_operation": op})
             except Exception as exc:
-                self.ctx.alog.warn(_scrub(f"GitHub bridge poll error for {job_id}: {exc}", pat))
+                self.ctx.alog.warning(_scrub(f"GitHub bridge poll error for {job_id}: {exc}", pat))
 
             cancel_ev.wait(self.poll_interval_s)
 

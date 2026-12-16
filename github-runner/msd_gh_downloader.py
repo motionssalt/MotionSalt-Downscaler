@@ -564,15 +564,21 @@ def run_job(
         for idx, url in enumerate(urls):
             check_cancel()
             if url.strip().lower().startswith("magnet:?"):
-                raise RuntimeError(
+                msg = (
                     "Magnet links must be inspected first so you can select which videos to download. "
                     "Use the Magnet tab to retrieve the file list and select videos."
                 )
+                bc.emit(workflow_state="failed", stage="source_inspection", operation=msg, status="failed", error=msg)
+                bc.flush_now()
+                return bc.state
             if urlparse(url).path.lower().endswith(".torrent"):
-                raise RuntimeError(
+                msg = (
                     ".torrent files must be inspected first so you can select videos before downloading. "
                     "Use the .torrent tab to inspect files."
                 )
+                bc.emit(workflow_state="failed", stage="source_inspection", operation=msg, status="failed", error=msg)
+                bc.flush_now()
+                return bc.state
             fallback_name = f"video_{idx + 1:02d}.bin"
             url_tail = urlparse(url).path.rstrip("/").split("/")[-1]
             if url_tail and "." in url_tail:
