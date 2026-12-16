@@ -1,0 +1,373 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 249 items
+
+tests/test_auth.py ...........                                           [  4%]
+tests/test_colab.py ..............                                       [ 10%]
+tests/test_connection.py .............................                   [ 21%]
+tests/test_deps.py .......                                               [ 24%]
+tests/test_dlog.py ...........                                           [ 28%]
+tests/test_events.py .......                                             [ 31%]
+tests/test_files_q6.py ......                                            [ 34%]
+tests/test_fresh_env.py .                                                [ 34%]
+tests/test_github_backend.py ..........F                                 [ 38%]
+tests/test_github_bridge.py FF                                           [ 39%]
+tests/test_hardware.py .....s.                                           [ 42%]
+tests/test_heartbeat.py .......                                          [ 45%]
+tests/test_inputs_http.py ....                                           [ 46%]
+tests/test_keepalive.py ..............                                   [ 52%]
+tests/test_memguard.py .............                                     [ 57%]
+tests/test_misc.py ..                                                    [ 58%]
+tests/test_notebook.py ..                                                [ 59%]
+tests/test_package_q7_q8.py .....                                        [ 61%]
+tests/test_processor_q5.py .......                                       [ 64%]
+tests/test_resilience.py ......                                          [ 66%]
+tests/test_setup.py ....                                                 [ 68%]
+tests/test_streaming_pipeline.py ...                                     [ 69%]
+tests/test_subtitles.py .............                                    [ 74%]
+tests/test_subtitles_ai.py .....                                         [ 76%]
+tests/test_torrent_real.py ..                                            [ 77%]
+tests/test_torrent_streaming.py .                                        [ 77%]
+tests/test_tunnel.py .............................................       [ 95%]
+tests/test_vitals.py ..........                                          [100%]
+
+=================================== FAILURES ===================================
+__________________ test_magnet_uri_rejected_cleanly_by_runner __________________
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_magnet_uri_rejected_clean0')
+
+    def test_magnet_uri_rejected_cleanly_by_runner(tmp_path):
+>       res = gh_dl.run_job(
+            job_id="gh_mag_reject",
+            urls=["magnet:?xt=urn:btih:E7BFAF0BB7145FBB68CE36BBB8A881CFE2993248&dn=Sample"],
+            out_dir=tmp_path / "out_mag",
+            transfer_mode="artifact",
+            enable_git_state=False,
+        )
+
+tests/test_github_backend.py:459: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+job_id = 'gh_mag_reject'
+urls = ['magnet:?xt=urn:btih:E7BFAF0BB7145FBB68CE36BBB8A881CFE2993248&dn=Sample']
+out_dir = PosixPath('/tmp/pytest-of-runner/pytest-0/test_magnet_uri_rejected_clean0/out_mag')
+colab_url = None, transfer_id = None, transfer_token = None
+transfer_mode = 'artifact', connections = 4, repo_dir = None
+artifact_quota_bytes = 471859200, enable_git_state = False
+
+    def run_job(
+        *,
+        job_id: str,
+        urls: list[str],
+        out_dir: Path,
+        colab_url: str | None = None,
+        transfer_id: str | None = None,
+        transfer_token: str | None = None,
+        transfer_mode: str = "auto",
+        connections: int = 4,
+        repo_dir: Path | None = None,
+        artifact_quota_bytes: int = DEFAULT_ARTIFACT_QUOTA_BYTES,
+        enable_git_state: bool = True,
+    ) -> dict:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        work_dir = out_dir / "work"
+        artifact_dir = out_dir / "artifacts"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        state_path = out_dir / "state.json"
+    
+        gh_tok = os.environ.get("GITHUB_TOKEN") or None
+        git_pub = GitStatePublisher(repo_dir or Path.cwd(), job_id, token=gh_tok) if enable_git_state else None
+        bc = ProgressBroadcaster(
+            job_id=job_id,
+            out_state_path=state_path,
+            colab_url=colab_url,
+            transfer_id=transfer_id,
+            transfer_token=transfer_token,
+            git_pub=git_pub,
+        )
+        cancel_ev = threading.Event()
+        transfer_q: queue.Queue[tuple | None] = queue.Queue()
+        xfer_thread: threading.Thread | None = None
+        direct_enabled = bool(colab_url and transfer_id and transfer_token) and transfer_mode != "artifact"
+    
+        def check_cancel():
+            if cancel_ev.is_set() or (git_pub and git_pub.is_cancelled()):
+                cancel_ev.set()
+                raise CancelRequested()
+    
+        try:
+            # 1. Initialization events
+            bc.emit(workflow_state="runner_initializing", stage="initialization", operation="Initializing environment.")
+            disk_free = shutil.disk_usage(out_dir).free
+            bc.emit(
+                workflow_state="runner_initializing",
+                stage="initialization",
+                operation=f"Checking available storage ({disk_free / (1024 ** 3):.1f} GB free).",
+            )
+            bc.emit(workflow_state="runner_initializing", stage="initialization", operation="Preparing download engine.")
+            with bc.lock:
+                bc.state["benchmarks"]["init_done_at"] = time.time()
+                bc.state["benchmarks"]["init_duration_s"] = round(bc.state["benchmarks"]["init_done_at"] - bc.started_ts, 2)
+    
+            # 2. Source inspection
+            bc.emit(workflow_state="runner_initializing", stage="source_inspection", operation="Connecting to download source.")
+            bc.emit(workflow_state="runner_initializing", stage="source_inspection", operation="Retrieving metadata.")
+    
+            http = requests.Session()
+            http.headers.update({"User-Agent": USER_AGENT})
+            inspected = []
+            for idx, url in enumerate(urls):
+                check_cancel()
+                if url.strip().lower().startswith("magnet:?"):
+>                   raise RuntimeError(
+                        "Magnet links must be inspected first so you can select which videos to download. "
+                        "Use the Magnet tab to retrieve the file list and select videos."
+                    )
+E                   RuntimeError: Magnet links must be inspected first so you can select which videos to download. Use the Magnet tab to retrieve the file list and select videos.
+
+../github-runner/msd_gh_downloader.py:567: RuntimeError
+_________ test_colab_github_bridge_configure_dispatch_pull_and_cleanup _________
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_colab_github_bridge_confi0')
+
+    def test_colab_github_bridge_configure_dispatch_pull_and_cleanup(tmp_path):
+        media = b"sample-video-bytes" * 20
+        sha = hashlib.sha256(media).hexdigest()
+        art_zip = _zip_bytes("clip.mp4", media)
+        sas_holder: dict = {}
+        gh_srv, gh_state = _make_mock_github_server(art_zip, sas_holder)
+    
+        ctx = Context(token="tok_br", content_dir=str(tmp_path / "c"), start_heartbeat=False, start_memguard=False, allow_private_urls=True)
+        ctx.github.close()
+        ctx.github = GitHubActionsBridge(ctx, api_base=f"http://127.0.0.1:{gh_srv.server_port}", poll_interval_s=0.05)
+    
+        try:
+            with TestClient(create_app(ctx)) as c:
+                hdr = {"Authorization": "Bearer tok_br"}
+    
+                # Configure in memory; PAT must never appear in response
+                r_cfg = c.post(
+                    "/api/v1/github/configure",
+                    json={"pat": FAKE_PAT, "owner": "vtester", "repo": "dl-repo", "default_branch": "main"},
+                    headers=hdr,
+                )
+                assert r_cfg.status_code == 200, r_cfg.text
+                assert FAKE_PAT not in r_cfg.text
+                assert r_cfg.json()["connected"] is True
+    
+                # Magnet links must be rejected immediately (never sent to requests.get!)
+                r_mag = c.post(
+                    "/api/v1/github/dispatch",
+                    json={"urls": ["magnet:?xt=urn:btih:E7BFAF0BB7145FBB68CE36BBB8A881CFE2993248"]},
+                    headers=hdr,
+                )
+                assert r_mag.status_code == 400
+                assert r_mag.json()["error"]["code"] == "torrent_needs_inspection"
+                assert not gh_state["dispatched"]
+    
+                # Dispatch direct HTTP link from Colab -> GitHub Actions
+                r_disp = c.post(
+                    "/api/v1/github/dispatch",
+                    json={"urls": ["https://example.com/clip.mp4"], "job_id": "gh_br01"},
+                    headers=hdr,
+                )
+                assert r_disp.status_code == 202, r_disp.text
+                assert len(gh_state["dispatched"]) == 1
+                tid = r_disp.json()["transfer_id"]
+    
+                # Simulate GitHub runner completing download and staging ephemeral artifact
+                gh_state["state_json"] = {
+                    "job_id": "gh_br01",
+                    "workflow_state": "download_completed",
+                    "stage": "completion",
+                    "current_operation": "Artifact ready",
+                    "artifacts": [{"filename": "clip.mp4", "sha256": sha}],
+                    "files": [],
+                }
+    
+                # Wait for Colab watcher to pull artifact directly, verify SHA-256, and clean up GitHub artifact + ref
+                done = False
+                for _ in range(120):
+                    st = c.get(f"/api/v1/transfers/{tid}", headers=hdr).json()
+                    if st["state"] == "completed" and 55 in gh_state["deleted_artifacts"]:
+                        done = True
+                        break
+                    time.sleep(0.05)
+    
+>               assert done, f"Colab bridge did not finish pull+cleanup; state={c.get(f'/api/v1/transfers/{tid}', headers=hdr).json()}"
+E               AssertionError: Colab bridge did not finish pull+cleanup; state={'id': '91a37375c614', 'remote_job_id': 'gh_br01', 'source_type': 'github_actions', 'batch_id': 'gh-91a37375c614', 'job_id': None, 'state': 'failed', 'workflow_state': 'failed', 'stage': 'completion', 'current_operation': 'Pulling artifact into Colab', 'overall_pct': 99.0, 'download_speed_bps': None, 'transfer_speed_bps': 9480.0, 'downloaded_bytes': 0, 'total_bytes': 0, 'transferred_bytes': 474, 'eta_s': None, 'expected_files': 1, 'files': [], 'timeline': [], 'transferred_files': [], 'error': "clip.mp4: not a readable media file (Command '['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_streams', '-show_format', '-show_chapters', '-of', 'json', '/tmp/pytest-of-runner/pytest-0/test_colab_github_bridge_confi0/c/msd-downloads/gh-91a37375c614/clip.mp4']' returned non-zero exit status 1.).", 'benchmarks': {'session_created_at': 1797426697.476091}, 'created_at': 1797426697.476091, 'updated_at': 1797426697.5713263, 'expires_at': 1797455497.476091}
+E               assert False
+
+tests/test_github_bridge.py:215: AssertionError
+_______________________ test_colab_github_bridge_cancel ________________________
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_colab_github_bridge_cance0')
+
+    def test_colab_github_bridge_cancel(tmp_path):
+        sas_holder: dict = {}
+        gh_srv, gh_state = _make_mock_github_server(b"", sas_holder)
+        ctx = Context(token="tok_bc", content_dir=str(tmp_path / "c2"), start_heartbeat=False, start_memguard=False, allow_private_urls=True)
+        ctx.github.close()
+        ctx.github = GitHubActionsBridge(ctx, api_base=f"http://127.0.0.1:{gh_srv.server_port}", poll_interval_s=0.2)
+        try:
+            with TestClient(create_app(ctx)) as c:
+                hdr = {"Authorization": "Bearer tok_bc"}
+                c.post("/api/v1/github/configure", json={"pat": FAKE_PAT, "owner": "vtester", "repo": "dl-repo"}, headers=hdr)
+                r_disp = c.post("/api/v1/github/dispatch", json={"urls": ["https://example.com/a.mp4"], "job_id": "gh_cancel1"}, headers=hdr)
+                assert r_disp.status_code == 202
+>               r_can = c.post("/api/v1/github/cancel/gh_cancel1", headers=hdr)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_github_bridge.py:241: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx2/_client.py:1204: in post
+    return self.request(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/testclient.py:518: in request
+    return super().request(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx2/_client.py:794: in request
+    return self.send(request, auth=auth, follow_redirects=follow_redirects)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx2/_client.py:991: in send
+    raise exc
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx2/_client.py:985: in send
+    response.read()
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx2/_models.py:891: in read
+    self._content = b"".join(self.iter_bytes())
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx2/_models.py:907: in iter_bytes
+    for raw_bytes in self.iter_raw():
+                     ^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx2/_models.py:962: in iter_raw
+    for raw_stream_bytes in self.stream:
+                            ^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx2/_client.py:138: in __iter__
+    yield from self._stream
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/testclient.py:384: in iter_body
+    exit_stack.close()
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/contextlib.py:618: in close
+    self.__exit__(None, None, None)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/contextlib.py:610: in __exit__
+    raise exc_details[1]
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/contextlib.py:595: in __exit__
+    if cb(*exc_details):
+       ^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/testclient.py:399: in close_app
+    raise exception
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/anyio/from_thread.py:272: in _call_func
+    retval = await retval_or_awaitable
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/testclient.py:366: in run_app
+    await self.app(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/applications.py:1222: in __call__
+    await super().__call__(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/applications.py:96: in __call__
+    await self.middleware_stack(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/middleware/errors.py:186: in __call__
+    raise exc
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/middleware/errors.py:164: in __call__
+    await self.app(scope, receive, _send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/telemetry/_asgi.py:164: in __call__
+    await self.app(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/_body_limit.py:80: in __call__
+    await self.app(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/middleware/exceptions.py:63: in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/_exception_handler.py:53: in wrapped_app
+    raise exc
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/_exception_handler.py:42: in wrapped_app
+    await app(scope, receive, sender)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/middleware/asyncexitstack.py:18: in __call__
+    await self.app(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/routing.py:683: in __call__
+    await self.middleware_stack(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py:2965: in app
+    await route.handle(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py:1922: in handle
+    await self.original_router.handle(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py:3051: in handle
+    await included_router._handle_selected(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py:1951: in _handle_selected
+    await original_route.handle(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py:1379: in handle
+    await effective_context.app(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py:179: in app
+    await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/_exception_handler.py:53: in wrapped_app
+    raise exc
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/_exception_handler.py:42: in wrapped_app
+    await app(scope, receive, sender)
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py:165: in app
+    response = await f(request)
+               ^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py:769: in app
+    raw_response = await run_endpoint_function(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py:390: in run_endpoint_function
+    return await run_in_threadpool(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/concurrency.py:34: in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/anyio/to_thread.py:65: in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/anyio/_backends/_asyncio.py:2779: in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/anyio/_backends/_asyncio.py:1124: in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/telemetry/_api.py:251: in _run_sync_endpoint
+    return function(**arguments)
+           ^^^^^^^^^^^^^^^^^^^^^
+msd/routes_github.py:70: in cancel
+    return ctx.github.cancel(job_id)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <msd.github_bridge.GitHubActionsBridge object at 0x7f8f57caa900>
+job_id = 'gh_cancel1'
+
+    def cancel(self, job_id: str) -> dict:
+        with self.lock:
+            rec = self._jobs.get(job_id)
+            if not rec:
+                raise ApiError(404, "github_job_not_found", f"GitHub job '{job_id}' not found.")
+            ev = self._cancels.get(job_id)
+            if ev:
+                ev.set()
+            pat = self._pat
+            owner = rec["owner"]
+            repo = rec["repo"]
+            run_id = rec.get("run_id")
+            tid = rec.get("transfer_id")
+            rec["workflow_state"] = "cancelled"
+            rec["current_operation"] = "Cancelled by user."
+            rec["updated_at"] = time.time()
+    
+        if pat and run_id:
+            try:
+                requests.post(
+                    f"{self.api_base}/repos/{owner}/{repo}/actions/runs/{run_id}/cancel",
+                    headers=self._headers(pat),
+                    timeout=15,
+                )
+            except requests.RequestException:
+                pass
+        if tid:
+            try:
+                self.ctx.transfers.cancel(tid)
+            except Exception:
+                pass
+>       self.ctx.alog.warn(f"Cancelled GitHub Actions job {job_id}.")
+        ^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'ActivityLog' object has no attribute 'warn'
+
+msd/github_bridge.py:338: AttributeError
+=========================== short test summary info ============================
+FAILED tests/test_github_backend.py::test_magnet_uri_rejected_cleanly_by_runner - RuntimeError: Magnet links must be inspected first so you can select which videos to download. Use the Magnet tab to retrieve the file list and select videos.
+FAILED tests/test_github_bridge.py::test_colab_github_bridge_configure_dispatch_pull_and_cleanup - AssertionError: Colab bridge did not finish pull+cleanup; state={'id': '91a37375c614', 'remote_job_id': 'gh_br01', 'source_type': 'github_actions', 'batch_id': 'gh-91a37375c614', 'job_id': None, 'state': 'failed', 'workflow_state': 'failed', 'stage': 'completion', 'current_operation': 'Pulling artifact into Colab', 'overall_pct': 99.0, 'download_speed_bps': None, 'transfer_speed_bps': 9480.0, 'downloaded_bytes': 0, 'total_bytes': 0, 'transferred_bytes': 474, 'eta_s': None, 'expected_files': 1, 'files': [], 'timeline': [], 'transferred_files': [], 'error': "clip.mp4: not a readable media file (Command '['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_streams', '-show_format', '-show_chapters', '-of', 'json', '/tmp/pytest-of-runner/pytest-0/test_colab_github_bridge_confi0/c/msd-downloads/gh-91a37375c614/clip.mp4']' returned non-zero exit status 1.).", 'benchmarks': {'session_created_at': 1797426697.476091}, 'created_at': 1797426697.476091, 'updated_at': 1797426697.5713263, 'expires_at': 1797455497.476091}
+assert False
+FAILED tests/test_github_bridge.py::test_colab_github_bridge_cancel - AttributeError: 'ActivityLog' object has no attribute 'warn'
+============= 3 failed, 245 passed, 1 skipped in 104.03s (0:01:44) =============
