@@ -1,6 +1,9 @@
 package com.motionsalt.core
 
 import java.io.IOException
+import java.io.OutputStream
+import java.security.MessageDigest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import okhttp3.MediaType.Companion.toMediaType
@@ -348,6 +351,67 @@ class GitHubClient(
             return "Failed to install $path: ${parseErr(put.body, put.code, pat)}"
         }
         return null
+    }
+
+    /** Read-only checks: authentication, private storage visibility and an active workflow. */
+    fun verifyProcessingConnection(pat: String, owner: String, repo: String, storageRepo: String): String {
+        val user = verifyTokenAndUser(pat).first.getString("login")
+        val storage = JSONObject(processingRequest(pat, processingRepoPath(owner, storageRepo)).body)
+        if (!storage.optBoolean("private")) throw GitHubApiException(null, message = "Processing storage must be private.")
+        val workflow = JSONObject(processingRequest(pat, "${processingRepoPath(owner, repo)}/actions/workflows/msd-process.yml").body)
+        if (workflow.optString("state") != "active") throw GitHubApiException(null, message = "The processing workflow is not active.")
+        return user
+    }
+
+    fun getProcessingRun(pat: String, owner: String, repo: String, runId: Long): JSONObject {
+        require(runId > 0)
+        return JSONObject(processingRequest(pat, "${processingRepoPath(owner, repo)}/actions/runs/$runId").body)
+    }
+
+    fun retryProcessingRun(pat: String, owner: String, repo: String, runId: Long) {
+        require(runId > 0)
+        processingRequest(pat, "${processingRepoPath(owner, repo)}/actions/runs/$runId/rerun", JSONObject())
+    }
+
+    /** Stream only through the private release asset API; never forward the PAT on a redirect. */
+    fun downloadProcessingAsset(pat: String, owner: String, repo: String, assetId: Long, size: Long,
+                                digest: String?, target: OutputStream) {
+        require(assetId > 0 && size in 0 until 2_147_483_648L)
+        val path = "${processingRepoPath(owner, repo)}/releases/assets/$assetId"
+        val sha = MessageDigest.getInstance("SHA-256")
+        val verify = digest?.takeIf { Regex("sha256:[a-fA-F0-9]{64}").matches(it) }
+        fun copy(response: okhttp3.Response) {
+            if (response.code != 200) throw processingError(response.code)
+            val body = response.body ?: throw IOException("Empty release asset")
+            var count = 0L
+            body.byteStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    count += n
+                    if (count > size) throw IOException("Release asset exceeds expected size")
+                    sha.update(buffer, 0, n)
+                    target.write(buffer, 0, n)
+                }
+            }
+            if (count != size) throw IOException("Incomplete release asset")
+            val actual = "sha256:" + sha.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            if (verify != null && !actual.equals(verify, ignoreCase = true)) throw IOException("Release asset checksum mismatch")
+        }
+        val location = noRedirectHttp.newCall(reqBuilder(pat, path).header("Accept", "application/octet-stream").build())
+            .execute().use { response ->
+                if (response.code == 200) { copy(response); return }
+                if (response.code != 302) throw processingError(response.code)
+                response.header("Location") ?: throw IOException("Missing release asset location")
+            }
+        val url = location.toHttpUrl()
+        val host = url.host
+        if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            !(host == "githubusercontent.com" || host.endsWith(".githubusercontent.com") || host == "github-production-release-asset-2e65be.s3.amazonaws.com")) {
+            throw IOException("Unexpected release asset host")
+        }
+        noRedirectHttp.newCall(Request.Builder().url(url).build()).execute().use(::copy)
     }
 
     /** Stage an immutable job manifest in private storage. An exact retry is safe. */

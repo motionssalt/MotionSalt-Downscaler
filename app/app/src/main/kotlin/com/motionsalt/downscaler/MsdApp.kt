@@ -10,6 +10,6 @@ class MsdApp : Application() {
         SessionRepository.init(this)
         ColabHostManager.init(this)
         com.motionsalt.downscaler.dl.DownloadService.ensureChannels(this)
-        SessionRepository.restoreOnStartup()
+        if (!BuildConfig.DEBUG) SessionRepository.restoreOnStartup()
     }
 }
