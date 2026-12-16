@@ -448,15 +448,14 @@ object ActionsRepository {
                 }
                 torrents.forEachIndexed { idx, t ->
                     val o = JSONObject().put("name", t.displayName)
-                    if (t.bytes != null) {
-                        val relPath = client.stageTorrentFile(pat, conn.storageOwner, conn.storageRepo, jobId, idx, t.bytes)
+                    val torrentBytes = t.bytes
+                    if (torrentBytes != null) {
+                        val relPath = client.stageTorrentFile(pat, conn.storageOwner, conn.storageRepo, jobId, idx, torrentBytes)
                         o.put("torrent_path", relPath)
                     } else if (!t.releaseTag.isNullOrBlank() && !t.releaseAsset.isNullOrBlank()) {
                         o.put("torrent_release_tag", t.releaseTag).put("torrent_asset", t.releaseAsset)
                     }
-                    if (t.selectedIndices.isNotEmpty() && t.selectedIndices.size < t.files.size) {
-                        o.put("select_files", JSONArray(t.selectedIndices.sorted()))
-                    } else if (t.selectedIndices.isNotEmpty()) {
+                    if (t.selectedIndices.isNotEmpty() && (t.files.isEmpty() || t.selectedIndices.size < t.files.size)) {
                         o.put("select_files", JSONArray(t.selectedIndices.sorted()))
                     }
                     sourcesArr.put(o)
@@ -611,7 +610,7 @@ object ActionsRepository {
                     val rStatus = r.optString("status").takeIf { it.isNotBlank() && !r.isNull("status") }
                     val rConcl = r.optString("conclusion").takeIf { it.isNotBlank() && !r.isNull("conclusion") }
                     merged[jid] = base.copy(
-                        runId = if (rid != null && (base.runId == null || rid >= base.runId)) rid else base.runId,
+                        runId = if (rid != null) maxOf(rid, base.runId ?: 0L) else base.runId,
                         runStatus = rStatus ?: base.runStatus,
                         runConclusion = rConcl,
                     )

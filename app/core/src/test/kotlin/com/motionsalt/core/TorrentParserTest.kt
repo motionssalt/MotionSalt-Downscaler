@@ -8,6 +8,7 @@ class TorrentParserTest {
     private fun cat(vararg parts: ByteArray): ByteArray = parts.fold(ByteArray(0)) { a, b -> a + b }
 
     @Test fun `parses single file torrent with infohash`() {
+        val info = cat("d".toByteArray(), be("length"), "i4096e".toByteArray(), be("name"), be("movie.mkv"), "e".toByteArray())
         val raw = cat("d".toByteArray(), be("info"), info, "e".toByteArray())
         val parsed = TorrentParser.parse(raw)
         assertEquals("movie.mkv", parsed.name)

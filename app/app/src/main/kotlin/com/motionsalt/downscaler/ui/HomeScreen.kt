@@ -574,10 +574,11 @@ private fun FileTimelineRow(fp: FileProgress) {
             } else {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
-            if (fp.bytes != null) {
+            val doneBytes = fp.bytes
+            if (doneBytes != null) {
                 Text(
                     buildString {
-                        append(ActionsFormat.formatBytes(fp.bytes))
+                        append(ActionsFormat.formatBytes(doneBytes))
                         fp.totalBytes?.let { append(" / ${ActionsFormat.formatBytes(it)}") }
                     },
                     style = MsMonoSmall,
@@ -585,10 +586,12 @@ private fun FileTimelineRow(fp: FileProgress) {
                 )
             }
         }
-        if (fp.stage == "done" && fp.originalBytes != null && fp.finalBytes != null) {
+        val origBytes = fp.originalBytes
+        val outBytes = fp.finalBytes
+        if (fp.stage == "done" && origBytes != null && outBytes != null) {
             val saved = fp.reductionPct?.let { " (${ActionsFormat.formatSavings(it)})" }.orEmpty()
             Text(
-                "${ActionsFormat.formatBytes(fp.originalBytes)} → ${ActionsFormat.formatBytes(fp.finalBytes)}$saved",
+                "${ActionsFormat.formatBytes(origBytes)} → ${ActionsFormat.formatBytes(outBytes)}$saved",
                 style = MsMonoSmall,
                 color = if ((fp.reductionPct ?: 0.0) >= 0.0) Ms.colors.success else Ms.colors.warning,
             )

@@ -129,5 +129,5 @@ jobs:
         run: |
           tag="app-v$RELEASE_VER"
           if gh release view "$tag" >/dev/null 2>&1; then echo "Release $tag already exists; not modifying it."; exit 0; fi
-          notes="Signed build $RELEASE_VER (versionCode $GITHUB_RUN_NUMBER). Universal plus arm64-v8a, armeabi-v7a and x86_64 APKs. Installs over earlier builds signed with the same key. Source commit $GITHUB_SHA. See docs/DEVICE_ACCEPTANCE.md for the checks that need a real phone."
+          notes="Signed build $RELEASE_VER (versionCode $GITHUB_RUN_NUMBER). Universal plus arm64-v8a, armeabi-v7a and x86_64 APKs. Installs over earlier builds signed with the same key. Source commit $GITHUB_SHA. GitHub Actions backend only (Colab removed). See docs/ACTIONS_SETUP.md for setup and limits."
           gh release create "$tag" "$OUT_DIR"/*.apk --target "$GITHUB_SHA" --title "MotionSalt Downscaler $RELEASE_VER" --notes "$notes"
