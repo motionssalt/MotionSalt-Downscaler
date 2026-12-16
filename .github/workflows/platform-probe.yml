@@ -1,0 +1,27 @@
+name: platform-probe
+on: workflow_dispatch
+permissions: { contents: write }
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Measure runner resources and download speed
+        run: |
+          set +e
+          { echo "## runner"; nproc; free -m | sed -n 2p; df -BG --output=avail,size / /mnt 2>/dev/null; 
+            echo "## http single connection, 100 MB"; curl -s -o /dev/null -w "cloudflare speed.cloudflare.com: %{speed_download} B/s in %{time_total}s\n" "https://speed.cloudflare.com/__down?bytes=100000000";
+            curl -s -o /dev/null -w "ubuntu archive 1 conn: %{speed_download} B/s (%{size_download} B)\n" "https://archive.ubuntu.com/ubuntu/dists/noble/Contents-amd64.gz";
+            echo "## http 4 parallel ranges of 25 MB each (cloudflare)"; s=$(date +%s.%N);
+            for i in 0 1 2 3; do curl -s -o /dev/null -H "Range: bytes=0-24999999" "https://speed.cloudflare.com/__down?bytes=25000000" & done; wait; e=$(date +%s.%N);
+            python3 -c "print('4x25MB parallel: %.1f MB/s' % (100/($e-$s)))";
+            echo "## 1 GB test file in one connection"; curl -s -o /dev/null -w "1GB cloudflare: %{speed_download} B/s in %{time_total}s\n" --max-time 120 "https://speed.cloudflare.com/__down?bytes=1000000000";
+            echo "## outbound policy: bittorrent tracker reachability (tcp 443 only, no transfer)"; curl -s -o /dev/null -w "tracker http %{http_code}\n" --max-time 10 https://tracker.opentrackr.org/ ;
+          } 2>&1 | tee probe.txt
+      - name: Publish summary
+        run: |
+          git config user.name ci; git config user.email ci@users.noreply.github.com
+          git fetch origin ci-logs; git checkout ci-logs
+          mkdir -p logs; cp probe.txt logs/probe-${{ github.run_id }}.txt
+          git add logs; git commit -qm "probe ${{ github.run_id }}"; git push origin ci-logs
