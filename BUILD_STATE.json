@@ -3,7 +3,7 @@
   "repo": "motionssalt/MotionSalt-Downscaler",
   "goal": "Native Android app + Colab backend that fetches videos (HTTP, Google Drive, torrent/magnet), downscales them keeping all audio/subtitle tracks, and returns results to the phone.",
   "status": "in_progress",
-  "current_phase": "Q9",
+  "current_phase": "Q9 (open items listed in docs/REMAINING.md)",
   "queue": [
     {
       "id": "Q1",
@@ -81,9 +81,8 @@
     "S1"
   ],
   "next_steps": [
-    "Confirm android-instrumented and android-build-release green on latest commit",
-    "Close NOT RUN items in reports/NOTIFICATION_TESTS.md",
-    "Final report"
+    "Victor: phone and real-Colab checks in docs/REMAINING.md",
+    "Optional: close NOT RUN notification tests in CI"
   ],
   "decisions": [
     "Repo created via REST API",
@@ -98,13 +97,14 @@
     "Selection logic moved to core/RangeSelection.kt so it is JVM-testable."
   ],
   "known_issues": [
-    "Colab FAQ disallows torrents and file hosting/media serving on managed runtimes; see docs/FINDINGS.md"
+    "Colab FAQ disallows torrents and file hosting/media serving on managed runtimes; see docs/FINDINGS.md",
+    "Open items and phone/Colab-only checks: docs/REMAINING.md"
   ],
   "deployment": {
     "urls": [
-      "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.1"
+      "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.21"
     ],
-    "release_tag": "app-v1.0.1",
+    "release_tag": "app-v1.0.21",
     "secrets_expected": [
       "ANDROID_KEYSTORE_BASE64",
       "ANDROID_KEYSTORE_PASSWORD",
@@ -112,6 +112,6 @@
       "ANDROID_KEY_PASSWORD"
     ]
   },
-  "last_updated": "2026-12-16T10:39:43Z",
-  "last_session_note": "Fixed emulator test regression (MediaStore), added RangeSelection + tests, benchmarks, platform probe, CHANGELOG and audit docs. Need CI confirmation of last pushes."
+  "last_updated": "2026-12-16T10:51:44Z",
+  "last_session_note": "Release app-v1.0.21 published; remaining work documented in docs/REMAINING.md."
 }

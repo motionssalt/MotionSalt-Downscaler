@@ -52,3 +52,6 @@ Status words: VERIFIED = executed in CI or locally with a result recorded here. 
 - 8ef55d5: android-instrumented success (emulator downloader/notification tests pass again), android-build-release success, backend-tests success on b57a658.
 - Fix commit after RangeSelectionTest compile error (line 62, `emptySet()` needed an explicit type): android-build-release (build plus JVM tests including the 10 selection tests) success, android-instrumented success.
 - platform-probe run 49777052352 success (numbers in docs/PERFORMANCE.md).
+
+## Release
+- Signed release `app-v1.0.21` (commit af66054) is published with all four APKs. An earlier note in this round said no new release existed; that was wrong, releases are published automatically by CI on app changes. What is left is in `docs/REMAINING.md`.

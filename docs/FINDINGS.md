@@ -66,3 +66,6 @@ GitHub push protection rejected my first backend commit: backend/tests/test_dlog
 - Probe workflow dispatch returned 404 right after the push; it worked after ~15 s (workflow not indexed yet). First probe version hit speed.cloudflare.com, which returned errors (27 B/s), so those numbers were discarded; second version used cdn.kernel.org.
 - GitHub terms (docs.github.com Additional Products and Features): for GitHub-hosted runners, activity unrelated to the production, testing, deployment or publication of the repo's software project is not allowed. Drives the decision to keep media work off Actions.
 - Decision: keep Colab. Reason and numbers in docs/PLATFORM_EVALUATION.md.
+
+## 2026-12-16T10:55:00Z  Correction
+- Earlier statement that no new release existed was wrong: app-v1.0.21 (af66054) was published by CI. Remaining work is in docs/REMAINING.md.
