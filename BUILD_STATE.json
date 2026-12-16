@@ -116,5 +116,20 @@
     ]
   },
   "last_updated": "2026-12-16T12:48:00Z",
-  "last_session_note": "Fixed CI failures on 82286f6 (GitHubSecurityAndStoreTest API mismatch and msd_gh_downloader.py 00_ filename bug), added transient retry + Content-Length integrity check, upgraded DownloadsScreen live per-file progress bars/indeterminate states, expanded backend tests, and updated CHANGELOG.md & FINDINGS.md."
+  "last_session_note": "Fixed CI failures on 82286f6 (GitHubSecurityAndStoreTest API mismatch and msd_gh_downloader.py 00_ filename bug), added transient retry + Content-Length integrity check, upgraded DownloadsScreen live per-file progress bars/indeterminate states, expanded backend tests, and updated CHANGELOG.md & FINDINGS.md.",
+  "actions_migration": {
+    "done": [
+      "actions/pipeline.py",
+      "msd-process.yml",
+      "local tests"
+    ],
+    "blocked": "live publish needs secret MSD_STORE_TOKEN (contents rw on motionsalt-download-runner); the provided PAT's rules do not cover that repo",
+    "todo": [
+      "live Actions run",
+      "Android app migration",
+      "remove Colab",
+      "resume/checkpoint",
+      "docs"
+    ]
+  }
 }

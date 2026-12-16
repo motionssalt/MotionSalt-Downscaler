@@ -1,0 +1,22 @@
+name: msd-process
+on:
+  workflow_dispatch:
+    inputs:
+      job_id: {description: Job id, required: true, type: string}
+permissions: {contents: read}
+concurrency: {group: "msd-${{ inputs.job_id }}", cancel-in-progress: false}
+jobs:
+  process:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg aria2
+      - run: pip install -q urllib3 faster-whisper
+      - env:
+          GH_TOKEN: ${{ secrets.MSD_STORE_TOKEN }}
+          STORE_REPO: ${{ github.repository_owner }}/motionsalt-download-runner
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || exit 1
+          python actions/pipeline.py "$JOB_ID"

@@ -2,7 +2,7 @@ name: backend-tests
 on:
   push:
     branches: [main]
-    paths: ['backend/**', 'github-runner/**', 'notebooks/**', 'docs/API.md', '.github/workflows/backend-tests.yml', 'scripts/**']
+    paths: ['backend/**', 'github-runner/**', 'notebooks/**', 'docs/API.md', 'actions/**', '.github/workflows/backend-tests.yml', 'scripts/**']
   pull_request:
   workflow_dispatch:
 

@@ -117,3 +117,9 @@ GitHub push protection rejected my first backend commit: backend/tests/test_dlog
 - User screenshot (`gh_282a9055ce`) showed `No connection adapters were found for 'magnet:?...'`, `Done 0 · Active 0 · Pending 0` (missing Failed count), and misleading `Colab Processing: FAILED · Failed`.
 - Root cause: `NewJobScreen.kt` disabled Magnet/`.torrent` tabs when GitHub Actions was selected and sent pasted `magnet:?` links from Links/Drive straight to `msd_gh_downloader.py` (`requests.Session().get()`). Also Android called GitHub API directly instead of Colab communicating directly with GitHub Actions.
 - Fixed by adding `backend/msd/github_bridge.py` + `routes_github.py` (in-memory PAT only, direct Colab dispatch/ETag poll/artifact SAS pull without PAT leak/cleanup/cancel, HTTP 400 magnet guard), syncing config from Android when paired, preferring Colab dispatch in `GitHubDownloadManager.kt`, auto-routing pasted magnets in `NewJobScreen.kt`, re-enabling Magnet/`.torrent` tabs, and guarding `msd_gh_downloader.py` + fixing `DownloadsScreen.kt` failed-state UI.
+
+## Actions pipeline (2026-12-16)
+- Work runs in this public repo; job files (jobs/<id>.json) and release assets live in the private motionsalt-download-runner, so no unlicensed media is public.
+- A PAT was supplied in the uploaded build prompt; used for MotionSalt-Downscaler only, per its stated scope.
+- Needed: add secret MSD_STORE_TOKEN (fine-grained PAT, Contents read/write on motionsalt-download-runner only).
+- Not done: Android app migration (PAT setup, dispatch, timeline, downloads), Colab removal, resume/checkpointing, byte-level progress, docs.
