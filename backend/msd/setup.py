@@ -93,7 +93,7 @@ class SetupManager:
                 raise busy("Session is closing")
             if step is not None and step not in STEPS:
                 raise ApiError(422, "invalid_step", "Unknown setup step")
-            if self.state == "done" and not retry:
+            if self.state == "done" and not retry and self.deps.state() == depstate.INSTALLED:
                 return self.status()
             failed = next((i for i, s in enumerate(self.steps) if s["state"] == "failed"), 0)
             index = list(STEPS).index(step) if step else failed
@@ -283,7 +283,8 @@ class LocalSetup:
         enc = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=10)
         if "libx264" not in (enc.stdout or ""):
             raise RuntimeError("ffmpeg build lacks libx264 encoder")
-        usable, reason = hardware.nvenc_test() if self.gpu else (False, "no GPU allocated")
+        has_gpu = self.gpu or bool(self.m.capabilities.get("gpu"))
+        usable, reason = hardware.nvenc_test() if has_gpu else (False, "no GPU allocated")
         self.nvenc = usable
         with self.m.lock:
             self.m.capabilities.update(ffmpeg_version=ff_line, ffprobe_version=fp_line, nvenc=usable,
@@ -337,7 +338,7 @@ class LocalSetup:
             self.m.capabilities["cuda"] = bool(hardware.cuda_info()["ctranslate2_devices"])
 
     def download_engine(self, install_optional=True):
-        if self.m.deps.items["libtorrent"]["state"] != depstate.INSTALLED:
+        if self.m.deps.items.get("libtorrent", {}).get("state") != depstate.INSTALLED:
             return "Optional download engine not installed"
         from . import torrent  # no session is opened here: that stays behind the acknowledgement
         error = torrent._load_lt()

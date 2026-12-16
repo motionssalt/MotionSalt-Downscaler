@@ -197,9 +197,13 @@ object SessionRepository {
         loop?.cancel()
         logJob?.cancel()
         _state.update {
+            val sameSession = it.pairing?.id == parsed.id
             it.copy(
                 phase = Phase.Connecting,
                 pairing = parsed,
+                health = if (sameSession) it.health else null,
+                setup = if (sameSession) it.setup else null,
+                runtimeDiagnostics = if (sameSession) it.runtimeDiagnostics else null,
                 issue = null,
                 issueDetail = null,
                 fromDeepLink = deepLink,

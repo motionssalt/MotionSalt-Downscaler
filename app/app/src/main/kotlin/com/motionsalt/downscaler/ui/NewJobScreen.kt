@@ -728,10 +728,14 @@ private fun PlanEditor(plan: PlanState, session: SessionState, title: String) {
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
+                    val caps = session.setup?.capabilities
                     Text("GPU NVENC acceleration", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        if (nvencSupported) "GPU NVENC available (${session.setup?.capabilities?.gpuName ?: "CUDA"})"
-                        else "Unavailable on CPU runtime (CPU libx264 will be used)",
+                        when {
+                            nvencSupported -> "GPU NVENC available (${caps?.gpuName ?: "CUDA"}${caps?.gpuMemFreeMb?.let { ", $it MB VRAM free" } ?: ""})"
+                            caps?.gpu == true -> "GPU (${caps.gpuName ?: "detected"}) cannot use NVENC (${caps.nvencReason ?: "test encode failed"}); CPU libx264 will be used"
+                            else -> "Unavailable on CPU runtime (CPU libx264 will be used)"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -10,10 +10,14 @@ import androidx.compose.ui.unit.dp
 import com.motionsalt.core.Job
 import com.motionsalt.core.LinkState
 import com.motionsalt.core.NotificationModel
+import com.motionsalt.core.Recovery
+import com.motionsalt.core.RuntimeReadiness
+import com.motionsalt.core.RuntimeState
 import com.motionsalt.core.formatBytes
 import com.motionsalt.core.formatDuration
 import com.motionsalt.downscaler.colab.ColabHostManager
 import com.motionsalt.downscaler.colab.ColabHostState
+import com.motionsalt.downscaler.data.Phase
 import com.motionsalt.downscaler.data.SessionRepository
 import com.motionsalt.downscaler.data.SessionState
 import com.motionsalt.downscaler.ui.components.MsIcons
@@ -30,9 +34,9 @@ fun HomeScreen(
     onOpenLogs: () -> Unit,
 ) {
     val health = session.health
-    val reported = health?.setupState ?: session.setup?.state ?: "idle"
-    // "done" alone is not readiness: every required package must also be verified in the backend.
-    val setupState = if (reported == "done" && health?.ready == false) "idle" else reported
+    val setup = session.setup
+    val connected = session.phase == Phase.Connected && session.reachable
+    val runtimeView = RuntimeReadiness.evaluate(connected, setup)
     val jobs = session.jobs.orEmpty()
 
     Column(
@@ -53,34 +57,48 @@ fun HomeScreen(
             }
             StatusPill(linkLabel, MsIcons.Wifi, linkBg, linkFg)
 
-            val gpuName = health?.gpu?.name
+            val gpuName = health?.gpu?.name ?: setup?.capabilities?.gpuName
             val gpuLabel = when {
                 gpuName == null -> "CPU mode"
-                session.setup?.state == "done" && session.setup?.capabilities?.nvenc == false -> "$gpuName · CPU encode"
+                setup?.state == "done" && !setup.capabilities.nvenc -> "$gpuName · CPU encode"
                 else -> gpuName
             }
             StatusPill(gpuLabel, MsIcons.Bolt, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
         }
 
         TonalCard(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-            Text("Toolchain Setup", style = MaterialTheme.typography.titleMedium)
+            Text("Toolchain Setup · ${runtimeView.title}", style = MaterialTheme.typography.titleMedium)
             Text(
-                when (setupState) {
-                    "done" -> "FFmpeg, FFprobe, libtorrent, and Faster-Whisper verified."
-                    "running" -> "Setup running (${health?.setupPercent ?: 0}%)"
-                    "failed" -> "Setup needs attention. Tap to retry."
-                    else -> "Verify FFmpeg, FFprobe, GPU/NVENC, libtorrent, and Whisper before starting."
+                if (runtimeView.state == RuntimeState.Installing) {
+                    "${runtimeView.detail} (${setup?.percent ?: health?.setupPercent ?: 0}%)"
+                } else {
+                    runtimeView.detail
                 },
                 style = MaterialTheme.typography.bodyMedium,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (setupState != "done") {
-                    Button(onClick = { SessionRepository.startSetup(); onOpenSetup() }) {
-                        Text(if (setupState == "running") "View Setup" else "Run Setup")
+                when (val recovery = runtimeView.recovery) {
+                    null -> if (runtimeView.state == RuntimeState.Ready) {
+                        Button(onClick = onOpenNewJob) { Text("New Downscale Job") }
+                    } else {
+                        Button(onClick = onOpenSetup) { Text("View Setup") }
                     }
-                } else {
-                    Button(onClick = onOpenNewJob) {
-                        Text("New Downscale Job")
+                    Recovery.Reconnect -> Button(
+                        onClick = { SessionRepository.tryReconnect() },
+                        enabled = !session.reconnecting,
+                    ) {
+                        Text(if (session.reconnecting) "Reconnecting..." else recovery.label)
+                    }
+                    else -> Button(
+                        onClick = {
+                            SessionRepository.startSetup(
+                                retry = setup?.state == "done" || setup?.state == "failed",
+                                step = setup?.failed?.id,
+                            )
+                            onOpenSetup()
+                        },
+                    ) {
+                        Text(recovery.label)
                     }
                 }
                 OutlinedButton(onClick = onOpenSetup) { Text("Details") }

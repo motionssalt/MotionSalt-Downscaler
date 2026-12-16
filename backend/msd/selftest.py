@@ -7,6 +7,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import deps
+
 
 class SelfTestManager:
     def __init__(self, ctx):
@@ -62,11 +64,8 @@ class SelfTestManager:
                 checks["audio_streams"] = sum(1 for s in streams if s.get("codec_type") == "audio")
                 checks["subtitle_streams"] = sum(1 for s in streams if s.get("codec_type") == "subtitle")
             for mod in ("libtorrent", "faster_whisper"):
-                try:
-                    __import__(mod)
-                    checks[mod] = True
-                except ImportError:
-                    checks[mod] = False
+                loaded, _ = deps.load(mod)
+                checks[mod] = loaded is not None
             ok = bool(checks.get("ffmpeg_mux") and checks.get("audio_streams") == 2 and checks.get("subtitle_streams") == 1)
             with self.lock:
                 self.result = {"ok": ok, "took_s": round(time.monotonic() - t0, 2), "checks": checks}

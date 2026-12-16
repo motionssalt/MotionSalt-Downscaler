@@ -48,4 +48,13 @@ class RuntimeStatusTest {
         assertTrue(rows.getValue("NVENC test encode").startsWith("not usable"))
         assertTrue(rows.getValue("libtorrent").endsWith("(import OK)"))
     }
+
+    @Test fun `setup capabilities capture gpu reason and hint from real json`() {
+        val ready = SetupStatus.parse(json("ready"))
+        assertFalse(ready.capabilities.gpu)
+        assertFalse(ready.capabilities.nvenc)
+        assertEquals("no GPU allocated", ready.capabilities.nvencReason)
+        assertTrue(ready.capabilities.gpuHint?.contains("Change runtime type") == true)
+        assertEquals("2.1.3.0", ready.capabilities.libtorrentVersion)
+    }
 }
