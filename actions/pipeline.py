@@ -1507,6 +1507,10 @@ def _init_state(store, job_id: str, runner_id: str, release_assets: list[dict], 
         st = storage.rebuild_state_from_release(job_id, release_assets)
         st.pop("version", None)  # absent -> first write creates version 1
     now = time.time()
+    env_gen = int(os.environ.get("MSD_HANDOVER_GEN") or 0)
+    state_gen = int(st.get("handover_generation") or 0)
+    if env_gen < state_gen:
+        return {"_busy": True, "_superseded": True}
     if st.get("lease_owner") and st.get("lease_owner") != runner_id and not storage.lease_expired(st, now):
         return {"_busy": True}
     tasks = dict(st.get("tasks") or {})
@@ -1615,7 +1619,7 @@ def main(job_id: str):
         store = _open_store(repo, job_id)
         sstate = _init_state(store, job_id, runner_id, release_assets, job=job)
         if sstate.get("_busy"):
-            print("another run holds a live lease; exiting")
+            print("superseded by newer handover generation; exiting" if sstate.get("_superseded") else "another run holds a live lease; exiting")
             return
     except Exception:
         store = None

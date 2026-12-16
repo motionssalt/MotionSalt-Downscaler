@@ -223,3 +223,13 @@ def test_extract_checkpoint_and_ledger_detect_deleted_split_part():
     assert "source1" not in completed_sources
     ver, miss = S.verify_ledger_against_release(ledger, assets_missing_part)
     assert ver == [] and len(miss) == 1
+def test_init_state_rejects_superseded_generation(monkeypatch):
+    class FakeStore:
+        def read(self):
+            return {"job_id": "j1", "version": 3, "handover_generation": 2, "lease_owner": None, "lease_expiry": 0, "tasks": {}}
+    monkeypatch.setenv("MSD_HANDOVER_GEN", "1")
+    st = P._init_state(FakeStore(), "j1", "r2", [])
+    assert st.get("_busy") is True and st.get("_superseded") is True
+    monkeypatch.setenv("MSD_HANDOVER_GEN", "2")
+    st2 = P._init_state(FakeStore(), "j1", "r2", [])
+    assert not st2.get("_busy")
