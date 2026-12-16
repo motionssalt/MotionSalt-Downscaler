@@ -1,0 +1,120 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 245 items
+
+tests/test_auth.py ...........                                           [  4%]
+tests/test_colab.py ..............                                       [ 10%]
+tests/test_connection.py .............................                   [ 22%]
+tests/test_deps.py .......                                               [ 24%]
+tests/test_dlog.py ...........                                           [ 29%]
+tests/test_events.py .......                                             [ 32%]
+tests/test_files_q6.py ......                                            [ 34%]
+tests/test_fresh_env.py .                                                [ 35%]
+tests/test_github_backend.py .......F.                                   [ 38%]
+tests/test_hardware.py .....s.                                           [ 41%]
+tests/test_heartbeat.py .......                                          [ 44%]
+tests/test_inputs_http.py ....                                           [ 46%]
+tests/test_keepalive.py ..............                                   [ 51%]
+tests/test_memguard.py .............                                     [ 57%]
+tests/test_misc.py ..                                                    [ 57%]
+tests/test_notebook.py ..                                                [ 58%]
+tests/test_package_q7_q8.py .....                                        [ 60%]
+tests/test_processor_q5.py .......                                       [ 63%]
+tests/test_resilience.py ......                                          [ 66%]
+tests/test_setup.py ....                                                 [ 67%]
+tests/test_streaming_pipeline.py ...                                     [ 68%]
+tests/test_subtitles.py .............                                    [ 74%]
+tests/test_subtitles_ai.py .....                                         [ 76%]
+tests/test_torrent_real.py ..                                            [ 77%]
+tests/test_torrent_streaming.py .                                        [ 77%]
+tests/test_tunnel.py .............................................       [ 95%]
+tests/test_vitals.py ..........                                          [100%]
+
+=================================== FAILURES ===================================
+_________________ test_artifact_fallback_and_quota_enforcement _________________
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_artifact_fallback_and_quo0')
+
+    def test_artifact_fallback_and_quota_enforcement(tmp_path):
+        vid = _make_sample_video(tmp_path / "clip.mp4", duration_s=0.5)
+        data = vid.read_bytes()
+    
+        class OneSrv(BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+    
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+    
+            def log_message(self, *a):
+                pass
+    
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), OneSrv)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    
+        art_srv = None
+        ctx = None
+        try:
+            over = gh_dl.run_job(
+                job_id="gh_over",
+                urls=[f"http://127.0.0.1:{srv.server_port}/clip.mp4"],
+                out_dir=tmp_path / "out_over",
+                transfer_mode="artifact",
+                artifact_quota_bytes=100,
+                enable_git_state=False,
+            )
+            assert over["workflow_state"] == "failed"
+            assert "500 MB" in (over.get("error") or "")
+    
+            ok = gh_dl.run_job(
+                job_id="gh_ok",
+                urls=[f"http://127.0.0.1:{srv.server_port}/clip.mp4"],
+                out_dir=tmp_path / "out_ok",
+                transfer_mode="artifact",
+                artifact_quota_bytes=50 * 1024 * 1024,
+                enable_git_state=False,
+            )
+            assert ok["workflow_state"] == "download_completed"
+            art_zip = tmp_path / "artifact.zip"
+            with zipfile.ZipFile(art_zip, "w") as zf:
+>               zf.write(tmp_path / "out_ok" / "artifacts" / "clip.mp4", "clip.mp4")
+
+tests/test_github_backend.py:357: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/zipfile/__init__.py:1903: in write
+    zinfo = ZipInfo.from_file(filename, arcname,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'zipfile.ZipInfo'>
+filename = '/tmp/pytest-of-runner/pytest-0/test_artifact_fallback_and_quo0/out_ok/artifacts/clip.mp4'
+arcname = 'clip.mp4', strict_timestamps = True
+
+    @classmethod
+    def from_file(cls, filename, arcname=None, *, strict_timestamps=True):
+        """Construct an appropriate ZipInfo for a file on the filesystem.
+    
+        filename should be the path to a file or directory on the filesystem.
+    
+        arcname is the name which it will have within the archive (by default,
+        this will be the same as filename, but without a drive letter and with
+        leading path separators removed).
+        """
+        if isinstance(filename, os.PathLike):
+            filename = os.fspath(filename)
+>       st = os.stat(filename)
+             ^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-runner/pytest-0/test_artifact_fallback_and_quo0/out_ok/artifacts/clip.mp4'
+
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/zipfile/__init__.py:573: FileNotFoundError
+=========================== short test summary info ============================
+FAILED tests/test_github_backend.py::test_artifact_fallback_and_quota_enforcement - FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-runner/pytest-0/test_artifact_fallback_and_quo0/out_ok/artifacts/clip.mp4'
+============= 1 failed, 243 passed, 1 skipped in 109.39s (0:01:49) =============
