@@ -46,7 +46,7 @@ class DownloadActivityModelsTest {
         val notif = NotificationModel.from(
             SessionSnapshot(
                 reachable = true,
-                health = Health("1.0.0", "1.0.0", "s1", "r1", 10.0, null, "done", 100, null, null, 0, 50.0, 0),
+                health = Health("s1", "r1", null, "done", 100, null, null, 0, 50.0, "ok", 0L, 0L),
                 latestLine = "[03:15:02] PROGRESS Ep01.mkv — 64%",
                 activeDownload = snap.activeNotification(),
             ),
