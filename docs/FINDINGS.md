@@ -181,3 +181,8 @@ Verification: [Android CI 49834240923](https://github.com/motionssalt/MotionSalt
 - GitHub Release assets are strictly limited to `< 2 GiB` each (including `outputs.zip`).
 - Real 5h20m timeout rollover, third-party P2P swarm downloads, live Google Drive large-file downloads, and physical Android phone UI/SAF/notification checks were not executed in CI (covered by unit tests and synthetic live runs).
 - Heavy ongoing personal-media usage on GitHub-hosted runners should observe GitHub Actions Terms of Service or move to an isolated self-hosted runner via `MSD_RUNNER_LABEL`.
+
+## Round 2 (storage/handover) - decisions
+- Built pure-logic core in actions/storage.py first because it needs no credentials; tested locally (17 tests).
+- ASSET_LIMIT is set to 2 GiB with a 64 MiB margin as a placeholder; official docs not yet checked (sandbox could not reach docs.github.com). Verify before relying on it.
+- Blocker: MSD_GH_TOKEN missing; push and Actions runs not possible.

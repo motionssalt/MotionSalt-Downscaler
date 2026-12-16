@@ -2,7 +2,7 @@
   "project": "MotionSalt Downscaler",
   "repo": "motionssalt/MotionSalt-Downscaler",
   "goal": "Android video downscaler powered by GitHub Actions (public processor) and private GitHub release storage, with Google Colab completely removed.",
-  "status": "actions_migration_complete",
+  "status": "round2_blocked_on_credential",
   "current_phase": "Complete: GitHub Actions backend & Android app live (app-v1.0.39); Colab removed",
   "queue": [
     {
@@ -40,6 +40,36 @@
       "title": "Update docs, changelog, BUILD_STATE.json & FINDINGS.md",
       "status": "done",
       "notes": "README.md, docs/ACTIONS_SETUP.md, docs/ARCHITECTURE.md, docs/REMAINING.md, CHANGELOG.md, BUILD_STATE.json, docs/FINDINGS.md updated."
+    },
+    {
+      "id": "R2-1",
+      "title": "Core storage logic: splitter, manifest, reassembly, ledger gates, CAS/lease, deletion guard, handover state machine, loop guards (actions/storage.py)",
+      "status": "done",
+      "notes": "17 unit tests pass locally (backend/tests/test_storage.py). Fixed falsy now=0 bug found by tests."
+    },
+    {
+      "id": "R2-0",
+      "title": "Research GitHub limits with sources",
+      "status": "blocked",
+      "notes": "Needs web access to docs.github.com; not reachable from this sandbox allowlist. ASSET_LIMIT=2GiB is an unverified placeholder constant, must be checked."
+    },
+    {
+      "id": "R2-2",
+      "title": "Wire storage.py into pipeline.py/workflow (per-file upload+verify+delete, handover dispatch, sweeper, concurrency group)",
+      "status": "pending",
+      "notes": "Depends on token for real Actions testing."
+    },
+    {
+      "id": "R2-3",
+      "title": "Android app: part download/reassembly, release delete, handover timeline",
+      "status": "pending",
+      "notes": ""
+    },
+    {
+      "id": "R2-4",
+      "title": "Real Actions tests (50GB sim, handover, failure, delete), docs, signed APK release",
+      "status": "blocked",
+      "notes": "BLOCKER: MSD_GH_TOKEN not present in environment; cannot push or dispatch workflows."
     }
   ],
   "completed": [
@@ -131,5 +161,10 @@
       "android_ci_result": "tests passed (30 :core JVM + 5 :app Robolectric/unit tests); apk passed and published app-v1.0.39 (4 ABIs verified against EXPECTED_CERT_SHA256).",
       "release_url": "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.39"
     }
+  },
+  "blocker": {
+    "what": "MSD_GH_TOKEN environment variable is not set in this session; cannot push or run GitHub Actions. Only anonymous read access works.",
+    "date": "2026-12-16",
+    "user_action": "Provide MSD_GH_TOKEN (fine-grained PAT with contents, actions, workflows on both repos) and rotate the round-1 token."
   }
 }
