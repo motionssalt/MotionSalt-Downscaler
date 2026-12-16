@@ -1,0 +1,37 @@
+api=34 status=1
+  <testsuite name="com.motionsalt.downscaler.DownloadNotificationTest" tests="10" failures="4" errors="0" skipped="0" time="82.801" timestamp="2026-12-16T10:19:27" hostname="localhost">
+    <testcase name="a_permissionDeniedStillDownloads" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="8.536" />
+    <testcase name="b_progressThenCompletion" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="7.837">
+      <failure>java.io.FileNotFoundException: /external/downloads/1000000021: open failed: ENOENT (No such file or directory)
+Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+    <testcase name="c_pauseAndResumeFromNotificationActions" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="10.439" />
+    <testcase name="d_networkLossThenRecovery" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="11.817">
+      <failure>java.io.FileNotFoundException: /external/downloads/1000000025: open failed: ENOENT (No such file or directory)
+Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+    <testcase name="e_serviceStoppedThenRestored" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="9.318">
+      <failure>java.io.FileNotFoundException: /external/downloads/1000000026: open failed: ENOENT (No such file or directory)
+Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+    <testcase name="f_failureOffersRetry" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="10.563" />
+    <testcase name="g_cancelRemovesProgressAndPartialFile" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="2.294" />
+    <testcase name="h_keepsDownloadingWithAppInBackground" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="8.016" />
+    <testcase name="i_channelsAreSeparateAndQuietForProgress" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="0.069" />
+    <testcase name="j_batchGetsOneSummary" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="13.912">
+      <failure>java.io.FileNotFoundException: /external/downloads/1000000030: open failed: ENOENT (No such file or directory)
+Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+total 152
+-rw-r--r-- 1 runner runner 37050 Dec 16 10:19 msd-failed.png
+-rw-r--r-- 1 runner runner 36220 Dec 16 10:19 msd-offline.png
+-rw-r--r-- 1 runner runner 35756 Dec 16 10:19 msd-paused.png
+-rw-r--r-- 1 runner runner 36865 Dec 16 10:19 msd-progress.png
+> Task :app:connectedDebugAndroidTest FAILED
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__reactivecircus_android-emulator-runner-1797416197986.json
+
+[Incubating] Problems report is available at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/build/reports/problems/problems-report.html
+--
+* What went wrong:
+Execution failed for task ':app:connectedDebugAndroidTest' (registered by plugin 'com.android.internal.application').
+> There were failing tests. See the report at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/build/reports/androidTests/connected/debug/index.html
+
+--
+BUILD FAILED in 2m 56s
+92 actionable tasks: 92 executed
