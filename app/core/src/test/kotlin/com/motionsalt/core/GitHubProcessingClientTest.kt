@@ -1,6 +1,13 @@
 package com.motionsalt.core
 
 import java.util.Base64
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.security.MessageDigest
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONArray
@@ -47,4 +54,45 @@ class GitHubProcessingClientTest {
             assertEquals(23L, client.findProcessingRun("fake", "tester", "public-processor", "local-42"))
         }
     }
+    @Test fun `private asset redirect never receives PAT and bytes are verified`() {
+        val requests = mutableListOf<okhttp3.Request>()
+        val bytes = "synthetic output".toByteArray()
+        val digest = "sha256:" + MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request().also { requests += it }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("test").apply {
+                if (request.url.host == "api.github.com") {
+                    code(302).header("Location", "https://release-assets.githubusercontent.com/test?synthetic=true")
+                    body("".toResponseBody())
+                } else code(200).body(bytes.toResponseBody())
+            }.build()
+        }.build()
+        val client = GitHubClient(client = transport)
+        val sink = ByteArrayOutputStream()
+        client.downloadProcessingAsset("fake", "tester", "private-store", 10, bytes.size.toLong(), digest, sink)
+        assertArrayEquals(bytes, sink.toByteArray())
+        assertEquals("Bearer fake", requests.first().header("Authorization"))
+        assertEquals("application/octet-stream", requests.first().header("Accept"))
+        assertNull(requests.last().header("Authorization"))
+        assertThrows(IOException::class.java) {
+            client.downloadProcessingAsset("fake", "tester", "private-store", 10, bytes.size.toLong() + 1, digest, ByteArrayOutputStream())
+        }
+        assertThrows(IOException::class.java) {
+            client.downloadProcessingAsset("fake", "tester", "private-store", 10, bytes.size.toLong(), "sha256:" + "0".repeat(64), ByteArrayOutputStream())
+        }
+    }
+
+    @Test fun `unexpected signed download location is not followed`() {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "https://githubusercontent.com.invalid/test"))
+            val client = GitHubClient(server.url("/").toString())
+            assertThrows(IOException::class.java) {
+                client.downloadProcessingAsset("fake", "tester", "private-store", 10, 64, null, ByteArrayOutputStream())
+            }
+            assertEquals(1, server.requestCount)
+        }
+    }
+
 }
