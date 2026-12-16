@@ -23,3 +23,16 @@
 3. **Runner disk (14 GB SSD) is the hard binding constraint.** Source + output + split part must fit in free disk space. `actions/pipeline.py` runs `disk_guard` before processing each file, processes strictly **one file at a time**, deletes each output immediately after verified upload (never accumulating outputs for ZIP), and logs `df` after every file.
 4. **Handover across the 6-hour limit.** Because a single concurrency group only allows 1 running job, `msd-process.yml` keys concurrency by generation (`msd-${{ inputs.job_id }}-g${{ inputs.generation || '0' }}`). That blocks duplicate runs of the same generation while allowing generation `g+1` to start, acquire the lease, and confirm takeover before generation `g` exits. Same-repo `workflow_dispatch` works with `GITHUB_TOKEN` or `MSD_STORE_TOKEN` (PAT).
 5. **Public vs. private runner split.** Public repos get **4 vCPU / 16 GB RAM** vs. **2 vCPU / 8 GB RAM** on private repos, so encoding runs on `motionssalt/MotionSalt-Downscaler` (with zero source URLs, filenames, or tokens in public logs/inputs) while private manifests, state, and releases live exclusively in `motionssalt/motionsalt-download-runner`.
+
+
+## Observed runtime note (2026-12-16)
+
+While GitHub's documentation guarantees **14 GB SSD** on standard hosted Linux runners, live `ubuntu-24.04` runs in `motionssalt/MotionSalt-Downscaler` reported `147,718 MiB` (`145G`) total root filesystem with `~86,624 MiB` (`~85 GiB`) free at idle after setup. The pipeline intentionally sizes `disk_guard` against actual `shutil.disk_usage(work).free` and documents **14 GB** as the conservative planning baseline so jobs remain safe if GitHub tightens runner disk allocation.
+
+## Chosen constraint / alternative strategy
+
+Splitting files solves GitHub's **2 GiB per-asset limit**, not aggregate storage or Acceptable Use Policy constraints. Therefore the app implements:
+1. **Pre-start warning** when estimated workload exceeds **50 GB**.
+2. **Download-only mode** (`storage_mode: "download_only"`) — downloads HTTP(S) sources directly on Android with **zero GitHub Release storage**.
+3. **Compact preset** (`mode: "compact"`, `libx265` CRF 28) — reduces output sizes materially compared with `visually_lossless` (CRF 20) and `balanced` (CRF 25).
+4. **Incremental per-file upload + verify + delete** — keeps runner disk usage constant regardless of total project size (verified on a **55.36 GB / 51.55 GiB** 32-file real Actions workload).

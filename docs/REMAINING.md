@@ -1,28 +1,30 @@
 # Remaining Manual Checks & Known Limits (2026-12-16)
 
-Latest signed release: **`app-v1.0.39`** (commit `7ed9d46`, [release page](https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.39)).
-The GitHub Actions migration and Colab removal are complete and verified in CI (see `docs/FINDINGS.md` and `BUILD_STATE.json`). Only checks requiring a physical Android phone, real user media, or optional security hardening remain.
+Round 2 (release-based storage, large-file splitting, guarded deletion, 5h automatic handover, sweeper, failure recovery, and 55.36 GB real Actions simulation) is complete and verified. See `docs/FINDINGS.md` and `docs/limits.md`.
 
-## Optional first-use checks on a physical phone (cannot run in CI)
+## Optional checks on a physical Android phone (cannot run in CI)
 
-1. Install `MotionSalt-Downscaler-1.0.39-universal.apk` (or `arm64-v8a`) over any existing install and confirm the upgrade succeeds cleanly.
-2. Paste your PAT on the Connect screen, tap **Connect**, and confirm `motionssalt`, `motionsalt-download-runner (private)`, `msd-process.yml (active)`, and `MSD_STORE_TOKEN (Configured)` all appear green.
-3. Submit a small test job (HTTP link, Google Drive link, or `.torrent` file) and confirm:
-   - Live per-file progress updates in `JobDetailScreen`.
-   - Downloading a finished asset saves cleanly into `Movies/MotionSalt Downscaler`, `Download/MotionSalt Downscaler`, or a chosen SAF folder, and plays in your video player.
-   - Completion notification triggers when a job finishes.
-   - Airplane-mode disconnect shows the offline state and reconnects smoothly once online.
+1. Install the latest signed APK (`universal` or `arm64-v8a`) over any earlier build and confirm clean upgrade.
+2. Paste your PAT on Connect and verify `motionssalt`, `motionsalt-download-runner (private)`, `msd-process.yml (active)`, and `MSD_STORE_TOKEN (Configured)`.
+3. Test on device:
+   - Live handover timeline metadata (generation, run ID, lease owner, last heartbeat).
+   - Split package download, resume after interruption, and automatic reassembly.
+   - Guarded job deletion with confirmed removal message.
+   - 50 GB pre-start warning, Compact preset, and Download-only mode.
+   - Saving to `Movies/MotionSalt Downscaler`, `Download/MotionSalt Downscaler`, or a custom SAF folder + completion notification.
 
-## Recommended security follow-up (optional, does not block use)
+## Recommended security follow-up
 
-- **Rotate the PAT shared in the migration chat** at your convenience, then update it in the app (**Settings → Replace PAT**) and in `motionssalt/MotionSalt-Downscaler` → `MSD_STORE_TOKEN`.
-- Optionally scope `MSD_STORE_TOKEN` to a dedicated fine-grained PAT (`Contents: Read and write` on `motionsalt-download-runner`, plus `Actions: Read and write` on `MotionSalt-Downscaler` only if you want automatic 5h20m continuation dispatches).
+- **Rotate the PAT pasted in chat** when convenient, then update **Settings → Replace PAT** in the app and `MSD_STORE_TOKEN` on `motionssalt/MotionSalt-Downscaler`.
 
 ## Known limitations
 
-- **No NVIDIA GPU in hosted runners:** Standard `ubuntu-24.04` runners encode on CPU (`libx265`) and run Faster-Whisper on CPU (`int8`). `hevc_nvenc` detection and runtime fallback are implemented and unit-tested, but a live GPU encode was not executed because no GPU runner is attached. Set `MSD_RUNNER_LABEL` to an isolated GPU runner if desired.
-- **2 GiB per-asset GitHub Release limit:** Individual output files and `outputs.zip` must each be strictly under 2 GiB.
-- **6-hour job limit:** Workflow runs cap at 355 minutes; the pipeline checkpoints and auto-continues at 5h20m (up to 20 continuations) or stops at `paused_timeout` for manual Resume. Real wall-clock 5h20m rollover was not waited out live (verified via unit test with mocked clock/deadline).
-- **Torrent / magnet peer connectivity:** `.torrent` parsing and live `inspect` action were verified end-to-end on GitHub Actions; live P2P swarm downloads and Google Drive large-file confirmation downloads depend on remote peers/Google responses and were verified via unit tests rather than third-party media.
-- **GitHub Actions Terms of Service:** Hosted runners are subject to GitHub's acceptable-use rules; heavy ongoing personal-media workloads should use an isolated self-hosted runner via `MSD_RUNNER_LABEL`.
-- **Legacy migration branches:** `migration/actions-android-client` (main repo) and `migration/private-release-smoke` (storage repo) are superseded by `main` and kept intact only for reference; they may be deleted at any time.
+- **No NVIDIA GPU in hosted runners:** Standard `ubuntu-24.04` runners use CPU `libx265` and CPU `int8` Faster-Whisper. Live `hevc_nvenc` was not executed in CI (set `MSD_RUNNER_LABEL` to an isolated GPU runner if desired).
+- **2 GiB per-asset GitHub Release limit:** Outputs above `2 GiB - 64 MiB` are automatically split into `1.9375 GiB` parts + `.manifest.json`; `outputs.zip` is skipped when a job contains split outputs.
+- **Aggregate storage & GitHub ToS:** Splitting removes the per-asset limit but not aggregate storage/bandwidth responsibilities under GitHub Acceptable Use Policies. Use the 50 GB warning, **Compact** mode, or **Download-only mode** for very large workloads.
+- **Real 5-hour wall-clock rollover:** Verified live using a shortened `soft_limit_seconds` threshold (multi-generation handover `gen 0 → gen 1 → gen 2`, including overlap before old run exits and killing gen 0 mid-handover); full 5-hour wall-clock wait was not executed.
+- **Live P2P swarm & Google Drive large-file downloads:** Covered by unit tests and synthetic `.torrent` inspect; live third-party swarm speed and Drive confirmation HTML depend on external hosts.
+- **Post-cancel 5-minute lease cooldown:** Hard-cancelling a run kills it before `release_lease`; retrying within 5 minutes exits cleanly (`another run holds a live lease`) until the lease expires.
+- **Split simulation limit:** The live split test used `split_limit_bytes = 120 MiB` on a 400 MiB file (creating 5 parts + manifest) rather than uploading a > 2 GiB real video to keep test runtime and GitHub storage modest.
+- **Large-workload simulation encoding:** The 55.36 GB (`51.55 GiB`) 32-file real Actions simulation encoded synthetic raw 720p25 Matroska with real `libx265` (`compact`, `ultrafast`, 480p), producing 77.14 MiB total uploaded assets.
+- **Legacy migration branches:** `migration/actions-android-client` and `migration/private-release-smoke` remain untouched for historical reference; `main` supersedes them.

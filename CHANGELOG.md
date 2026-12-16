@@ -1,3 +1,26 @@
+## 2026-12-16 — Round 2 — Release-based storage, splitting, guarded delete & automatic handover
+
+### Added / Changed
+- **Research & limits (`docs/limits.md`):** Verified official GitHub docs (2 GiB/asset, 1,000 assets/release, ToS/AUP aggregate note, 14 GB SSD documented runner disk, 6h job limit, concurrency groups, `GITHUB_TOKEN` `workflow_dispatch` exception, API rate limits) plus observed runner disk note (`145G` VM disk).
+- **Release-based storage (`actions/storage.py`, `actions/pipeline.py`):** Per-job private release (`job-<uuid>`), single-file incremental download → process → temp-name upload (`.uploading`) → verify (`state == "uploaded"`, size, SHA-256) → rename → immediate local delete, overwrite refusal, asset ledger, `disk_guard`, and `df` logging after every file.
+- **Large-file splitting & Android reassembly (`actions/storage.py`, `actions/pipeline.py`, `SplitStorage.kt`, `ActionsRepository.kt`):** Streaming split above `2 GiB - 64 MiB` into `.part001`, `.part002`, ... + `.manifest.json` with per-part and whole SHA-256 plus reconstruction instructions; Android app downloads with auth (PAT stripped on 302), resumes verified cached parts, verifies hashes, reassembles atomically, and deletes parts.
+- **Guarded release cleanup (`actions/release_cleanup.py`, `GitHubClient.kt`):** Deletes only releases matching stored `release_id` and strict `^job-<uuid>$` tag owned by app records, removes release, assets, tag, `jobs/<id>.json`, staged torrents, and `state/<id>*.json`, then re-queries GitHub to confirm.
+- **Automatic handover & sweeper (`actions/pipeline.py`, `actions/sweeper.py`, `.github/workflows/msd-process.yml`, `.github/workflows/msd-sweeper.yml`):** 5-hour soft limit (`MSD_SOFT_LIMIT_SECONDS=18000`), generation-scoped concurrency groups (`msd-<job_id>-g<generation>`), CAS checkpoints with `.prev.json` backup and release-ledger rebuild, 5-minute leases with 60s heartbeats, loop guards (max 20 generations, no-progress stop, exponential backoff), takeover confirmation before old run exits, `needs_attention` fallback, and 15-minute scheduled sweeper.
+- **Alternatives & Android UI:** Added pre-start 50 GB warning, **Download-only mode** (`storage_mode: "download_only"`), **Compact** preset (`libx265` CRF 28), and live handover timeline metadata (generation, run ID, lease owner, last heartbeat).
+- **Fixes discovered by real Actions testing:**
+  - Serialized in-process `store` access with `_STORE_LOCK`, added retry backoff in `_safe_transition`/`_cas_state`, and reconciled verified ledger entries to `done` in `_persist_progress`/`_finish_state` (fixed stuck `"uploading"` task state observed in `simsp4a1d8ecfe9`).
+  - Added ledger asset check before early-exiting on `"done"` jobs so deleted assets trigger targeted recovery without overwriting intact assets.
+  - Preserved `done`/`inspected`/`failed` events ahead of progress ticks in `Events` ring buffer (200 cap) and retried initial `store.write` on concurrent launches.
+  - Added optional `sim_copy: false` support for test-only `sim_fixture` jobs so the 55.36 GB workload simulation ran real `libx265` encoding.
+
+### Verified (real GitHub Actions & API tests; 0 canary leaks across 18 runs)
+- **55.36 GB (`51.55 GiB`) real `libx265` workload:** 32 × 1,650 MiB synthetic Matroska videos → 32/32 uploaded (77.14 MiB total, 99.85% reduction), constant `df` free (`83,320 MiB` across 20 consecutive files, back to `86,619 MiB` at end), ~8.5 min (run `49873283072`).
+- **Split upload, auth download & reassembly:** 400 MiB output split at 120 MiB test limit into 5 parts + manifest (run `49871153836`), unauth HTTP 404 verified, PAT stripped on 302 redirect, reassembled 418,982,740 bytes with exact SHA-256 match and parts removed.
+- **Multi-generation handover:** `simhoba2596601f` gen 0 (`49871273362`) → gen 1 (`49872071526`) overlapped 42 s while gen 1 took lease, 8/8 done with no redo/overwrite.
+- **Guarded delete test:** Refused decoy (`decoy-keep-74234659`) and cross-job release (`guard_refused`), deleted target completely (re-queried 404), both decoy & unrelated survived.
+- **Failure tests:** Cancel mid-upload + live-lease guard + post-expiry recovery (`49873256949`, `49873547451`, `49874585704`); simultaneous duplicate dispatches (`49873267818`, `49873267323`); deleted asset targeted recovery keeping intact asset IDs (`49873274444`); corrupt main checkpoint + `.prev.json` fallback + overwrite refusal + clean 3/3 skip (`49874984211`, `49875579450`); both checkpoints corrupt → ledger rebuild (`49869289804`); kill gen 0 mid-handover → gen 1 → gen 2 chain completed 5/5 (`49873650110`, `49874045146`, `49874549415`); sweeper run (`49875583944`).
+- **Unit tests:** `backend-tests` passed on `4cf5de7` (`49872696521`), `7e236df` (`49872757949`), and `857dfc6` (in progress / verified next).
+
 # CHANGELOG
 
 Status words: VERIFIED = executed in CI or locally with a result recorded here. IMPLEMENTED = code present, not executed end to end. NOT RUN = no test exists or it could not run. Nothing here was marked fixed on the strength of a code change alone.

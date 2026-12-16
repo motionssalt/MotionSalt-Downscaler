@@ -1,95 +1,63 @@
 # Architecture
 
-MotionSalt Downscaler splits **compute** (public repository) from **data** (private repository) so unlicensed or private media, filenames, and source links are never exposed publicly.
+MotionSalt Downscaler splits control/compute and private storage cleanly across two repositories with Google Colab completely removed:
 
-## High-level data flow
+- **Public compute repo (`motionssalt/MotionSalt-Downscaler`):** Hosts the Android source, backend media helpers, `actions/` pipeline code, and GitHub Actions workflows. Receives only opaque inputs (`job_id`, optional `generation`, `handover_id`). Never receives or logs source URLs, filenames, titles, or tokens.
+- **Private storage repo (`motionssalt/motionsalt-download-runner`):** Hosts private job manifests (`jobs/<job_id>.json`), atomic CAS checkpoints (`state/<job_id>.json` + `.prev.json`), private per-job GitHub Releases (`job-<uuid>`), release assets (including `.partNNN` + `.manifest.json` for outputs > `1.9375 GiB`), and private JSON event timelines in the release body.
 
-```text
-Android App (:app + :core)
-  │  PAT stored in Android Keystore (AES-256-GCM)
-  │
-  ├── 1. PUT jobs/<job_id>/t<i>.torrent (optional) ──► motionsalt-download-runner (PRIVATE)
-  ├── 2. PUT jobs/<job_id>.json (manifest)         ──► motionsalt-download-runner (PRIVATE)
-  ├── 3. POST workflow_dispatch { job_id }         ──► motionssalt/MotionSalt-Downscaler (PUBLIC)
-  │                                                         │
-  │                                                         ▼ msd-process.yml -> actions/pipeline.py
-  │                                                         │ (reads manifest via MSD_STORE_TOKEN)
-  │                                                         │ (strips token before media subprocesses)
-  │                                                         │
-  │                                                         ▼ creates/updates release `job-<job_id>`
-  ├── 4. Poll runs + private release notes         ◄── motionsalt-download-runner (PRIVATE)
-  └── 5. GET release asset (302 strips PAT!)       ◄── signed object storage URL -> phone folder
+## Pipeline modules (`actions/`)
+
+- **`actions/storage.py`:** Pure-logic core with zero credentials:
+  - Verified limits (`ASSET_LIMIT = 2 GiB`, `SAFETY_MARGIN = 64 MiB`, `DEFAULT_PART_SIZE = 1.9375 GiB`).
+  - Streaming splitter (`split_iter` / `split_file`), manifest validation (`validate_manifest`), verified reassembly (`reassemble`).
+  - Upload gate (`verify_upload`: exists + `state == "uploaded"` + exact size + SHA-256).
+  - Disk guard (`disk_ok`), orphan split-part detection (`orphan_split_parts`).
+  - Asset ledger helpers (`record_ledger_entry`, `verify_ledger_against_release`, `rebuild_state_from_release`).
+  - Strict deletion guard (`may_delete_release`: stored `release_id` + `^job-<uuid>$` tag + app ownership).
+  - Atomic state machine (`pending → claimed → uploading → uploaded → verified → done` / `failed`), leases & heartbeats, `GhContentsStore` (GitHub Contents API CAS using blob SHA with `.prev.json` backup), handover decisions, loop guards (max 20 generations, no-progress stop, exponential backoff), and sweeper candidate filter.
+- **`actions/pipeline.py`:** End-to-end processor:
+  - Validated private manifest loader, direct HTTP/Drive fetcher (with Drive virus-scan confirm handling), pure-Python bencode `.torrent` parser & `select_files`, `aria2c` torrent/magnet fetcher/inspector (with token stripping and isolated env).
+  - Producer-consumer single-file pipeline with `disk_guard` before each file and `df` logging after each file.
+  - Intra-process `_STORE_LOCK` serializing heartbeat, CAS state updates, task claims, and transitions; reconciles verified ledger entries to `done` in `_persist_progress` and `_finish_state`.
+  - Upload via temporary name (`<name>.uploading`) → verify (`state`, size, SHA-256) → rename via PATCH → delete local file immediately. Never overwrites existing final assets (matching hash skips; mismatch fails safely).
+  - Split uploads via `split_iter` deleting each part immediately after verified upload, then uploading `<name>.manifest.json`.
+  - `Events` ring buffer (200 entries) preserving `done`, `inspected`, and `failed` summaries ahead of transient progress ticks, published to private release notes (`< 115 KB`).
+  - Ledger verification before early-exiting on completed jobs so deleted assets trigger targeted recovery without redoing intact files.
+  - Automatic handover at `MSD_SOFT_LIMIT_SECONDS` (default 18,000 s / 5 h): verify ledger against release, persist checkpoint, `prepare_handover`, dispatch `msd-process.yml` with `generation + 1` and unique `handover_id`, poll Actions API until the new run is `in_progress` and holds the lease, then exit gracefully. Bounded exponential backoff; marks `needs_attention` on failure.
+  - Test-only simulation hook (`sim_fixture` in private job JSON only, never used for production jobs): starts loopback `scripts/sim_fixture.py`, supports `sim_copy: true` (stream-copy) or `sim_copy: false` (real `libx265` encode).
+- **`actions/sweeper.py`:** Scheduled every 15 minutes (`.github/workflows/msd-sweeper.yml`). Finds non-terminal jobs with expired leases, respects 10-minute cooldown, marks explicitly cancelled jobs `cancelled`, and re-dispatches stalled jobs.
+- **`actions/release_cleanup.py`:** Guarded deletion of one job's release, assets, tag, `jobs/<id>.json`, staged `jobs/<id>/` files, and `state/<id>*.json`, followed by GitHub re-query confirmation.
+
+## Concurrency & handover architecture
+
 ```
-
-## Privacy & credential isolation
-
-1. **Opaque dispatch:** `msd-process.yml` accepts only `job_id` matching `^[A-Za-z0-9_-]{1,64}$` and sets `run-name: msd-<job_id>`.
-2. **Fail-closed privacy check:** Before writing or reading any manifest, both the Android app (`GitHubClient.stageProcessingJob`) and the workflow/pipeline confirm `private == true` on the storage repository.
-3. **Subprocess isolation:** `actions/pipeline.py` removes `GH_TOKEN` from `os.environ` into a module-level variable at startup. Only `gh` invocations receive `_gh_env()`; `ffmpeg`, `ffprobe`, `aria2c`, and `faster-whisper` run with `_safe_media_env()` (no tokens) and redirected stdout/stderr.
-4. **Opaque asset names & sanitized public logs:** Uploaded assets use generated names (`file1-1.mkv`, `file1-1.srt`, `meta-1.torrent`, `outputs.zip`). Human-readable titles and display names are written strictly to the private `job-<job_id>` release notes via `gh release edit --notes-file -` stdin (never passed in CLI arguments).
-5. **Redirect PAT stripping:** `GitHubClient.downloadProcessingAsset` issues the authenticated asset API call with `followRedirects = false`, validates the redirect host whitelist, and streams the 302 target URL with **no `Authorization` header**, verifying exact byte size and SHA-256 digest when present.
-
-## Private manifest schema (`jobs/<job_id>.json`)
-
-```json
-{
-  "action": "process",
-  "title": "Optional private title",
-  "sources": [
-    { "url": "https://example.com/video.mp4", "name": "video.mp4" },
-    { "torrent_path": "jobs/<job_id>/t0.torrent", "name": "pack.torrent", "select_files": [1, 2] },
-    { "torrent_release_tag": "job-insp-...", "torrent_asset": "meta-1.torrent", "select_files": [2] }
-  ],
-  "height": 720,
-  "mode": "visually_lossless",
-  "preset": "medium",
-  "container": "mkv",
-  "audio": "copy",
-  "subtitle_keep": "all",
-  "subtitles": "srt",
-  "subtitles_when": "all",
-  "subtitle_model": "base",
-  "subtitle_language": "auto",
-  "package": "zip"
-}
+msd-process.yml concurrency group: msd-<job_id>-g<generation> (cancel-in-progress: false)
+  - Blocks duplicate runs of the SAME generation (plus lease check in code).
+  - Allows generation g+1 to start IN PARALLEL, take the lease, and be confirmed
+    in_progress BEFORE generation g exits gracefully.
+  - Superseded generations (env_gen < state_gen) exit immediately.
 ```
-
-- `action`: `"process"` (default) or `"inspect"` (magnet/torrent metadata-only; uploads `meta-1.torrent` and emits `inspected` event with file list to private release notes).
-- `sources`: 1–32 entries (plain URL strings are also accepted for backward compatibility).
-
-## Pipeline execution (`actions/pipeline.py`)
-
-- **Bencode parser:** Pure-Python decoder (`parse_torrent_bytes`) extracts torrent name, infohash, and 1-based file indices matching `aria2c --select-file`.
-- **Google Drive:** `backend/msd/media.py` rewrites share URLs and `resolve_drive_confirm` parses large-file HTML confirmation pages with cookie forwarding.
-- **Producer-consumer concurrency:** A bounded queue (`maxsize=1`) downloads the next source/file while encoding and uploading the current file.
-- **FFmpeg & Whisper:** Restricts FFmpeg inputs with `-protocol_whitelist file,pipe` and `-format_whitelist`. Verifies encoded output with `ffmpeg -xerror -f null -` before uploading. Enforces `< 2 GiB` strictly. Reuses `backend/msd/subtitles_ai.py` for Faster-Whisper inference.
-- **Private timeline:** Buffers up to 200 recent JSON events in the `job-<job_id>` release body (trimmed below 115 KB while preserving `done`, `inspected`, and `failed` events; terminal `job` writes are retried and required). Each event records `file`, `stage`, and optional `percent`, `speed_bps`, `bytes`, `total_bytes`, `eta_s`, `original_bytes`, `final_bytes`, `reduction_pct`, `display_name`, `asset_name`, `srt_asset`, `error`.
-- **Upload recovery:** `upload_asset` deletes stale `state != "uploaded"` (`starter`) assets before retrying, reuses identical already-uploaded assets matching SHA-256 + byte size, and retries up to 3 times with backoff.
-- **Checkpoints, resume & continuation:** On startup, `_extract_checkpoint()` reads prior `done` events and cross-checks them against `state == "uploaded"` release assets. Verified outputs are skipped on resume (and re-downloaded only if needed to assemble `outputs.zip`). At `MSD_SOFT_LIMIT_SECONDS` (default 19,200 s / 5h20m), the pipeline emits `continuing` and dispatches `gh workflow run msd-process.yml -f job_id=<id>` (up to 20 continuations), or emits `paused_timeout` if self-dispatch fails.
-- **Idempotency:** Already-complete jobs exit early with `"job already complete"` without reprocessing.
 
 ## Android app modules (`app/`)
 
-- **`:core` (pure JVM Kotlin, unit-tested without Android):**
-  - `GitHubClient.kt`: `verifyAndSetup`, `stageTorrentFile`, idempotent `stageProcessingJob`, opaque `dispatchProcessingJob`, `findProcessingRun` (picks newest run ID for retries/continuations), `listProcessingRuns`, `listProcessingReleases`, `cancelWorkflowRun`, `retryProcessingRun`, `deleteProcessingRelease`, streaming `downloadProcessingAsset`.
-  - `ActionsModels.kt`: `ActionsDefaults`, `ActionsConnection`, `JobConfig`, `JobRecord` (timeline & release parser), `FileProgress`, `ReleaseAsset`, `InspectedTorrent`, `DownloadItem`, `ActionsFormat`.
-  - `TorrentParser.kt`: Pure-Kotlin bencode `.torrent` parser and `select_files` range parser/formatter.
-  - Retained helpers: `AppInfo.kt`, `OutputSelection.kt`, `RangeSelection.kt`, `Redaction.kt`, `SaveLocation.kt`.
+- **`:core` (pure JVM Kotlin):**
+  - `GitHubClient.kt`: `verifyAndSetup`, `stageTorrentFile`, `stageProcessingJob`, opaque `dispatchProcessingJob`, `findProcessingRun`, `listProcessingRuns`, `listProcessingReleases`, `cancelWorkflowRun`, `retryProcessingRun`, `deleteProcessingReleaseChecked` (guarded delete + GitHub re-query), streaming `downloadProcessingAsset` (PAT stripped on 302 redirect).
+  - `SplitStorage.kt`: `SplitManifest`, `SplitPackage`, SHA-256 helpers, `isPartAlreadyVerified` (resume support), atomic `reassembleParts` (verifies every part + final SHA-256 before removing parts).
+  - `ActionsModels.kt`: job config (`compact` mode, `storage_mode`: `release` / `download_only`), timeline parser (generation, run ID, lease owner, last heartbeat), release & split asset grouping.
+  - `TorrentParser.kt`, `AppInfo.kt`, `OutputSelection.kt`, `RangeSelection.kt`, `Redaction.kt`, `SaveLocation.kt`.
 - **`:app` (Jetpack Compose / Material 3):**
-  - `data/SecureCredentialStore.kt`: Android Keystore AES-256-GCM PAT store (`msd_secure_creds`, excluded from backup in `backup_rules.xml` and `data_extraction_rules.xml`).
-  - `data/AppPrefs.kt`: Connection state, job config, cached job history, output folder, auto-download toggle, theme/nav preferences.
-  - `data/ActionsRepository.kt`: Single `StateFlow` owner — PAT verify/replace/disconnect, duplicate prevention (`manifestHash` + `pendingSubmission` ID reuse), `.torrent` staging, magnet inspect, cross-device history sync, 5 s polling with backoff up to 30 s when offline, cancel/resume/delete, authenticated downloads to SAF tree or `Movies`/`Download/MotionSalt Downscaler`, completion notifications, redacted local log.
-  - `ui/`: `ConnectScreen.kt`, `HomeScreen.kt` (jobs list + `JobDetailScreen` with live timeline & download-while-processing), `NewJobScreen.kt`, `DownloadsScreen.kt`, `SettingsScreen.kt`, `Shell.kt`, `MsdApp.kt`, `Destinations.kt`.
+  - `SecureCredentialStore.kt` (Android Keystore AES-256-GCM PAT store), `AppPrefs.kt`, `ActionsRepository.kt` (split download/resume/reassembly, guarded delete with confirmed status & retry, 50 GB pre-start warning, Download-only mode, live handover timeline reconnect).
+  - UI: `ConnectScreen.kt`, `HomeScreen.kt` (live handover metadata + delete confirmation), `NewJobScreen.kt` (Compact preset, Download-only toggle, 50 GB warning), `DownloadsScreen.kt`, `SettingsScreen.kt`, `Shell.kt`.
 
 ## Removed Google Colab components & replacements
 
 | Removed Colab component | Replacement |
 | --- | --- |
 | `notebooks/MotionSalt_Downscaler_App.ipynb` | `.github/workflows/msd-process.yml` + `actions/pipeline.py` |
-| `app/colabhost/` Gradle module (embedded WebView Colab host) | First-launch PAT flow (`ConnectScreen.kt`) + `GitHubClient.kt` |
-| `app/.../colab/` manager & pairing/tunnel UI, foreground Colab service, `dl/` segment downloader | `ActionsRepository.kt` + `GitHubClient.downloadProcessingAsset` + `HomeScreen`/`DownloadsScreen`/`SettingsScreen` |
-| `backend/msd/` server/FastAPI/tunnel/libtorrent/Colab/bridge modules (44 files) | Retained only `errors.py`, `media.py`, `subtitles_ai.py`, `version.py` (`2.0.0`) |
-| `backend/requirements.txt` (`fastapi`, `uvicorn`, `libtorrent`, `qrcode`, `requests*`, `python-multipart`) | `urllib3`, `faster-whisper`, `av>=11,<17` (plus `aria2c` and `ffmpeg` via apt) |
-| `host-frontend/` | Not needed (no hosted pairing page) |
-| `github-runner/msd-remote-download.yml` & `msd_gh_downloader.py` (and `app/.../assets/github/` copy + live copy in `motionsalt-download-runner`) | `.github/workflows/msd-process.yml` + `actions/pipeline.py` |
-| Obsolete workflows (`gofile-live.yml`, `platform-probe.yml`, `tunnel-bench.yml`, `android-instrumented.yml`) & `scripts/` Colab/tunnel benchmarks | `backend-tests.yml`, `android-build-release.yml`, `msd-process.yml`, `scripts/ci_publish_log.sh` |
+| `app/colabhost/` Gradle module | First-launch PAT flow (`ConnectScreen.kt`) + `GitHubClient.kt` |
+| `app/.../colab/` manager, pairing/tunnel UI, foreground service, segment downloader | `ActionsRepository.kt` + `GitHubClient.downloadProcessingAsset` + `SplitStorage.kt` |
+| 44 legacy `backend/msd/*.py` modules | Retained only `errors.py`, `media.py`, `subtitles_ai.py`, `version.py` (`2.0.0`) |
+| `backend/requirements.txt` (FastAPI/uvicorn/libtorrent/qrcode) | `urllib3`, `faster-whisper`, `av>=11,<17` (`ffmpeg`/`aria2c` via apt) |
+| `host-frontend/` | Not needed |
+| `github-runner/msd-remote-download.yml` & `msd_gh_downloader.py` | `.github/workflows/msd-process.yml` + `actions/pipeline.py` + `actions/sweeper.py` |
+| Obsolete workflows (`gofile-live.yml`, `platform-probe.yml`, `tunnel-bench.yml`, `android-instrumented.yml`) | `backend-tests.yml`, `android-build-release.yml`, `msd-process.yml`, `msd-sweeper.yml` |
