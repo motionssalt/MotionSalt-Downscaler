@@ -186,3 +186,5 @@ Verification: [Android CI 49834240923](https://github.com/motionssalt/MotionSalt
 - Built pure-logic core in actions/storage.py first because it needs no credentials; tested locally (17 tests).
 - ASSET_LIMIT is set to 2 GiB with a 64 MiB margin as a placeholder; official docs not yet checked (sandbox could not reach docs.github.com). Verify before relying on it.
 - Blocker: MSD_GH_TOKEN missing; push and Actions runs not possible.
+- (2026-12-16) Section 0 research done; see docs/limits.md. Verified 2 GiB/asset, 1000 assets/release, no documented total/bandwidth cap, 14 GB runner disk, 6 h job limit. ASSET_LIMIT is now verified. Decision: release storage + download-only fallback + size warning; disk guard is the binding constraint.
+- (2026-12-16) Token from the prompt file was used via an environment variable only; both repos accessible (admin), secret MSD_STORE_TOKEN exists. Private repo notes: key never written to disk or commits.
