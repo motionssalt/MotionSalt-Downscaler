@@ -37,6 +37,7 @@ fun AppRoot(
     var showSetup by remember { mutableStateOf(false) }
     LaunchedEffect(showDownloads) { if (showDownloads > 0) tab = Tab.Downloads }
 
+    FirstRunPermissions()
     if (session.phase == Phase.Connected) NotificationPrompt()
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -77,7 +78,9 @@ fun AppRoot(
                     }
                 },
             ) { innerPadding ->
-                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                  BusyBanner(session)
+                  Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (tab) {
                         Tab.Home -> HomeScreen(
                             session = session,
@@ -91,6 +94,7 @@ fun AppRoot(
                         Tab.Logs -> LogsScreen(session = session)
                         Tab.Settings -> SettingsScreen(themeChoice, onThemeChange, navStyle, onNavStyleChange)
                     }
+                  }
                 }
             }
         }
@@ -117,6 +121,29 @@ fun AppRoot(
                     TextButton(onClick = { SessionRepository.dismissStopConfirmation() }) { Text("Cancel") }
                 },
             )
+        }
+    }
+}
+
+
+/** Always-visible activity strip: real operation text plus a moving bar, so nothing ever looks frozen. */
+@Composable
+private fun BusyBanner(session: SessionState) {
+    val label = when {
+        session.setup?.state == "running" -> "Checking the Colab environment"
+        session.jobs.orEmpty().any { it.active } -> session.jobs.orEmpty().firstOrNull { it.active }?.let { it.stageTitle ?: it.currentFile ?: "Processing" } ?: "Processing"
+        session.batches.any { it.active } -> "Fetching and inspecting your links"
+        session.torrents.isNotEmpty() && session.torrents.any { it.active } -> "Working on a transfer"
+        else -> null
+    } ?: return
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            session.latestLine?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            }
+            Spacer(Modifier.height(4.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
     }
 }

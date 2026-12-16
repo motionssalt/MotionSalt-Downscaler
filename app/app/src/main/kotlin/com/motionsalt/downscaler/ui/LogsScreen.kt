@@ -76,11 +76,13 @@ fun ActivityLogPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(onClick = { followLatest = !followLatest }) {
-                    Text(if (followLatest) "Auto-scroll On" else "Auto-scroll Off")
-                }
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = { followLatest = !followLatest }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text(if (followLatest) "Auto-scroll on" else "Auto-scroll off", maxLines = 1, softWrap = false)
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            run {
                 OutlinedButton(
                     onClick = {
                         val p = session.pairing ?: return@OutlinedButton
@@ -90,7 +92,9 @@ fun ActivityLogPanel(
                         }
                     },
                     enabled = entries.isNotEmpty(),
-                ) { Text("Clear Logs") }
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) { Text("Clear", maxLines = 1, softWrap = false) }
                 OutlinedButton(
                     onClick = {
                         val p = session.pairing
@@ -106,14 +110,18 @@ fun ActivityLogPanel(
                         }
                     },
                     enabled = entries.isNotEmpty(),
-                ) { Text("Export") }
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) { Text("Export", maxLines = 1, softWrap = false) }
                 OutlinedButton(
                     onClick = {
                         val txt = entries.joinToString("\n") { it.formattedLine() }
                         clipboard.setText(AnnotatedString(txt))
                     },
                     enabled = entries.isNotEmpty(),
-                ) { Text("Copy") }
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) { Text("Copy", maxLines = 1, softWrap = false) }
             }
         }
         if (entries.isEmpty()) {

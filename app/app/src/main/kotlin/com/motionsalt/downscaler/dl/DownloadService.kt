@@ -193,8 +193,26 @@ class DownloadService : Service() {
         }
         e.closeSink()
         release()
+        var openDest = r.dest
+        if (s.state == DlState.COMPLETE) {
+            val cur = r.dest?.let(Uri::parse)
+            if (cur != null && cur.scheme == "file" && Destinations.tree(this) == null) {
+                // Verified in app storage; now move it into Movies/MotionSalt Downscaler (or Download/... for non-video).
+                runCatching {
+                    val f = java.io.File(cur.path!!)
+                    val ext = r.name.substringAfterLast('.', "").lowercase()
+                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: if (ext == "mkv") "video/x-matroska" else "application/octet-stream"
+                    val saved = SavedFolder.save(this, f, r.relPath, mime)
+                    f.delete()
+                    store.update(id) { it.copy(dest = saved.toString()) }
+                    openDest = saved.toString()
+                }.onFailure { err ->
+                    store.update(id) { it.copy(message = "Kept in app storage: " + (err.message ?: "could not copy to the MotionSalt Downscaler folder")) }
+                }
+            }
+        }
         when (s.state) {
-            DlState.COMPLETE -> post(DlNotifications.complete(s, r.batchId), ID_RESULT, open = r.dest)
+            DlState.COMPLETE -> post(DlNotifications.complete(s, r.batchId), ID_RESULT, open = openDest)
             DlState.FAILED -> post(DlNotifications.failed(s, r.batchId), ID_RESULT)
             else -> {}
         }

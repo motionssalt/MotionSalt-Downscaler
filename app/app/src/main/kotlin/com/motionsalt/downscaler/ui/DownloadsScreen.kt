@@ -68,10 +68,11 @@ fun DownloadsScreen(session: SessionState) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Text("Downloads", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
-            Text(if (folder != null) "Saving to your chosen folder" else "Saving to app storage until you choose a folder")
+            Text(if (folder != null) "Saving to your chosen folder" else "Saving to Movies/MotionSalt Downscaler (videos) and Download/MotionSalt Downscaler (other files)")
+            PermissionsCard()
             if (Destinations.hasLostTree(context)) Text("Permission for the save folder was lost. Choose it again.", color = MaterialTheme.colorScheme.error)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ pickFolder.launch(null) }) { Text("Choose folder") }
+                OutlinedButton({ pickFolder.launch(null) }) { Text("Use another folder", maxLines = 1, softWrap = false) }
                 TextButton({ context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }) { Text("Battery settings") }
             }
             Text("If downloads stop with the screen off, set battery use for this app to unrestricted.", style = MaterialTheme.typography.bodySmall)

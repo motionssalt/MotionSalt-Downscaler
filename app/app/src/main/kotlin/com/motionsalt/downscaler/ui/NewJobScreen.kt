@@ -2,6 +2,13 @@
 
 package com.motionsalt.downscaler.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalHapticFeedback
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -455,32 +462,101 @@ private fun BatchDownloadProgressCard(batch: InputBatch) {
 
 @Composable
 private fun InspectAndSelectSection(batch: InputBatch) {
-    val selectedIds = remember(batch.items) { batch.items.filter { it.selected }.map { it.id }.toSet() }
+    val items = batch.items
+    val selectedIds = remember(items) { items.filter { it.selected }.map { it.id }.toSet() }
+    var live by remember { mutableStateOf<Set<String>?>(null) }
+    var anchor by remember { mutableStateOf<Int?>(null) }
+    val spans = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    val haptic = LocalHapticFeedback.current
+    val shown = live ?: selectedIds
+
+    fun commit(ids: Set<String>) {
+        SessionRepository.selectBatchItems(batch.id, selectedIds = ids.toList())
+    }
+
     TonalCard {
         Text("2. Inspect & Select Videos", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Selected: ${batch.selection.selectedCount} / ${batch.selection.totalCount} · ${formatBytes(batch.selection.selectedBytes)} / ${formatBytes(batch.selection.totalBytes)}",
+            "Selected: ${shown.size} / ${batch.selection.totalCount} · ${formatBytes(batch.selection.selectedBytes)} / ${formatBytes(batch.selection.totalBytes)}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.primary,
         )
+        Text(
+            "Tap to toggle. Hold and drag to select or deselect many. Hold a second row to fill everything between.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { SessionRepository.selectBatchItems(batch.id, selectAll = true) }) { Text("Select All") }
-            OutlinedButton(onClick = { SessionRepository.selectBatchItems(batch.id, selectAll = false) }) { Text("Deselect All") }
+            OutlinedButton(onClick = { SessionRepository.selectBatchItems(batch.id, selectAll = true) }) { Text("Select All", maxLines = 1, softWrap = false) }
+            OutlinedButton(onClick = { SessionRepository.selectBatchItems(batch.id, selectAll = false) }) { Text("Deselect All", maxLines = 1, softWrap = false) }
         }
-        batch.items.forEach { item ->
-            BatchItemRow(
-                item = item,
-                onToggle = { checked ->
-                    val next = if (checked) selectedIds + item.id else selectedIds - item.id
-                    SessionRepository.selectBatchItems(batch.id, selectedIds = next.toList())
-                },
-            )
+        Column(
+            modifier = Modifier.fillMaxWidth().pointerInput(items) {
+                var from = 0
+                var to = 0
+                var on = true
+                var base: Set<String> = emptySet()
+                fun indexAt(y: Float): Int? =
+                    spans.entries.firstOrNull { y >= it.value.first && y <= it.value.first + it.value.second }?.key
+                fun apply() {
+                    val lo = minOf(from, to)
+                    val hi = maxOf(from, to)
+                    val ids = items.subList(lo.coerceAtLeast(0), (hi + 1).coerceAtMost(items.size)).map { it.id }
+                    live = if (on) base + ids else base - ids.toSet()
+                }
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { off ->
+                        val idx = indexAt(off.y) ?: return@detectDragGesturesAfterLongPress
+                        base = live ?: selectedIds
+                        val a = anchor
+                        if (a != null && a != idx && a in items.indices) {
+                            on = items[a].id in base
+                            from = a
+                        } else {
+                            on = items[idx].id !in base
+                            from = idx
+                        }
+                        to = idx
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        apply()
+                    },
+                    onDrag = { change, _ ->
+                        val idx = indexAt(change.position.y)
+                        if (idx != null && idx != to) {
+                            to = idx
+                            apply()
+                        }
+                    },
+                    onDragEnd = {
+                        live?.let(::commit)
+                        anchor = to
+                    },
+                    onDragCancel = { live?.let(::commit); anchor = to },
+                )
+            },
+        ) {
+            items.forEachIndexed { index, item ->
+                BatchItemRow(
+                    item = item,
+                    selected = item.id in shown,
+                    modifier = Modifier.onGloballyPositioned { spans[index] = it.positionInParent().y to it.size.height.toFloat() },
+                    onToggle = { checked ->
+                        val base = live ?: selectedIds
+                        val next = if (checked) base + item.id else base - item.id
+                        anchor = index
+                        live = next
+                        commit(next)
+                    },
+                )
+            }
         }
     }
+    // Server state caught up: drop the local preview.
+    LaunchedEffect(selectedIds) { live = null }
 }
 
 @Composable
-private fun BatchItemRow(item: BatchItem, onToggle: (Boolean) -> Unit) {
+private fun BatchItemRow(item: BatchItem, selected: Boolean, modifier: Modifier = Modifier, onToggle: (Boolean) -> Unit) {
     val pr = item.probe
     val audioDesc = pr.audioTracks.joinToString(", ") { t ->
         listOfNotNull(t.language ?: "und", t.codec, t.channels?.let { "${it}ch" }).joinToString("/")
@@ -491,10 +567,12 @@ private fun BatchItemRow(item: BatchItem, onToggle: (Boolean) -> Unit) {
         "${pr.subtitleTracks.size} (${pr.subtitleTracks.joinToString(", ") { it.codec }.take(40)})"
     }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = modifier.fillMaxWidth()
+            .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else androidx.compose.ui.graphics.Color.Transparent)
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Checkbox(checked = item.selected, onCheckedChange = onToggle)
+        Checkbox(checked = selected, onCheckedChange = onToggle)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.filename, style = MaterialTheme.typography.titleSmall)
             Text(

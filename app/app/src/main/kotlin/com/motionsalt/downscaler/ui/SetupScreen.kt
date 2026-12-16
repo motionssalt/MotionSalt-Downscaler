@@ -42,7 +42,9 @@ fun SetupScreen(
                 Text("Status: ${stateLabel.replaceFirstChar { it.uppercase() }}", style = MaterialTheme.typography.titleMedium)
                 Text("$pct%", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             }
-            LinearProgressIndicator(progress = { (pct / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            val running = stateLabel == "running" || stateLabel == "starting" || stateLabel == "checking"
+            if (running && pct <= 0) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            else LinearProgressIndicator(progress = { (pct / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
 
             setup?.steps?.forEach { st ->
                 StepRow(title = st.title, state = st.state, message = st.errorMessage ?: st.message, percent = st.percent)
