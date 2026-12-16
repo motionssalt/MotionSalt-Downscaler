@@ -424,11 +424,17 @@ class Events:
     def __init__(self, job_id, publish, initial=None):
         self.job_id = job_id
         self.publish = publish
-        self.items = deque(initial or (), maxlen=200)
+        self.items = list(initial or ())
         self.lock = threading.Lock()
 
     def __call__(self, file, stage, **extra):
         with self.lock:
+            while len(self.items) >= 200:
+                drop_idx = next(
+                    (k for k, item in enumerate(self.items) if item.get("stage") not in ("done", "inspected", "failed")),
+                    0,
+                )
+                self.items.pop(drop_idx)
             self.items.append({
                 "job_id": self.job_id,
                 "event_id": uuid.uuid4().hex,
@@ -1687,36 +1693,49 @@ def main(job_id: str):
     runner_id = uuid.uuid4().hex
     store = None
     sstate: dict = {}
-    try:
-        store = _open_store(repo, job_id)
-        sstate = _init_state(store, job_id, runner_id, release_assets, job=job)
-        if sstate.get("_busy"):
-            print("superseded by newer handover generation; exiting" if sstate.get("_superseded") else "another run holds a live lease; exiting")
-            return
-    except Exception:
-        store = None
+    for _init_try in range(4):
+        try:
+            store = _open_store(repo, job_id)
+            sstate = _init_state(store, job_id, runner_id, release_assets, job=job)
+            if sstate.get("_busy"):
+                print("superseded by newer handover generation; exiting" if sstate.get("_superseded") else "another run holds a live lease; exiting")
+                return
+            break
+        except Exception:
+            store = None
+            sstate = {}
+            time.sleep(min(4.0, 0.75 * (_init_try + 1)))
 
     completed_files, completed_sources, uploaded_names, continuations = _extract_checkpoint(
         history, release_assets, state_ledger=sstate.get("ledger") if isinstance(sstate, dict) else None
     )
     if store is not None and isinstance(sstate, dict):
-        try:
-            verified_ledger, missing_ledger = storage.verify_ledger_against_release(sstate.get("ledger") or [], release_assets)
-            sstate["ledger"] = verified_ledger
-            tasks = dict(sstate.get("tasks") or {})
-            for fk, tv in list(tasks.items()):
-                if tv.get("status") in ("done", "verified") and fk not in completed_files:
-                    tasks[fk] = {"status": "pending"}
-            for miss in missing_ledger:
-                fid = miss.get("source_file_id")
-                if fid and fid in tasks:
-                    tasks[fid] = {"status": "pending"}
-            sstate["tasks"] = tasks
-            if os.environ.get("MSD_HANDOVER_ID"):
-                sstate["taken_over_handover"] = os.environ["MSD_HANDOVER_ID"]
-            sstate = store.write(sstate, sstate.get("version"))
-        except Exception:
-            store = None
+        for _wtry in range(4):
+            try:
+                cur_state = sstate if _wtry == 0 else _init_state(store, job_id, runner_id, release_assets, job=job)
+                if cur_state.get("_busy"):
+                    print("superseded by newer handover generation; exiting" if cur_state.get("_superseded") else "another run holds a live lease; exiting")
+                    return
+                verified_ledger, missing_ledger = storage.verify_ledger_against_release(cur_state.get("ledger") or [], release_assets)
+                cur_state["ledger"] = verified_ledger
+                tasks = dict(cur_state.get("tasks") or {})
+                for fk, tv in list(tasks.items()):
+                    if tv.get("status") in ("done", "verified") and fk not in completed_files:
+                        tasks[fk] = {"status": "pending"}
+                for miss in missing_ledger:
+                    fid = miss.get("source_file_id")
+                    if fid and fid in tasks:
+                        tasks[fid] = {"status": "pending"}
+                cur_state["tasks"] = tasks
+                if os.environ.get("MSD_HANDOVER_ID"):
+                    cur_state["taken_over_handover"] = os.environ["MSD_HANDOVER_ID"]
+                sstate = store.write(cur_state, cur_state.get("version"))
+                break
+            except Exception:
+                if _wtry == 3:
+                    store = None
+                else:
+                    time.sleep(min(4.0, 0.75 * (_wtry + 1)))
     safe_completed_sources: set[str] = set()
     for i, raw_src in enumerate(job["sources"]):
         s = normalize_source(raw_src, job_id=job_id)
