@@ -93,3 +93,8 @@ Status words: VERIFIED = executed in CI or locally with a result recorded here. 
 - Colab FAQ restricts torrenting and media/file serving on managed runtimes; torrent mode stays behind explicit policy acknowledgement.
 - Colab free-tier GPU allocation is subject to Google quota/availability; `"accelerator": "GPU"` + `"gpuType": "T4"` is a hint and cannot guarantee a GPU.
 - Idle/backgrounded free Colab runtimes may still be reclaimed by Google.
+
+### Tunnel startup hang (`ISSUE-5`, commit `293bc6b`, live in Colab immediately via `main`)
+- **Root cause**: `cloudflared-quic` prints a `trycloudflare.com` URL over HTTPS even when UDP/7844 is blocked, then loops retrying QUIC without exiting; `check_public` waited the full `reach=60s` timeout per attempt, and `colab.py` dropped `phase == "checking"` status updates.
+- **Fix**: Abort `check_public` / URL wait immediately when `cloudflared` logs fatal QUIC dial or rate-limit errors, tighten `Timeouts(url=15, reach=20, total=160, backoff_base=1.0, backoff_cap=6.0)`, and show `"Verifying <provider> connection..."` during `phase == "checking"`.
+- **Verified**: `backend-tests` run `49790785306` (`235 passed, 1 skipped`), including `test_quic_hang_after_url_aborts_immediately_and_falls_back` and `test_checking_phase_updates_progress_card`.

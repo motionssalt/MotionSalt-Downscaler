@@ -114,6 +114,6 @@
       "ANDROID_KEY_PASSWORD"
     ]
   },
-  "last_updated": "2026-12-16T11:35:00Z",
-  "last_session_note": "Reproduced and fixed false libtorrent-missing error (deps.py/setup.py/torrent.py/selftest.py), added Colab GPU metadata + real GPU/NVENC detection & libx264 fallback (hardware.py/processor.py), added GET /api/v1/setup/diagnostics and Android RuntimeReadiness/Diagnostics/recovery UI. CI green on 03f8943 (backend 233 passed / 1 GPU test NOT RUN; JVM + emulator 10/10 passed; release app-v1.0.24)."
+  "last_updated": "2026-12-16T12:00:00Z",
+  "last_session_note": "Fixed ISSUE-5 (2-minute tunnel hang on blocked QUIC / reach=60s timeout) in 293bc6b; backend-tests run 49790785306 green (235 passed, 1 GPU test NOT RUN). No new APK needed (Colab pulls backend from main); latest APK remains app-v1.0.24."
 }
