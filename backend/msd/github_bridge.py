@@ -177,6 +177,8 @@ class GitHubActionsBridge:
         self,
         *,
         urls: list[str],
+        torrent: dict | None = None,
+        expected_videos: int = 0,
         colab_url: str | None = None,
         transfer_mode: str = "auto",
         connections: int = 4,
@@ -184,7 +186,7 @@ class GitHubActionsBridge:
         job_id: str | None = None,
     ) -> dict:
         clean_urls = [str(u).strip() for u in (urls or []) if str(u).strip()]
-        if not clean_urls:
+        if torrent is None and not clean_urls:
             raise ApiError(400, "empty_urls", "Provide at least one direct HTTP(S) or Google Drive link.")
         if any(is_magnet_uri(u) for u in clean_urls):
             raise ApiError(
@@ -211,9 +213,12 @@ class GitHubActionsBridge:
         if mode not in ("auto", "direct_colab", "artifact"):
             mode = "auto"
 
+        if torrent is not None and (not effective_colab_url or urlparse(effective_colab_url).scheme != "https"):
+            raise ApiError(400, "github_torrent_requires_tunnel", "GitHub torrent downloads require an active HTTPS Colab tunnel for handoff.")
         sess = self.ctx.transfers.create_session(
             remote_job_id=jid,
-            expected_files=len(clean_urls),
+            expected_files=expected_videos if torrent is not None else len(clean_urls),
+            torrent=torrent,
             auto_process=auto_process,
             source_type="github_actions",
         )
@@ -230,6 +235,9 @@ class GitHubActionsBridge:
             "connections": str(conns),
         }
 
+        if torrent is not None:
+            inputs["torrent_selection"] = "true"
+
         try:
             disp_r = requests.post(
                 f"{self.api_base}/repos/{owner}/{repo}/actions/workflows/{WORKFLOW_FILE}/dispatches",
@@ -245,7 +253,7 @@ class GitHubActionsBridge:
             self.ctx.transfers.finish(tid, success=False, error=err)
             raise ApiError(502, "github_dispatch_failed", f"GitHub Actions dispatch rejected: {err}")
 
-        run_id = self._find_run_id(pat, owner, repo, jid)
+        run_id = None if torrent is not None else self._find_run_id(pat, owner, repo, jid)
         now = time.time()
         record = {
             "job_id": jid,
@@ -269,7 +277,7 @@ class GitHubActionsBridge:
         with self.lock:
             self._jobs[jid] = record
             self._cancels[jid] = cancel_ev
-        self.ctx.alog.info(f"Colab dispatched GitHub Actions job {jid} ({len(clean_urls)} link(s)).")
+        self.ctx.alog.info(f"Colab dispatched GitHub Actions job {jid} ({expected_videos if torrent is not None else len(clean_urls)} video source(s)).")
 
         wt = threading.Thread(
             target=self._watch_job,
@@ -295,10 +303,8 @@ class GitHubActionsBridge:
                     runs = (r.json() or {}).get("workflow_runs") or []
                     for run in runs:
                         name = str(run.get("display_title") or run.get("name") or "")
-                        if job_id in name:
+                        if name == f"MotionSalt download {job_id}":
                             return int(run["id"])
-                    if runs:
-                        return int(runs[0]["id"])
             except Exception:
                 pass
             time.sleep(0.25)
@@ -352,6 +358,7 @@ class GitHubActionsBridge:
         pulled_artifacts = False
         while not self._closed.is_set() and not cancel_ev.is_set():
             try:
+                wf_st = None
                 if run_id is None:
                     run_id = self._find_run_id(pat, owner, repo, job_id)
                     if run_id is not None:
@@ -435,7 +442,7 @@ class GitHubActionsBridge:
                                 if job_id in self._jobs and not cancel_ev.is_set():
                                     self._jobs[job_id]["workflow_state"] = wf_st
                                     self._jobs[job_id]["current_operation"] = op
-                if not cancel_ev.is_set():
+                if wf_st is not None and not cancel_ev.is_set():
                     self.ctx.transfers.ingest_event(tid, {"workflow_state": wf_st, "stage": wf_st, "current_operation": op})
             except Exception as exc:
                 self.ctx.alog.warning(_scrub(f"GitHub bridge poll error for {job_id}: {exc}", pat))

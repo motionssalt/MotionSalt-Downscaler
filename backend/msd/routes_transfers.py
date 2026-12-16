@@ -72,6 +72,11 @@ def build_router(ctx, require_auth):
         tok = extract_token(request.headers, None)
         ctx.transfers.authorize_runner(tid, tok)
 
+    @r.get("/{tid}/torrent-selection")
+    def torrent_selection(tid: str, request: Request):
+        _auth_runner(tid, request)
+        return ctx.transfers.runner_torrent(tid)
+
     @r.post("/{tid}/events")
     def post_event(tid: str, payload: dict, request: Request):
         _auth_runner(tid, request)

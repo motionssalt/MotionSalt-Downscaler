@@ -72,7 +72,7 @@ def _make_mock_github_server(artifact_zip_bytes: bytes, sas_url_holder: dict):
                 })
                 return
             if "/actions/workflows/" in self.path and "/runs" in self.path:
-                self._send_json(200, {"workflow_runs": [{"id": 777, "display_title": "msd-job"}]})
+                self._send_json(200, {"workflow_runs": [{"id": 777, "display_title": "MotionSalt download " + (state["dispatched"][-1]["inputs"]["job_id"] if state["dispatched"] else "other")}]})
                 return
             if self.path == "/repos/vtester/dl-repo/actions/runs/777":
                 self._send_json(200, {"id": 777, "status": state["run_status"], "conclusion": state["run_conclusion"]})

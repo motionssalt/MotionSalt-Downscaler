@@ -486,7 +486,11 @@ private fun RemoteGitHubJobCard(
                 Button(onClick = onHandOff, enabled = !busy) { Text("Transfer to Colab") }
             }
             if (job.workflowState == RemoteWorkflowState.Failed || job.workflowState == RemoteWorkflowState.Cancelled) {
-                Button(onClick = onRetry, enabled = !busy) { Text("Retry") }
+                if (job.urls.isNotEmpty()) {
+                    Button(onClick = onRetry, enabled = !busy) { Text("Retry") }
+                } else {
+                    Text("To retry a torrent, inspect it again in New Job and select the files.")
+                }
             }
             if (!job.artifactsCleaned && (job.artifacts.isNotEmpty() || !job.active)) {
                 TextButton(onClick = onCleanup, enabled = !busy) { Text("Clean artifacts") }

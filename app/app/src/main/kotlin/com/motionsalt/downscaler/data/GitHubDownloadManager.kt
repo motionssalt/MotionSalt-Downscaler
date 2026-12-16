@@ -201,6 +201,61 @@ object GitHubDownloadManager {
         // Note: Do NOT silently flip prefs.downloadBackend! User sees explicit warning/choice if GitHub was selected.
     }
 
+    fun submitTorrentSelection(tid: String, fileIndices: List<Int>, plan: ProcessPlan) {
+        if (!::appContext.isInitialized || _busy.value) return
+        val pair = SessionRepository.state.value.pairing
+        val conn = _connection.value
+        val pat = credStore.loadPat()
+        val owner = conn.username
+        if (pair == null || !conn.isConnected || pat.isNullOrBlank() || owner.isNullOrBlank()) {
+            _error.value = "GitHub torrent downloads require a paired Colab session and a verified GitHub connection. No Colab download was started."
+            return
+        }
+        scope.launch {
+            _busy.value = true
+            _error.value = null
+            try {
+                check(pushConfigToColabSuspend(pair, pat, conn)) { "Could not connect the paired backend to GitHub Actions." }
+                val req = JSONObject()
+                    .put("colab_url", pair.url)
+                    .put("file_indices", JSONArray(fileIndices))
+                if (plan.autoProcess) {
+                    req.put("auto_process", plan.toAutoProcessJson(SessionRepository.state.value.setup?.capabilities?.nvenc == true))
+                }
+                val resp = withContext(Dispatchers.IO) {
+                    Api.call(pair, "/inputs/torrent/$tid/github-select", "POST", req)
+                }
+                fun field(name: String) = resp.optString(name).takeUnless { it.isBlank() || resp.isNull(name) }
+                val id = resp.getString("job_id")
+                val remote = RemoteDownloadJob(
+                    jobId = id,
+                    owner = owner,
+                    repo = conn.repoName,
+                    defaultBranch = conn.defaultBranch,
+                    runId = field("run_id")?.toLongOrNull(),
+                    transferId = field("transfer_id"),
+                    colabBatchId = field("batch_id"),
+                    colabJobId = field("colab_job_id"),
+                    urls = emptyList(),
+                    transferMode = "direct_colab",
+                    workflowState = RemoteWorkflowState.WaitingForRunner,
+                    currentOperation = "Torrent selection sent to GitHub Actions. Waiting for runner.",
+                    pendingCount = fileIndices.size,
+                )
+                saveJobs(listOf(remote) + _remoteJobs.value.filterNot { it.jobId == id })
+                ensurePollingIfNeeded()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = Redaction.redactSecrets(e.message ?: "GitHub torrent dispatch failed.", listOf(pat))
+                _error.value = "$msg No fallback to Colab. If the runner or paired backend is outdated, update both and re-verify GitHub in Settings."
+            } finally {
+                _busy.value = false
+                SessionRepository.kick()
+            }
+        }
+    }
+
     fun submitRemoteJob(
         urls: List<String>,
         plan: ProcessPlan,

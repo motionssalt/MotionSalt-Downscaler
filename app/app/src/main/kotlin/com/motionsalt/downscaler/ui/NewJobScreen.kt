@@ -269,7 +269,7 @@ fun NewJobScreen(
 
                 InputSourceMode.TorrentFile -> {
                     if (selectedBackend == DownloadBackend.GitHubActions) {
-                        Text("Colab inspects .torrent metadata immediately so you can select videos and subtitles before downloading. (GitHub Actions handles direct HTTP/Drive links via Colab.)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        Text("Colab reads the .torrent file list. GitHub Actions downloads the selected videos and matched subtitles, then sends them to Colab for processing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                     Text(
                         "Pick a .torrent file to inspect its file list first. Only videos & matched subtitles you select will download.",
@@ -300,7 +300,7 @@ fun NewJobScreen(
 
                 InputSourceMode.Magnet -> {
                     if (selectedBackend == DownloadBackend.GitHubActions) {
-                        Text("Colab inspects magnet metadata immediately so you can select videos and subtitles before downloading. (GitHub Actions handles direct HTTP/Drive links via Colab.)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        Text("Colab reads the magnet metadata only. GitHub Actions downloads the selected videos and matched subtitles, then sends them to Colab for processing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                     OutlinedTextField(
                         value = magnetText,
@@ -339,7 +339,7 @@ fun NewJobScreen(
         if (session.torrents.isNotEmpty() || session.batches.any { it.active }) {
             Text("DOWNLOAD ACTIVITY", style = MaterialTheme.typography.titleMedium)
             session.torrents.forEach { tor ->
-                TorrentActivityCard(tor = tor, session = session)
+                TorrentActivityCard(tor = tor, session = session, backend = selectedBackend, githubBusy = ghBusy)
             }
             session.batches.filter { it.sourceType == "links" && (it.active || it.errors.isNotEmpty()) }.forEach { b ->
                 BatchDownloadProgressCard(b)
@@ -410,7 +410,11 @@ fun NewJobScreen(
 }
 
 @Composable
-private fun TorrentActivityCard(tor: TorrentItem, session: SessionState) {
+private fun TorrentActivityCard(tor: TorrentItem, session: SessionState, backend: DownloadBackend, githubBusy: Boolean) {
+    if (tor.status == "delegated_to_github") {
+        TonalCard { Text("${tor.name}: sent to GitHub Actions. Track this job in Downloads.") }
+        return
+    }
     var chosenIndices by remember(tor.id, tor.files.size) {
         mutableStateOf(tor.files.filter { it.kind == "video" }.map { it.index }.toSet())
     }
@@ -491,12 +495,15 @@ private fun TorrentActivityCard(tor: TorrentItem, session: SessionState) {
             Button(
                 onClick = {
                     val saved = SessionRepository.prefs.plan
-                    SessionRepository.selectTorrentFiles(tor.id, chosenIndices.toList(), saved.takeIf { it.autoProcess })
+                    when (backend) {
+                        DownloadBackend.GitHubActions -> GitHubDownloadManager.submitTorrentSelection(tor.id, chosenIndices.toList(), saved)
+                        DownloadBackend.Colab -> SessionRepository.selectTorrentFiles(tor.id, chosenIndices.toList(), saved.takeIf { it.autoProcess })
+                    }
                 },
-                enabled = chosenIndices.isNotEmpty() && !session.inputBusy,
+                enabled = chosenIndices.isNotEmpty() && !session.inputBusy && !githubBusy,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Download Selected Files")
+                Text(if (backend == DownloadBackend.GitHubActions) "Download Selected Files via GitHub Actions" else "Download Selected Files via Colab")
             }
         } else {
             val p = tor.progress

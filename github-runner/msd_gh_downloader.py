@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import base64
 import hashlib
 import html as html_lib
 import json
@@ -500,6 +501,101 @@ def _colab_chunked_upload(
     return comp.json()
 
 
+def _download_torrent(selection, work_dir, bc, check_cancel):
+    import libtorrent as lt
+
+    files = selection["files"]
+    if not files:
+        raise ValueError("No torrent files selected.")
+    if selection.get("magnet"):
+        params = lt.parse_magnet_uri(selection["magnet"])
+    else:
+        params = lt.add_torrent_params()
+        params.ti = lt.torrent_info(base64.b64decode(selection["torrent_b64"], validate=True))
+    root = work_dir.resolve()
+    params.save_path = str(root)
+    params.flags |= lt.torrent_flags.default_dont_download
+    params.flags &= ~(lt.torrent_flags.paused | lt.torrent_flags.auto_managed)
+    session = lt.session()
+    handle = session.add_torrent(params)
+    try:
+        deadline = time.monotonic() + 180
+        while not handle.status().has_metadata:
+            check_cancel()
+            if time.monotonic() > deadline:
+                raise RuntimeError("GitHub runner could not retrieve magnet metadata within 3 minutes.")
+            time.sleep(0.5)
+        fs = handle.torrent_file().files()
+        priorities = [0] * fs.num_files()
+        rows = []
+        for f in files:
+            idx, rel, size = f["index"], f["path"], f["size_bytes"]
+            if (not 0 <= idx < len(priorities) or priorities[idx] or size <= 0
+                    or fs.file_path(idx).replace("\\", "/") != rel or fs.file_size(idx) != size
+                    or fs.file_flags(idx) & (lt.file_storage.flag_pad_file | lt.file_storage.flag_symlink)):
+                raise ValueError("Torrent metadata does not match the selected files.")
+            relative = Path(rel)
+            target = (root / relative).resolve()
+            if relative.is_absolute() or ".." in relative.parts or root not in target.parents:
+                raise ValueError("Torrent file path is not safe.")
+            # Use independent storage names while preserving original paths for Colab subtitle matching.
+            target = root / f"selected_{idx:06d}"
+            handle.rename_file(idx, target.name)
+            rows.append((idx, target, rel, size))
+            priorities[idx] = 4
+        with bc.lock:
+            bc.state["files"] = [dict(index=i, filename=Path(rel).name, rel_path=rel, total_bytes=size,
+                                      downloaded_bytes=0, download_pct=0.0, download_status="downloading",
+                                      transfer_status="not_started", transfer_expected=True)
+                                 for i, (_, _, rel, size) in enumerate(rows)]
+        bc.emit(workflow_state="downloading", stage="downloading", operation="Downloading selected torrent files on GitHub Actions.")
+        handle.prioritize_files(priorities)
+        deadline = time.monotonic() + 300
+        last_total = -1
+        while True:
+            check_cancel()
+            status = handle.status()
+            progress = handle.file_progress(lt.torrent_handle.piece_granularity)
+            done = [min(size, int(progress[idx])) for idx, _, _, size in rows]
+            for i, ((_, _, _, size), amount) in enumerate(zip(rows, done)):
+                bc.update_file(i, downloaded_bytes=amount, download_pct=100.0 * amount / size)
+            if all(n == row[3] for n, row in zip(done, rows)):
+                break
+            if status.errc.value():
+                raise RuntimeError(f"GitHub torrent engine error: {status.errc.message()}")
+            if sum(done) > last_total:
+                last_total = sum(done)
+                deadline = time.monotonic() + 300
+            if time.monotonic() > deadline:
+                raise RuntimeError("No selected torrent pieces downloaded on the GitHub runner for 5 minutes.")
+            time.sleep(1)
+        handle.pause()
+        # Completion alerts can precede file materialization; wait for the storage flush.
+        handle.flush_cache()
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            check_cancel()
+            session.wait_for_alert(200)
+            if any(isinstance(a, lt.cache_flushed_alert) for a in session.pop_alerts()):
+                break
+        else:
+            raise RuntimeError("GitHub torrent storage did not flush in time.")
+        for i, (_, path, rel, size) in enumerate(rows):
+            check_cancel()
+            if not path.is_file() or path.stat().st_size != size:
+                raise RuntimeError(f"GitHub runner could not verify the selected file: {Path(rel).name}.")
+            sha = hashlib.sha256()
+            with path.open("rb") as src:
+                for block in iter(lambda: src.read(DL_CHUNK_BYTES), b""):
+                    check_cancel()
+                    sha.update(block)
+            digest = sha.hexdigest()
+            bc.update_file(i, download_status="completed", verification_status="completed", sha256=digest)
+            yield i, path, rel, digest, size
+    finally:
+        session.remove_torrent(handle)
+
+
 def run_job(
     *,
     job_id: str,
@@ -513,6 +609,7 @@ def run_job(
     repo_dir: Path | None = None,
     artifact_quota_bytes: int = DEFAULT_ARTIFACT_QUOTA_BYTES,
     enable_git_state: bool = True,
+    torrent_selection: bool = False,
 ) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     work_dir = out_dir / "work"
@@ -561,7 +658,7 @@ def run_job(
         http = requests.Session()
         http.headers.update({"User-Agent": USER_AGENT})
         inspected = []
-        for idx, url in enumerate(urls):
+        for idx, url in enumerate(urls if not torrent_selection else []):
             check_cancel()
             if url.strip().lower().startswith("magnet:?"):
                 msg = (
@@ -650,6 +747,8 @@ def run_job(
                 idx, path, rel_path, sha256_hex, size_bytes = item
                 if xfer_t0 is None:
                     xfer_t0 = time.monotonic()
+                if torrent_selection and transfer_errors:
+                    continue  # Never process videos after a matched subtitle transfer failed.
                 fname = _safe_filename(Path(rel_path).name, path.name)
                 if direct_enabled:
                     bc.update_file(idx, transfer_status="preparing", transfer_pct=0.0)
@@ -768,6 +867,26 @@ def run_job(
 
         xfer_thread = threading.Thread(target=transfer_worker, daemon=True, name="msd-xfer-worker")
         xfer_thread.start()
+
+        if torrent_selection:
+            try:
+                if not direct_enabled or transfer_mode != "direct_colab":
+                    raise RuntimeError("Selected torrents require a direct Colab handoff.")
+                with requests.get(f"{colab_url}/api/v1/transfers/{transfer_id}/torrent-selection",
+                                  headers={"Authorization": f"Bearer {transfer_token}"},
+                                  timeout=30, allow_redirects=False) as response:
+                    if response.status_code != 200:
+                        raise RuntimeError(f"Could not retrieve selected torrent files (HTTP {response.status_code}).")
+                    selection = response.json()
+                for item in _download_torrent(selection, work_dir, bc, check_cancel):
+                    transfer_q.put(item)
+            except CancelRequested:
+                raise
+            except Exception as exc:
+                dl_errors.append(str(exc))
+                bc.emit(workflow_state="downloading", stage="downloading",
+                        operation="GitHub runner could not download the selected torrent files.",
+                        status="failed", error=str(exc))
 
         for idx, spec in enumerate(inspected):
             check_cancel()
@@ -1031,7 +1150,8 @@ def main() -> int:
         urls = [str(u).strip() for u in json.loads(raw_urls) if str(u).strip()]
     except Exception:
         urls = [u.strip() for u in raw_urls.splitlines() if u.strip()]
-    if not urls:
+    torrent_selection = os.environ.get("MSD_TORRENT_SELECTION") == "true"
+    if not urls and not torrent_selection:
         raise SystemExit("MSD_URLS_JSON is empty")
     res = run_job(
         job_id=job_id,
@@ -1043,6 +1163,7 @@ def main() -> int:
         transfer_mode=os.environ.get("MSD_TRANSFER_MODE") or "auto",
         connections=max(1, min(8, int(os.environ.get("MSD_CONNECTIONS") or "4"))),
         repo_dir=Path.cwd(),
+        torrent_selection=torrent_selection,
     )
     return 0 if res.get("workflow_state") in ("transfer_completed", "download_completed") else 1
 

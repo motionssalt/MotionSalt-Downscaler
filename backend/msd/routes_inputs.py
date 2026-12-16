@@ -22,6 +22,10 @@ class TorrentSelectInput(BaseModel):
     auto_process: dict | None = None
 
 
+class GitHubTorrentSelectInput(TorrentSelectInput):
+    colab_url: str
+
+
 class BatchSelectInput(BaseModel):
     selected_ids: list[str] | None = None
     select_all: bool | None = None
@@ -75,6 +79,14 @@ def build_router(ctx, require_auth):
             from .routes_jobs import CreateJobInput
             cfg = CreateJobInput(batch_id="auto", **{k: v for k, v in body.auto_process.items() if k != "batch_id"}).model_dump(exclude={"batch_id"})
         return ctx.torrents.select_and_download(tid, body.file_indices, auto_process=cfg)
+
+    @r.post("/torrent/{tid}/github-select", status_code=202)
+    def github_torrent_select(tid: str, body: GitHubTorrentSelectInput):
+        cfg = None
+        if body.auto_process is not None:
+            from .routes_jobs import CreateJobInput
+            cfg = CreateJobInput(batch_id="auto", **{k: v for k, v in body.auto_process.items() if k != "batch_id"}).model_dump(exclude={"batch_id"})
+        return ctx.torrents.dispatch_selected(tid, body.file_indices, colab_url=body.colab_url, auto_process=cfg)
 
     @r.post("/torrent/{tid}/pause")
     def torrent_pause(tid: str):

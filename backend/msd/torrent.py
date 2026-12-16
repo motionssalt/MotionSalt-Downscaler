@@ -1,5 +1,6 @@
 """Selective libtorrent downloader with metadata status, shared-piece accounting, and Clean Download Logger."""
 from __future__ import annotations
+import base64
 import copy
 import os
 from pathlib import Path
@@ -119,7 +120,7 @@ class TorrentManager:
             ti = lt.torrent_info(raw_bytes)
         except Exception as exc:
             raise ApiError(422, "invalid_torrent", f"Invalid .torrent file: {exc}") from None
-        return self._add_params({"ti": ti}, source_label=filename, is_magnet=False, metadata_timeout_s=metadata_timeout_s)
+        return self._add_params({"ti": ti, "raw": raw_bytes}, source_label=filename, is_magnet=False, metadata_timeout_s=metadata_timeout_s)
 
     def add_magnet(self, uri: str, *, torrent_ack: bool = False, metadata_timeout_s: float = 60.0) -> dict:
         self._require_ack(torrent_ack)
@@ -130,7 +131,7 @@ class TorrentManager:
             params = lt.parse_magnet_uri(uri.strip())
         except Exception as exc:
             raise ApiError(422, "invalid_magnet", f"Invalid magnet URI: {exc}") from None
-        return self._add_params({"params": params}, source_label=(params.name or "magnet"), is_magnet=True, metadata_timeout_s=metadata_timeout_s)
+        return self._add_params({"params": params, "magnet": uri.strip()}, source_label=(params.name or "magnet"), is_magnet=True, metadata_timeout_s=metadata_timeout_s)
 
     def _add_params(self, spec: dict, *, source_label: str, is_magnet: bool, metadata_timeout_s: float) -> dict:
         sess = self._ensure_session()
@@ -197,6 +198,7 @@ class TorrentManager:
             "_logged_ready": False,
             "_completed_files": set(),
             "_cancelled": False,
+            "_runner_source": ({"magnet": spec["magnet"]} if is_magnet else {"torrent_b64": base64.b64encode(spec["raw"]).decode("ascii")}),
         }
         with self.lock:
             self.torrents[tid] = row
@@ -296,12 +298,55 @@ class TorrentManager:
         self.ctx.alog.info(f"Retrying metadata retrieval for {row['name']}...", scope="torrent")
         return self.get(tid)
 
+    def dispatch_selected(self, tid: str, video_indices: list[int], *, colab_url: str, auto_process: dict | None = None) -> dict:
+        with self.lock:
+            row = self.torrents.get(tid)
+            if not row:
+                raise not_found("Torrent")
+            if row["status"] != "awaiting_selection" or row.get("_dispatching"):
+                raise ApiError(409, "torrent_not_ready", "Torrent is not ready for a new file selection.")
+            by_index = {f["index"]: f for f in row["files"] if f["kind"] == "video"}
+            by_path = {f["path"]: f for f in row["files"] if f["kind"] == "subtitle"}
+            unique = list(dict.fromkeys(video_indices))
+            if not unique or any(i not in by_index for i in unique):
+                raise ApiError(422, "invalid_selection", "Select at least one valid video index.")
+            videos = [by_index[i] for i in unique]
+            subs = {}
+            for video in videos:
+                for sub in video["matched_subtitles"]:
+                    for path in (sub["path"], sub.get("companion")):
+                        if path in by_path:
+                            f = by_path[path]
+                            subs[f["index"]] = f
+            # Upload subtitles before any video can enter Colab's streaming processing queue.
+            descriptor = {**row["_runner_source"], "files": [
+                {k: f[k] for k in ("index", "path", "size_bytes")} for f in [*subs.values(), *videos]
+            ]}
+            row["_dispatching"] = True
+        try:
+            result = self.ctx.github.dispatch(urls=[], torrent=descriptor, expected_videos=len(videos),
+                                              colab_url=colab_url, transfer_mode="direct_colab", auto_process=auto_process)
+        except BaseException:
+            with self.lock:
+                row["_dispatching"] = False
+            raise
+        with self.lock:
+            row["_dispatching"] = False
+            row["status"] = "delegated_to_github"
+            row.pop("_runner_source", None)
+            handle = self._handles.pop(tid, None)
+            if handle is not None:
+                self._session.remove_torrent(handle)
+        return result
+
     def select_and_download(self, tid: str, video_indices: list[int], auto_process: dict | None = None) -> dict:
         with self.lock:
             row = self.torrents.get(tid)
             handle = self._handles.get(tid)
             if not row or not handle:
                 raise not_found("Torrent")
+            if row.get("_dispatching"):
+                raise ApiError(409, "github_dispatch_pending", "A GitHub dispatch is already pending.")
             if not handle.status().has_metadata:
                 raise ApiError(409, "metadata_pending", "Wait for torrent metadata before selecting files.")
             files = row["files"]
@@ -427,7 +472,10 @@ class TorrentManager:
             handle = self._handles.get(tid)
             if not row:
                 raise not_found("Torrent")
+            if row.get("_dispatching") or row["status"] == "delegated_to_github":
+                raise ApiError(409, "github_owned_download", "Manage this download from GitHub Actions in Downloads.")
             row["_cancelled"] = True
+            row.pop("_runner_source", None)
             row["status"] = "cancelled"
             if handle and self._session:
                 try:

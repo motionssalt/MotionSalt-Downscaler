@@ -147,6 +147,7 @@ class TransferManager:
         expected_files: int = 0,
         auto_process: dict | None = None,
         source_type: str = "github_actions",
+        torrent: dict | None = None,
     ) -> dict:
         tid = uuid4().hex[:12]
         xfer_token = new_token()
@@ -189,6 +190,7 @@ class TransferManager:
             "updated_at": now,
             "expires_at": now + SESSION_TTL_S,
             "_token": xfer_token,
+            "_torrent": torrent,
             "_cancel": threading.Event(),
             "_staging": str(staging_dir),
             "_batch_dir": str(batch_dir),
@@ -199,6 +201,13 @@ class TransferManager:
         out = self._public(session)
         out["transfer_token"] = xfer_token
         return out
+
+    def runner_torrent(self, tid: str) -> dict:
+        with self.lock:
+            s = self.sessions.get(tid)
+            if not s or not s.get("_torrent") or s["state"] not in ("waiting", "active"):
+                raise not_found("Torrent selection")
+            return s["_torrent"]
 
     def list(self) -> list[dict]:
         with self.lock:
@@ -572,6 +581,7 @@ class TransferManager:
         shutil.rmtree(staging_dir, ignore_errors=True)
         with self.lock:
             s = self.sessions[tid]
+            s.pop("_torrent", None)
             if cancelled:
                 s["state"] = "cancelled"
                 s["workflow_state"] = "cancelled"
