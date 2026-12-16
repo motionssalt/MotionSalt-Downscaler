@@ -81,8 +81,8 @@
     "S1"
   ],
   "next_steps": [
-    "Close NOT RUN/PARTIAL items in reports/NOTIFICATION_TESTS.md",
-    "Decide on onTimeout handover",
+    "Confirm android-instrumented and android-build-release green on latest commit",
+    "Close NOT RUN items in reports/NOTIFICATION_TESTS.md",
     "Final report"
   ],
   "decisions": [
@@ -93,7 +93,9 @@
     "host-frontend/index.html added per HARD RULE",
     "Full prompt including AI Subtitle Generation synced to docs/BUILD_PROMPT.md",
     "Tunnel benchmark: 1 connection was fastest in CI (median 94 vs 72-87 MB/s); default connections left configurable, see FINDINGS.",
-    "specialUse foreground type chosen; onTimeout stops cleanly. Reasoning in reports/NOTIFICATION_TESTS.md."
+    "specialUse foreground type chosen; onTimeout stops cleanly. Reasoning in reports/NOTIFICATION_TESTS.md.",
+    "Audit round: kept Colab as backend; GitHub-hosted runners only for build/test/probes because their terms limit use to the repo's own software project (docs/PLATFORM_EVALUATION.md).",
+    "Selection logic moved to core/RangeSelection.kt so it is JVM-testable."
   ],
   "known_issues": [
     "Colab FAQ disallows torrents and file hosting/media serving on managed runtimes; see docs/FINDINGS.md"
@@ -110,6 +112,6 @@
       "ANDROID_KEY_PASSWORD"
     ]
   },
-  "last_updated": "2026-12-16T09:23:53Z",
-  "last_session_note": "State resynced to git log; Q6-Q8 marked done, Q9 report written with honest gaps."
+  "last_updated": "2026-12-16T10:39:43Z",
+  "last_session_note": "Fixed emulator test regression (MediaStore), added RangeSelection + tests, benchmarks, platform probe, CHANGELOG and audit docs. Need CI confirmation of last pushes."
 }

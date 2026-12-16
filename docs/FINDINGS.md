@@ -60,3 +60,9 @@ GitHub push protection rejected my first backend commit: backend/tests/test_dlog
 - Tunnel benchmark (workflow tunnel-bench, run 49722773836, GitHub runner to Cloudflare quick tunnel, 3 rounds): median MB/s by connections: 1=94.0, 2=82.3, 4=72.1, 8=87.1. Single connection was not slower; variance between rounds (72-137) is larger than the differences, so no benefit from multiple connections was demonstrated on this path. Caveat: CI-to-tunnel is not a phone on mobile data, where per-connection throttling may differ. Default stays 4 (configurable); revisit if Victor's phone shows otherwise.
 - reports/NOTIFICATION_TESTS.md written from CI logs. Emulator downloader tests 10/10; session-service emulator tests, tap-to-open and UI Automator NOT RUN.
 - Foreground service: specialUse on both services; onTimeout currently just stops. See report.
+
+## 2026-12-16T11:00:00Z  Session 5: audit round
+- android-instrumented was red on 52e6609, 60baa85, efb4245 (4 of 10 tests): FileNotFoundException on /external/downloads/<id>. Cause: finished files now move to MediaStore and the record holds a content URI; the test still used File(uri.path). Fixed in 8ef55d5 by reading via ContentResolver.
+- Probe workflow dispatch returned 404 right after the push; it worked after ~15 s (workflow not indexed yet). First probe version hit speed.cloudflare.com, which returned errors (27 B/s), so those numbers were discarded; second version used cdn.kernel.org.
+- GitHub terms (docs.github.com Additional Products and Features): for GitHub-hosted runners, activity unrelated to the production, testing, deployment or publication of the repo's software project is not allowed. Drives the decision to keep media work off Actions.
+- Decision: keep Colab. Reason and numbers in docs/PLATFORM_EVALUATION.md.
