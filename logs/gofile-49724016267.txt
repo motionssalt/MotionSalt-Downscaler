@@ -1,0 +1,4 @@
+uploaded msd-test.bin.001: reply keys=['code', 'createTime', 'downloadPage', 'guestToken', 'id', 'md5', 'mimetype', 'modTime', 'name', 'parentFolder', 'parentFolderCode', 'servers', 'size', 'type'] folder_reused=True
+uploaded msd-test.bin.002: reply keys=['code', 'createTime', 'downloadPage', 'guestToken', 'id', 'md5', 'mimetype', 'modTime', 'name', 'parentFolder', 'parentFolderCode', 'servers', 'size', 'type'] folder_reused=True
+uploaded msd-test.bin.README.txt: reply keys=['code', 'createTime', 'downloadPage', 'guestToken', 'id', 'md5', 'mimetype', 'modTime', 'name', 'parentFolder', 'parentFolderCode', 'servers', 'size', 'type'] folder_reused=True
+parts=3 distinct_links=1 guest_token_returned=True
