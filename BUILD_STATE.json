@@ -127,7 +127,8 @@
       "synthetic real GitHub private release upload and authenticated retrieval from sandbox",
       "Actions deployment preflight verified fail-closed",
       "Android private processing protocol pushed to separate branch",
-      "deployment/setup and limits documented"
+      "deployment/setup and limits documented",
+      "real Faster-Whisper SRT and MKV embed pipeline tests"
     ],
     "blocked": "Public repository has no MSD_STORE_TOKEN and no registered self-hosted runner. Production needs a fresh storage-only credential and an isolated runner restricted to the processing workflow.",
     "todo": [
@@ -141,7 +142,9 @@
       "production_preflight": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49825571080",
       "android_branch": "migration/actions-android-client",
       "android_ci": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49825860436",
-      "private_release": "Synthetic real GitHub API smoke passed from sandbox; not an Actions-hosted processing run."
+      "private_release": "Synthetic real GitHub API smoke passed from sandbox; not an Actions-hosted processing run.",
+      "android_ci_result": "Passed JVM and app unit tests on branch; APK intentionally skipped.",
+      "backend_ci": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49825573744"
     }
   }
 }

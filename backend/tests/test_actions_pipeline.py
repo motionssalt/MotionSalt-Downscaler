@@ -51,3 +51,35 @@ def test_never_upscales():
 def test_bad_manifest_rejected(job):
     with pytest.raises(ValueError):
         pipeline.validate_job(job)
+
+
+@pytest.mark.parametrize("subtitle_mode", ["srt", "embed"])
+def test_generated_subtitles_in_actions_pipeline(tmp_path, monkeypatch, subtitle_mode):
+    from msd.subtitles_ai import validate_srt
+
+    fixture = Path(__file__).parent / "fixtures/speech_en.ogg"
+    src = tmp_path / "speech.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=12:duration=4.5",
+                    "-i", str(fixture), "-c:v", "libx264", "-c:a", "aac", "-shortest", str(src)], check=True)
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(tmp_path))
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setenv("MSD_ALLOW_PRIVATE", "1")
+        published = tmp_path / "published"
+        published.mkdir()
+        try:
+            failed = pipeline.process({"sources": [f"http://127.0.0.1:{server.server_port}/speech.mkv"],
+                                       "subtitles": subtitle_mode, "model": "tiny", "height": 144},
+                                      tmp_path / "work", pipeline.Events("speech", lambda _: None),
+                                      lambda path: shutil.copy(path, published))
+        finally:
+            server.shutdown()
+    assert failed == []
+    out = published / "file1-1.mkv"
+    if subtitle_mode == "srt":
+        text = (published / "file1-1.srt").read_text(encoding="utf-8")
+    else:
+        assert not (published / "file1-1.srt").exists()
+        text = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(out), "-map", "0:s:0", "-f", "srt", "-"], text=True)
+    assert validate_srt(text)["valid"]
+    assert any(word in text.lower() for word in ("hello", "welcome", "testing"))
