@@ -1,21 +1,12 @@
 <resources>
     <string name="app_name">MotionSalt Downscaler</string>
-    <string name="chan_idle">Colab session</string>
-    <string name="chan_progress">Job &amp; download progress</string>
-    <string name="chan_alert">Session &amp; job alerts</string>
-    <string name="action_open">Open</string>
-    <string name="action_reopen">Reconnect</string>
-    <string name="action_cancel_job">Cancel job</string>
-    <string name="colab_stop_short">Stop Colab</string>
-    <string name="open_colab">Open Colab</string>
-    <string name="colab_disconnected_notif_title">Colab runtime disconnected</string>
-    <string name="colab_disconnected_notif_title_acct">Colab disconnected (%1$s)</string>
+    <string name="chan_alert">Job &amp; download alerts</string>
     <string name="oem_hios">HiOS / XOS: allow Auto-start in Phone Master, then lock MotionSalt in Recents.</string>
     <string name="oem_samsung">Samsung: Battery, Background usage limits, then Never auto sleeping apps.</string>
     <string name="oem_xiaomi">Xiaomi: turn on Autostart and choose No restrictions under Battery saver.</string>
     <string name="oem_huawei">Huawei: Battery, App launch, Manage manually, then allow background activity.</string>
     <string name="oem_oppo">Allow Auto launch in App management and lock MotionSalt in Recents.</string>
-    <string name="oem_generic">If your phone still closes MotionSalt, allow autostart and lock it in Recents when those options exist.</string>
+    <string name="oem_generic">If your phone stops background downloads, allow autostart and lock MotionSalt in Recents when those options exist.</string>
     <string name="perm_notifications">Notifications</string>
     <string name="perm_battery">Battery</string>
     <string name="perm_storage">Storage</string>
@@ -27,5 +18,5 @@
     <string name="perm_unrestricted">Unrestricted</string>
     <string name="perm_restricted">Restricted</string>
     <string name="perm_recommended">Recommended</string>
-    <string name="perm_storage_hint">Needed to save and pick videos in DCIM/MotionSalt Downscaler.</string>
+    <string name="perm_storage_hint">Needed to save outputs into Movies/MotionSalt Downscaler.</string>
 </resources>

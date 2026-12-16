@@ -1,15 +1,11 @@
 package com.motionsalt.downscaler
 
 import android.app.Application
-import com.motionsalt.downscaler.colab.ColabHostManager
-import com.motionsalt.downscaler.data.SessionRepository
+import com.motionsalt.downscaler.data.ActionsRepository
 
 class MsdApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        SessionRepository.init(this)
-        ColabHostManager.init(this)
-        com.motionsalt.downscaler.dl.DownloadService.ensureChannels(this)
-        SessionRepository.restoreOnStartup()
+        ActionsRepository.init(this)
     }
 }

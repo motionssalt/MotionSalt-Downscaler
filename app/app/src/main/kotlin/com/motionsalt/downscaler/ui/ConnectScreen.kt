@@ -1,135 +1,223 @@
 package com.motionsalt.downscaler.ui
 
-import androidx.compose.foundation.layout.*
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.motionsalt.core.AppInfo
-import com.motionsalt.downscaler.colab.ColabHostManager
-import com.motionsalt.downscaler.colab.ColabHostState
-import com.motionsalt.downscaler.data.ConnectIssue
-import com.motionsalt.downscaler.data.GitHubDownloadManager
-import com.motionsalt.downscaler.data.Phase
-import com.motionsalt.downscaler.data.SessionRepository
-import com.motionsalt.downscaler.data.SessionState
+import com.motionsalt.downscaler.data.ActionsRepository
+import com.motionsalt.downscaler.data.ActionsUiState
 import com.motionsalt.downscaler.ui.components.MsIcons
 import com.motionsalt.downscaler.ui.components.TonalCard
 
 @Composable
-fun ConnectScreen(
-    session: SessionState,
-    colab: ColabHostState,
-    onOpenSettings: () -> Unit = {},
-    onOpenDownloads: () -> Unit = {},
-    onOpenRemoteJob: () -> Unit = {},
-) {
-    var codeInput by remember { mutableStateOf("") }
-    val clipboard = LocalClipboardManager.current
-    val ghConn by GitHubDownloadManager.connection.collectAsState()
-    val remoteJobs by GitHubDownloadManager.remoteJobs.collectAsState()
+fun ConnectScreen(state: ActionsUiState) {
+    val ctx = LocalContext.current
+    var pat by rememberSaveable { mutableStateOf("") }
+    var showPat by rememberSaveable { mutableStateOf(false) }
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
+    var processorOwner by rememberSaveable { mutableStateOf(ActionsRepository.prefs.processorOwner) }
+    var processorRepo by rememberSaveable { mutableStateOf(ActionsRepository.prefs.processorRepo) }
+    var storageOwner by rememberSaveable { mutableStateOf(ActionsRepository.prefs.storageOwner) }
+    var storageRepo by rememberSaveable { mutableStateOf(ActionsRepository.prefs.storageRepo) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        Text(AppInfo.BRAND, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        Text("Connect to Colab", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            "Launch the embedded Colab notebook on a saved Google account or paste an MSD1 connection code.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        TonalCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
-            Text("Embedded Colab Browser", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-            Text(
-                if (colab.accounts.isEmpty()) "No Google accounts saved yet. Add one to launch Colab directly inside the app."
-                else "${colab.accounts.size} account(s) ready. Keeps running in background with screen off.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { ColabHostManager.openColabForSelected() },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(MsIcons.Rocket, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (colab.accounts.isEmpty()) "Add account" else "Open Colab")
-                }
-                OutlinedButton(onClick = { ColabHostManager.openAccountsSheet() }) {
-                    Text("Accounts")
-                }
+        Spacer(Modifier.height(12.dp))
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.size(60.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(MsIcons.Brand, contentDescription = null, modifier = Modifier.size(34.dp))
             }
         }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("MotionSalt Downscaler", style = MaterialTheme.typography.headlineMedium)
+            Text(
+                "Connect your GitHub Personal Access Token to process videos with GitHub Actions and store outputs privately.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
         TonalCard {
-            Text("Manual Connection Code", style = MaterialTheme.typography.titleMedium)
+            Text("GitHub Personal Access Token", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
-                value = codeInput,
-                onValueChange = { codeInput = it; SessionRepository.clearIssue() },
-                label = { Text("Paste MSD1 code or deep link") },
-                singleLine = false,
-                maxLines = 3,
+                value = pat,
+                onValueChange = { pat = it },
                 modifier = Modifier.fillMaxWidth(),
+                label = { Text("PAT (github_pat_… or ghp_…)") },
+                singleLine = true,
+                enabled = !state.connecting,
+                visualTransformation = if (showPat) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                leadingIcon = { Icon(MsIcons.Key, contentDescription = null) },
+                trailingIcon = {
+                    IconButton(onClick = { showPat = !showPat }) {
+                        Icon(
+                            if (showPat) MsIcons.VisibilityOff else MsIcons.Visibility,
+                            contentDescription = if (showPat) "Hide token" else "Show token",
+                        )
+                    }
+                },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
+                    enabled = !state.connecting,
                     onClick = {
-                        clipboard.getText()?.text?.let { codeInput = it }
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty().trim()
+                        if (clip.isNotBlank()) pat = clip
                     },
                 ) {
                     Icon(MsIcons.Paste, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Paste")
                 }
-                Button(
-                    onClick = { SessionRepository.connect(codeInput.trim()) },
-                    enabled = codeInput.isNotBlank() && session.phase != Phase.Connecting,
-                    modifier = Modifier.weight(1f),
+                if (pat.isNotEmpty()) {
+                    TextButton(enabled = !state.connecting, onClick = { pat = "" }) {
+                        Text("Clear")
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(enabled = !state.connecting, onClick = { showAdvanced = !showAdvanced }) {
+                    Text("Repos")
+                    Icon(if (showAdvanced) MsIcons.ExpandLess else MsIcons.ExpandMore, contentDescription = null)
+                }
+            }
+
+            if (showAdvanced) {
+                Text(
+                    "Leave owner blank to use your authenticated GitHub username.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = processorOwner,
+                    onValueChange = { processorOwner = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Processor owner (default: your login)") },
+                    singleLine = true,
+                    enabled = !state.connecting,
+                )
+                OutlinedTextField(
+                    value = processorRepo,
+                    onValueChange = { processorRepo = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Processor repo") },
+                    singleLine = true,
+                    enabled = !state.connecting,
+                )
+                OutlinedTextField(
+                    value = storageOwner,
+                    onValueChange = { storageOwner = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Private storage owner (default: your login)") },
+                    singleLine = true,
+                    enabled = !state.connecting,
+                )
+                OutlinedTextField(
+                    value = storageRepo,
+                    onValueChange = { storageRepo = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Private storage repo") },
+                    singleLine = true,
+                    enabled = !state.connecting,
+                )
+            }
+
+            if (!state.connectionError.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(if (session.phase == Phase.Connecting) "Connecting…" else "Connect")
+                    Text(
+                        state.connectionError,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp),
+                    )
                 }
             }
-            if (session.issue != null) {
-                val msg = when (session.issue) {
-                    ConnectIssue.BadCode -> "That does not look like a valid MSD1 connection code."
-                    ConnectIssue.Unreachable -> "Could not reach Colab tunnel. Check that the notebook cell is running."
-                    ConnectIssue.Unauthorized -> "Connection token rejected."
-                    ConnectIssue.Incompatible -> session.issueDetail ?: "App version mismatch."
-                    ConnectIssue.Other -> session.issueDetail ?: "Connection failed."
-                }
-                Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
-            if (SessionRepository.hasSaved) {
-                TextButton(onClick = { SessionRepository.tryReconnect() }) {
-                    Text("Reconnect to last saved session")
+
+            Button(
+                onClick = {
+                    ActionsRepository.connect(
+                        pat = pat,
+                        processorOwner = processorOwner,
+                        processorRepo = processorRepo,
+                        storageOwner = storageOwner,
+                        storageRepo = storageRepo,
+                    )
+                },
+                enabled = !state.connecting && pat.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (state.connecting) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Verifying…")
+                } else {
+                    Text("Verify & Connect")
                 }
             }
         }
-        TonalCard {
-            Text("GitHub Remote Downloads & Settings", style = MaterialTheme.typography.titleMedium)
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("How it works", style = MaterialTheme.typography.titleSmall)
             Text(
-                if (ghConn.isConnected) "Connected to GitHub as @${ghConn.username} (${ghConn.repoFullName}). You can queue downloads or monitor progress before connecting Colab."
-                else "Configure an optional GitHub PAT in Settings to download remotely via GitHub Actions.",
+                "• Your PAT is encrypted with AES-256-GCM in Android Keystore and never leaves the phone except to call api.github.com.\n" +
+                    "• Job links, .torrent files, progress timelines, and processed videos stay in your private storage repository.\n" +
+                    "• The public workflow receives only an opaque job ID — never filenames or links.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onOpenSettings) { Text("GitHub & Settings") }
-                if (ghConn.isConnected) {
-                    Button(onClick = onOpenRemoteJob) { Text("Remote Download") }
-                }
-                if (remoteJobs.isNotEmpty() || ghConn.isConnected) {
-                    OutlinedButton(onClick = onOpenDownloads) { Text("Downloads") }
-                }
-            }
         }
     }
 }

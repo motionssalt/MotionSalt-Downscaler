@@ -1,0 +1,928 @@
+package com.motionsalt.downscaler.data
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.motionsalt.core.ActionsConnection
+import com.motionsalt.core.ActionsDefaults
+import com.motionsalt.core.ActionsFormat
+import com.motionsalt.core.DownloadItem
+import com.motionsalt.core.DownloadItemState
+import com.motionsalt.core.GitHubApiException
+import com.motionsalt.core.GitHubClient
+import com.motionsalt.core.JobConfig
+import com.motionsalt.core.JobRecord
+import com.motionsalt.core.LocalLogEntry
+import com.motionsalt.core.ParsedTorrent
+import com.motionsalt.core.Redaction
+import com.motionsalt.core.ReleaseAsset
+import com.motionsalt.core.StagedTorrentSource
+import com.motionsalt.core.StoreSecretState
+import com.motionsalt.core.TorrentParser
+import com.motionsalt.downscaler.MainActivity
+import com.motionsalt.downscaler.R
+import com.motionsalt.downscaler.dl.Destinations
+import com.motionsalt.downscaler.dl.SavedFolder
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class ActionsUiState(
+    val initialized: Boolean = false,
+    val hasPat: Boolean = false,
+    val connection: ActionsConnection? = null,
+    val connecting: Boolean = false,
+    val connectionError: String? = null,
+    val jobs: List<JobRecord> = emptyList(),
+    val selectedJobId: String? = null,
+    val downloads: List<DownloadItem> = emptyList(),
+    val logs: List<LocalLogEntry> = emptyList(),
+    val offline: Boolean = false,
+    val syncing: Boolean = false,
+    val submitting: Boolean = false,
+    val notice: String? = null,
+    val jobConfig: JobConfig = JobConfig(),
+    val autoDownloadFinished: Boolean = false,
+    val activeInspectJobId: String? = null,
+) {
+    val isConnected: Boolean get() = hasPat && connection != null
+    val selectedJob: JobRecord? get() = selectedJobId?.let { id -> jobs.firstOrNull { it.jobId == id } }
+    val activeJobsCount: Int get() = jobs.count { it.isActive && !it.isInspect }
+    val activeDownloadsCount: Int get() = downloads.count { it.state == DownloadItemState.Downloading || it.state == DownloadItemState.Queued }
+    val activeInspectJob: JobRecord? get() = activeInspectJobId?.let { id -> jobs.firstOrNull { it.jobId == id } }
+}
+
+private data class PendingSubmission(val jobId: String, val manifestHash: String)
+
+object ActionsRepository {
+    const val CHANNEL_ALERTS = "msd_alerts"
+    const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var appContext: Context? = null
+    lateinit var prefs: AppPrefs
+        private set
+    private lateinit var creds: SecureCredentialStore
+    private var client: GitHubClient = GitHubClient()
+    private var pollJob: Job? = null
+    private val activeDownloadJobs = ConcurrentHashMap<String, Pair<Job, AtomicBoolean>>()
+    private val autoQueuedAssets = ConcurrentHashMap.newKeySet<String>()
+    private var pendingSubmission: PendingSubmission? = null
+
+    private val _state = MutableStateFlow(ActionsUiState())
+    val state: StateFlow<ActionsUiState> = _state.asStateFlow()
+
+    @Synchronized
+    fun init(context: Context, customClient: GitHubClient? = null) {
+        val ctx = context.applicationContext
+        if (appContext != null && customClient == null) return
+        appContext = ctx
+        if (customClient != null) client = customClient
+        prefs = AppPrefs(ctx)
+        creds = SecureCredentialStore(ctx)
+        ensureNotificationChannel(ctx)
+
+        val hasPat = creds.hasPat()
+        val conn = if (hasPat) prefs.connection else null
+        val cachedJobs = if (conn != null) prefs.loadJobsCache().sortedByDescending { it.createdAtMs } else emptyList()
+        val cachedDownloads = prefs.loadDownloadsCache().sortedByDescending { it.updatedAtMs }
+        _state.value = ActionsUiState(
+            initialized = true,
+            hasPat = hasPat,
+            connection = conn,
+            jobs = cachedJobs,
+            downloads = cachedDownloads,
+            jobConfig = prefs.jobConfig,
+            autoDownloadFinished = prefs.autoDownloadFinished,
+        )
+        if (conn != null) {
+            log("INFO", "Restored GitHub Actions connection for @${conn.username}.")
+            startPolling()
+            scope.launch { syncHistory(showSpinner = false) }
+        }
+    }
+
+    private fun ensureNotificationChannel(ctx: Context) {
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            CHANNEL_ALERTS,
+            ctx.getString(R.string.chan_alert),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        )
+        nm.createNotificationChannel(channel)
+    }
+
+    private fun currentPat(): String {
+        return creds.loadPat()?.takeIf { it.isNotBlank() }
+            ?: throw GitHubApiException(401, isAuthError = true, message = "GitHub PAT is not saved. Please connect again.")
+    }
+
+    private fun safeErr(t: Throwable): String {
+        val pat = runCatching { creds.loadPat() }.getOrNull()
+        val raw = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+        return Redaction.redactSecrets(raw, listOfNotNull(pat))
+    }
+
+    private fun log(level: String, message: String) {
+        val clean = Redaction.redactSecrets(message, listOfNotNull(runCatching { creds.loadPat() }.getOrNull()))
+        _state.update { s ->
+            s.copy(logs = (s.logs + LocalLogEntry(level = level, message = clean)).takeLast(300))
+        }
+    }
+
+    fun clearNotice() {
+        _state.update { it.copy(notice = null) }
+    }
+
+    fun clearLogs() {
+        _state.update { it.copy(logs = emptyList()) }
+    }
+
+    fun selectJob(jobId: String?) {
+        _state.update { it.copy(selectedJobId = jobId) }
+        if (jobId != null) {
+            scope.launch { refreshSingleJob(jobId) }
+        }
+    }
+
+    fun updateJobConfig(config: JobConfig) {
+        val norm = config.normalized()
+        prefs.jobConfig = norm
+        _state.update { it.copy(jobConfig = norm) }
+    }
+
+    fun setAutoDownloadFinished(enabled: Boolean) {
+        prefs.autoDownloadFinished = enabled
+        _state.update { it.copy(autoDownloadFinished = enabled) }
+    }
+
+    fun connect(
+        pat: String,
+        processorOwner: String = "",
+        processorRepo: String = prefs.processorRepo,
+        storageOwner: String = "",
+        storageRepo: String = prefs.storageRepo,
+    ) {
+        val trimmed = pat.trim()
+        if (trimmed.isBlank()) {
+            _state.update { it.copy(connectionError = "Paste your GitHub Personal Access Token.") }
+            return
+        }
+        scope.launch {
+            _state.update { it.copy(connecting = true, connectionError = null, notice = null) }
+            try {
+                val conn = client.verifyAndSetup(
+                    pat = trimmed,
+                    processorOwner = processorOwner.trim(),
+                    processorRepo = processorRepo.trim(),
+                    storageOwner = storageOwner.trim(),
+                    storageRepo = storageRepo.trim(),
+                    createStorageIfMissing = true,
+                )
+                creds.savePat(trimmed)
+                prefs.processorOwner = conn.processorOwner
+                prefs.processorRepo = conn.processorRepo
+                prefs.storageOwner = conn.storageOwner
+                prefs.storageRepo = conn.storageRepo
+                prefs.connection = conn
+                _state.update {
+                    it.copy(
+                        hasPat = true,
+                        connection = conn,
+                        connecting = false,
+                        connectionError = null,
+                        offline = false,
+                        notice = buildString {
+                            append("Connected as @${conn.username}.")
+                            if (conn.storageCreated) append(" Created private storage repo ${conn.storageFullName}.")
+                            if (conn.storeSecretState == StoreSecretState.Missing) {
+                                append(" Note: MSD_STORE_TOKEN is missing on ${conn.processorFullName}.")
+                            }
+                        },
+                    )
+                }
+                log("INFO", "Verified PAT for @${conn.username} (processor=${conn.processorFullName}, storage=${conn.storageFullName}, secret=${conn.storeSecretState.label}).")
+                startPolling()
+                syncHistory(showSpinner = true)
+            } catch (t: Throwable) {
+                val msg = Redaction.redactSecrets(t.message ?: "Verification failed.", listOf(trimmed))
+                log("ERROR", "Connection verification failed: $msg")
+                _state.update { it.copy(connecting = false, connectionError = msg) }
+            }
+        }
+    }
+
+    fun replaceToken(newPat: String, onResult: (Boolean, String) -> Unit) {
+        val conn = _state.value.connection ?: return onResult(false, "Not connected.")
+        val trimmed = newPat.trim()
+        if (trimmed.isBlank()) return onResult(false, "Enter a new PAT.")
+        scope.launch {
+            try {
+                val verified = client.verifyAndSetup(
+                    pat = trimmed,
+                    processorOwner = conn.processorOwner,
+                    processorRepo = conn.processorRepo,
+                    storageOwner = conn.storageOwner,
+                    storageRepo = conn.storageRepo,
+                    createStorageIfMissing = false,
+                )
+                creds.savePat(trimmed)
+                prefs.connection = verified
+                _state.update { it.copy(hasPat = true, connection = verified, offline = false, notice = "Token replaced for @${verified.username}.") }
+                log("INFO", "Replaced GitHub PAT for @${verified.username}.")
+                withContext(Dispatchers.Main) { onResult(true, "Token replaced and verified.") }
+            } catch (t: Throwable) {
+                val msg = Redaction.redactSecrets(t.message ?: "Token verification failed.", listOf(trimmed))
+                log("ERROR", "Replace token failed: $msg")
+                withContext(Dispatchers.Main) { onResult(false, msg) }
+            }
+        }
+    }
+
+    fun reverifySetup(onResult: ((Boolean, String) -> Unit)? = null) {
+        val conn = _state.value.connection ?: return
+        scope.launch {
+            _state.update { it.copy(syncing = true) }
+            try {
+                val verified = client.verifyAndSetup(
+                    pat = currentPat(),
+                    processorOwner = conn.processorOwner,
+                    processorRepo = conn.processorRepo,
+                    storageOwner = conn.storageOwner,
+                    storageRepo = conn.storageRepo,
+                    createStorageIfMissing = true,
+                )
+                prefs.connection = verified
+                val msg = buildString {
+                    append("Verified: workflow active, private storage ready")
+                    if (verified.storeSecretState == StoreSecretState.Configured) append(", storage secret configured.")
+                    else if (verified.storeSecretState == StoreSecretState.Missing) append(", MSD_STORE_TOKEN missing.")
+                    else append(".")
+                }
+                _state.update { it.copy(connection = verified, syncing = false, offline = false, notice = msg) }
+                log("INFO", msg)
+                withContext(Dispatchers.Main) { onResult?.invoke(true, msg) }
+            } catch (t: Throwable) {
+                val msg = safeErr(t)
+                _state.update { it.copy(syncing = false, notice = msg) }
+                log("ERROR", "Setup check failed: $msg")
+                withContext(Dispatchers.Main) { onResult?.invoke(false, msg) }
+            }
+        }
+    }
+
+    fun disconnect() {
+        pollJob?.cancel()
+        pollJob = null
+        activeDownloadJobs.values.forEach { (j, flag) ->
+            flag.set(true)
+            j.cancel()
+        }
+        activeDownloadJobs.clear()
+        creds.clearPat()
+        prefs.connection = null
+        prefs.saveJobsCache(emptyList())
+        pendingSubmission = null
+        _state.update {
+            it.copy(
+                hasPat = false,
+                connection = null,
+                jobs = emptyList(),
+                selectedJobId = null,
+                offline = false,
+                syncing = false,
+                activeInspectJobId = null,
+                notice = "Disconnected. Local PAT wiped; remote jobs remain in your private repo.",
+            )
+        }
+        log("INFO", "Disconnected and wiped encrypted PAT from Android Keystore.")
+    }
+
+    fun dismissInspect() {
+        _state.update { it.copy(activeInspectJobId = null) }
+    }
+
+    fun fetchTorrentUrl(url: String, onResult: (Result<Pair<ParsedTorrent, ByteArray>>) -> Unit) {
+        scope.launch {
+            val res = runCatching {
+                val bytes = client.fetchPublicBytes(url.trim())
+                TorrentParser.parse(bytes) to bytes
+            }
+            withContext(Dispatchers.Main) { onResult(res) }
+        }
+    }
+
+    fun inspectMagnet(magnetUrl: String, onResult: (Result<String>) -> Unit) {
+        val conn = _state.value.connection ?: return onResult(Result.failure(IllegalStateException("Not connected")))
+        val clean = magnetUrl.trim()
+        if (!ActionsFormat.isMagnetUri(clean)) return onResult(Result.failure(IllegalArgumentException("Enter a valid magnet:? link.")))
+        scope.launch {
+            _state.update { it.copy(submitting = true, notice = null) }
+            try {
+                val pat = currentPat()
+                val jobId = ActionsFormat.generateJobId("insp")
+                val manifest = JSONObject()
+                    .put("action", "inspect")
+                    .put("sources", JSONArray().put(JSONObject().put("url", clean)))
+                client.stageProcessingJob(pat, conn.storageOwner, conn.storageRepo, jobId, manifest)
+                val runId = client.dispatchProcessingJob(pat, conn.processorOwner, conn.processorRepo, jobId)
+                val rec = JobRecord(
+                    jobId = jobId,
+                    title = "Inspecting magnet metadata",
+                    action = "inspect",
+                    runId = runId,
+                    runStatus = "queued",
+                )
+                upsertJob(rec)
+                _state.update { it.copy(submitting = false, activeInspectJobId = jobId, notice = "Inspecting magnet files on GitHub Actions…") }
+                log("INFO", "Dispatched magnet inspect job $jobId.")
+                withContext(Dispatchers.Main) { onResult(Result.success(jobId)) }
+            } catch (t: Throwable) {
+                val msg = safeErr(t)
+                _state.update { it.copy(submitting = false, notice = msg) }
+                log("ERROR", "Magnet inspect failed: $msg")
+                withContext(Dispatchers.Main) { onResult(Result.failure(t)) }
+            }
+        }
+    }
+
+    fun submitJob(
+        title: String,
+        links: List<String>,
+        linkSelectFilesSpec: String?,
+        torrents: List<StagedTorrentSource>,
+        config: JobConfig,
+        allowDuplicate: Boolean = false,
+        onResult: (Result<String>) -> Unit,
+    ) {
+        val conn = _state.value.connection ?: return onResult(Result.failure(IllegalStateException("Not connected")))
+        if (_state.value.submitting) return
+        val cleanLinks = links.map(String::trim).filter(String::isNotBlank).distinct()
+        val totalSources = cleanLinks.size + torrents.size
+        if (totalSources == 0 || totalSources > ActionsDefaults.MAX_SOURCES) {
+            return onResult(Result.failure(IllegalArgumentException("Add between 1 and ${ActionsDefaults.MAX_SOURCES} sources.")))
+        }
+        val badLink = cleanLinks.firstOrNull { !ActionsFormat.isValidSource(it) }
+        if (badLink != null) {
+            return onResult(Result.failure(IllegalArgumentException("One or more links are not valid HTTP(S), Drive, or magnet URLs.")))
+        }
+        val parsedManualSelect = try {
+            TorrentParser.parseSelectFilesSpec(linkSelectFilesSpec.orEmpty())
+        } catch (e: IllegalArgumentException) {
+            return onResult(Result.failure(IllegalArgumentException("File selection error: ${e.message}")))
+        }
+        if (torrents.any { it.selectedIndices.isEmpty() }) {
+            return onResult(Result.failure(IllegalArgumentException("Select at least one file in each attached torrent.")))
+        }
+
+        // Compute stable manifest hash (before inserting job-specific paths) to catch duplicates.
+        val normConfig = config.normalized()
+        updateJobConfig(normConfig)
+        val fingerprint = JSONObject()
+        normConfig.applyToManifest(fingerprint)
+        val fpSources = JSONArray()
+        cleanLinks.forEach { l ->
+            val o = JSONObject().put("url", l)
+            if (parsedManualSelect.isNotEmpty() && (ActionsFormat.isMagnetUri(l) || ActionsFormat.isTorrentUrl(l))) {
+                o.put("select", parsedManualSelect.joinToString(","))
+            }
+            fpSources.put(o)
+        }
+        torrents.forEach { t ->
+            fpSources.put(
+                JSONObject()
+                    .put("name", t.displayName)
+                    .put("sha", t.bytes?.let(ActionsFormat::sha256Hex) ?: "${t.releaseTag}:${t.releaseAsset}")
+                    .put("select", t.selectedIndices.sorted().joinToString(",")),
+            )
+        }
+        fingerprint.put("sources", fpSources)
+        val manifestHash = ActionsFormat.computeManifestHash(fingerprint)
+
+        if (!allowDuplicate) {
+            val dup = _state.value.jobs.firstOrNull { it.isActive && !it.isInspect && it.manifestHash == manifestHash }
+            if (dup != null) {
+                return onResult(Result.failure(DuplicateJobException(dup.jobId, "An identical job (${dup.displayTitle}) is already running.")))
+            }
+        }
+
+        val pending = pendingSubmission
+        val jobId = if (pending != null && pending.manifestHash == manifestHash) pending.jobId else ActionsFormat.generateJobId("job")
+        pendingSubmission = PendingSubmission(jobId, manifestHash)
+
+        scope.launch {
+            _state.update { it.copy(submitting = true, notice = null) }
+            try {
+                val pat = currentPat()
+                val sourcesArr = JSONArray()
+                cleanLinks.forEach { l ->
+                    val o = JSONObject().put("url", l)
+                    if (parsedManualSelect.isNotEmpty() && (ActionsFormat.isMagnetUri(l) || ActionsFormat.isTorrentUrl(l))) {
+                        o.put("select_files", JSONArray(parsedManualSelect))
+                    }
+                    sourcesArr.put(o)
+                }
+                torrents.forEachIndexed { idx, t ->
+                    val o = JSONObject().put("name", t.displayName)
+                    if (t.bytes != null) {
+                        val relPath = client.stageTorrentFile(pat, conn.storageOwner, conn.storageRepo, jobId, idx, t.bytes)
+                        o.put("torrent_path", relPath)
+                    } else if (!t.releaseTag.isNullOrBlank() && !t.releaseAsset.isNullOrBlank()) {
+                        o.put("torrent_release_tag", t.releaseTag).put("torrent_asset", t.releaseAsset)
+                    }
+                    if (t.selectedIndices.isNotEmpty() && t.selectedIndices.size < t.files.size) {
+                        o.put("select_files", JSONArray(t.selectedIndices.sorted()))
+                    } else if (t.selectedIndices.isNotEmpty()) {
+                        o.put("select_files", JSONArray(t.selectedIndices.sorted()))
+                    }
+                    sourcesArr.put(o)
+                }
+                val cleanTitle = title.trim().takeIf { it.isNotBlank() }
+                    ?: torrents.firstOrNull()?.displayName?.substringBeforeLast('.')
+                    ?: if (cleanLinks.size == 1 && !ActionsFormat.isMagnetUri(cleanLinks[0]) && !ActionsFormat.isDriveUrl(cleanLinks[0])) {
+                        ActionsFormat.sanitizeFileName(cleanLinks[0].substringBefore('?').substringAfterLast('/')).substringBeforeLast('.')
+                    } else {
+                        null
+                    }
+                val manifest = JSONObject().put("sources", sourcesArr)
+                if (!cleanTitle.isNullOrBlank()) manifest.put("title", cleanTitle)
+                normConfig.applyToManifest(manifest)
+
+                client.stageProcessingJob(pat, conn.storageOwner, conn.storageRepo, jobId, manifest)
+                val runId = client.dispatchProcessingJob(pat, conn.processorOwner, conn.processorRepo, jobId)
+                pendingSubmission = null
+
+                val rec = JobRecord(
+                    jobId = jobId,
+                    title = cleanTitle,
+                    action = "process",
+                    manifestHash = manifestHash,
+                    runId = runId,
+                    runStatus = "queued",
+                )
+                upsertJob(rec)
+                _state.update { it.copy(submitting = false, selectedJobId = jobId, notice = "Job queued on GitHub Actions.") }
+                log("INFO", "Staged private job $jobId and dispatched workflow run${runId?.let { " #$it" } ?: ""}.")
+                withContext(Dispatchers.Main) { onResult(Result.success(jobId)) }
+            } catch (t: Throwable) {
+                val msg = safeErr(t)
+                _state.update { it.copy(submitting = false, notice = msg) }
+                log("ERROR", "Job submit failed: $msg")
+                withContext(Dispatchers.Main) { onResult(Result.failure(t)) }
+            }
+        }
+    }
+
+    fun cancelJob(jobId: String) {
+        val conn = _state.value.connection ?: return
+        val job = _state.value.jobs.firstOrNull { it.jobId == jobId } ?: return
+        scope.launch {
+            try {
+                val pat = currentPat()
+                val rid = job.runId ?: client.findProcessingRun(pat, conn.processorOwner, conn.processorRepo, jobId)
+                if (rid == null) {
+                    _state.update { it.copy(notice = "Workflow run ID not available yet; try again in a few seconds.") }
+                    return@launch
+                }
+                val ok = client.cancelWorkflowRun(pat, conn.processorOwner, conn.processorRepo, rid)
+                if (ok) {
+                    upsertJob(job.copy(runId = rid, runStatus = "completed", runConclusion = "cancelled"))
+                    _state.update { it.copy(notice = "Cancellation requested.") }
+                    log("INFO", "Cancelled run #$rid for job $jobId.")
+                } else {
+                    _state.update { it.copy(notice = "GitHub did not accept the cancellation.") }
+                }
+            } catch (t: Throwable) {
+                val msg = safeErr(t)
+                _state.update { it.copy(notice = msg) }
+                log("ERROR", "Cancel failed: $msg")
+            }
+        }
+    }
+
+    /** Dispatch a fresh run for the same job_id; pipeline automatically skips completed verified files. */
+    fun retryOrResumeJob(jobId: String) {
+        val conn = _state.value.connection ?: return
+        val job = _state.value.jobs.firstOrNull { it.jobId == jobId } ?: return
+        scope.launch {
+            try {
+                val pat = currentPat()
+                val newRunId = client.dispatchProcessingJob(pat, conn.processorOwner, conn.processorRepo, jobId)
+                upsertJob(
+                    job.copy(
+                        runId = newRunId ?: job.runId,
+                        runStatus = "queued",
+                        runConclusion = null,
+                        jobStage = "running",
+                        lastUpdatedMs = System.currentTimeMillis(),
+                    ),
+                )
+                _state.update { it.copy(notice = "Resume/retry dispatched. Already finished files will be skipped.") }
+                log("INFO", "Resumed job $jobId (new run${newRunId?.let { " #$it" } ?: ""}).")
+            } catch (t: Throwable) {
+                val msg = safeErr(t)
+                _state.update { it.copy(notice = msg) }
+                log("ERROR", "Resume failed: $msg")
+            }
+        }
+    }
+
+    fun deleteRemoteJob(jobId: String) {
+        val conn = _state.value.connection ?: return
+        val job = _state.value.jobs.firstOrNull { it.jobId == jobId } ?: return
+        scope.launch {
+            try {
+                val pat = currentPat()
+                job.releaseId?.let { rid ->
+                    client.deleteProcessingRelease(pat, conn.storageOwner, conn.storageRepo, jobId, rid)
+                }
+            } catch (t: Throwable) {
+                log("WARN", "Could not delete remote release for $jobId: ${safeErr(t)}")
+            }
+            _state.update { s ->
+                val next = s.jobs.filterNot { it.jobId == jobId }
+                prefs.saveJobsCache(next)
+                s.copy(
+                    jobs = next,
+                    selectedJobId = if (s.selectedJobId == jobId) null else s.selectedJobId,
+                    notice = "Removed job from history.",
+                )
+            }
+        }
+    }
+
+    fun syncHistory(showSpinner: Boolean = true) {
+        val conn = _state.value.connection ?: return
+        scope.launch {
+            if (showSpinner) _state.update { it.copy(syncing = true) }
+            try {
+                val pat = currentPat()
+                val releases = client.listProcessingReleases(pat, conn.storageOwner, conn.storageRepo, perPage = 40)
+                val runs = client.listProcessingRuns(pat, conn.processorOwner, conn.processorRepo, perPage = 40)
+                val latestRunByJob = HashMap<String, JSONObject>()
+                for (r in runs) {
+                    val title = r.optString("display_title")
+                    if (!title.startsWith("msd-")) continue
+                    val jid = title.removePrefix("msd-")
+                    val prev = latestRunByJob[jid]
+                    if (prev == null || r.optLong("id") > prev.optLong("id")) {
+                        latestRunByJob[jid] = r
+                    }
+                }
+                val merged = LinkedHashMap<String, JobRecord>()
+                _state.value.jobs.forEach { merged[it.jobId] = it }
+
+                for (rel in releases) {
+                    val tag = rel.optString("tag_name")
+                    val jid = tag.removePrefix("job-")
+                    if (jid.isBlank()) continue
+                    val createdMs = GitHubClient.parseIsoInstantMs(rel.optString("created_at")) ?: System.currentTimeMillis()
+                    val base = merged[jid] ?: JobRecord(jobId = jid, createdAtMs = createdMs)
+                    merged[jid] = base.withRelease(rel)
+                }
+                for ((jid, r) in latestRunByJob) {
+                    val createdMs = GitHubClient.parseIsoInstantMs(r.optString("created_at")) ?: System.currentTimeMillis()
+                    val base = merged[jid] ?: JobRecord(jobId = jid, createdAtMs = createdMs)
+                    val rid = r.optLong("id", 0L).takeIf { it > 0L }
+                    val rStatus = r.optString("status").takeIf { it.isNotBlank() && !r.isNull("status") }
+                    val rConcl = r.optString("conclusion").takeIf { it.isNotBlank() && !r.isNull("conclusion") }
+                    merged[jid] = base.copy(
+                        runId = if (rid != null && (base.runId == null || rid >= base.runId)) rid else base.runId,
+                        runStatus = rStatus ?: base.runStatus,
+                        runConclusion = rConcl,
+                    )
+                }
+                val sorted = merged.values.sortedByDescending { it.createdAtMs }
+                prefs.saveJobsCache(sorted)
+                _state.update { it.copy(jobs = sorted, syncing = false, offline = false) }
+                checkAutoDownloads(sorted)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                _state.update { it.copy(syncing = false, offline = true) }
+                if (showSpinner) {
+                    _state.update { it.copy(notice = "Offline — will reconnect automatically.") }
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshSingleJob(jobId: String) {
+        val conn = _state.value.connection ?: return
+        val existing = _state.value.jobs.firstOrNull { it.jobId == jobId } ?: return
+        val pat = runCatching { currentPat() }.getOrNull() ?: return
+        val rel = client.readProcessingRelease(pat, conn.storageOwner, conn.storageRepo, jobId)
+        val afterRel = existing.withRelease(rel)
+        val rid = afterRel.runId ?: client.findProcessingRun(pat, conn.processorOwner, conn.processorRepo, jobId)
+        val updated = if (rid != null) {
+            val run = client.getProcessingRun(pat, conn.processorOwner, conn.processorRepo, rid)
+            // If continuing, check whether a newer run with the same msd-<jobId> title was queued.
+            val newestRid = if (afterRel.isContinuing && run.optString("status") == "completed") {
+                client.findProcessingRun(pat, conn.processorOwner, conn.processorRepo, jobId) ?: rid
+            } else {
+                rid
+            }
+            val effectiveRun = if (newestRid != rid) client.getProcessingRun(pat, conn.processorOwner, conn.processorRepo, newestRid) else run
+            afterRel.copy(
+                runId = newestRid,
+                runStatus = effectiveRun.optString("status").takeIf { it.isNotBlank() && !effectiveRun.isNull("status") },
+                runConclusion = effectiveRun.optString("conclusion").takeIf { it.isNotBlank() && !effectiveRun.isNull("conclusion") },
+            )
+        } else {
+            afterRel
+        }
+        val wasActive = existing.isActive && !existing.isInspect
+        upsertJob(updated)
+        if (wasActive && updated.isComplete) {
+            notifyUser("Job finished: ${updated.displayTitle}", "${updated.outputAssets.size} file(s) ready to download.")
+        } else if (wasActive && updated.isFailed) {
+            notifyUser("Job failed: ${updated.displayTitle}", "Tap to inspect or retry.")
+        }
+        checkAutoDownloads(listOf(updated))
+    }
+
+    private fun startPolling() {
+        pollJob?.cancel()
+        pollJob = scope.launch {
+            var backoffMs = 5_000L
+            while (isActive) {
+                val s = _state.value
+                val idsToPoll = LinkedHashSet<String>()
+                s.jobs.filter { it.isActive }.forEach { idsToPoll += it.jobId }
+                s.activeInspectJobId?.let { idsToPoll += it }
+                if (idsToPoll.isNotEmpty() && s.isConnected) {
+                    try {
+                        for (jid in idsToPoll) {
+                            refreshSingleJob(jid)
+                        }
+                        if (_state.value.offline) _state.update { it.copy(offline = false) }
+                        backoffMs = 5_000L
+                    } catch (t: Throwable) {
+                        if (t is CancellationException) throw t
+                        _state.update { it.copy(offline = true) }
+                        backoffMs = (backoffMs * 2L).coerceAtMost(30_000L)
+                    }
+                    delay(backoffMs)
+                } else {
+                    delay(15_000L)
+                }
+            }
+        }
+    }
+
+    private fun upsertJob(rec: JobRecord) {
+        _state.update { s ->
+            val list = s.jobs.toMutableList()
+            val idx = list.indexOfFirst { it.jobId == rec.jobId }
+            if (idx >= 0) list[idx] = rec else list.add(0, rec)
+            val sorted = list.sortedByDescending { it.createdAtMs }
+            prefs.saveJobsCache(sorted)
+            s.copy(jobs = sorted)
+        }
+    }
+
+    private fun checkAutoDownloads(jobs: List<JobRecord>) {
+        if (!_state.value.autoDownloadFinished) return
+        for (j in jobs) {
+            if (j.isInspect) continue
+            for (asset in j.outputAssets) {
+                val key = "${j.jobId}:${asset.id}"
+                if (autoQueuedAssets.add(key)) {
+                    val already = _state.value.downloads.any {
+                        it.jobId == j.jobId && it.assetId == asset.id &&
+                            it.state in setOf(DownloadItemState.Done, DownloadItemState.Downloading, DownloadItemState.Queued)
+                    }
+                    if (!already) downloadAsset(j, asset)
+                }
+            }
+        }
+    }
+
+    fun downloadAssets(job: JobRecord, assets: List<ReleaseAsset>) {
+        assets.forEach { downloadAsset(job, it) }
+    }
+
+    fun downloadAsset(job: JobRecord, asset: ReleaseAsset) {
+        val ctx = appContext ?: return
+        val conn = _state.value.connection ?: return
+        val existing = _state.value.downloads.firstOrNull {
+            it.jobId == job.jobId && it.assetId == asset.id && it.state == DownloadItemState.Downloading
+        }
+        if (existing != null) return
+        val id = "${job.jobId}:${asset.id}"
+        val saveName = job.displayNameForAsset(asset.name)
+        val initial = DownloadItem(
+            id = id,
+            jobId = job.jobId,
+            assetId = asset.id,
+            assetName = asset.name,
+            saveName = saveName,
+            sizeBytes = asset.sizeBytes,
+            digest = asset.digest,
+            state = DownloadItemState.Downloading,
+        )
+        upsertDownload(initial)
+        val cancelFlag = AtomicBoolean(false)
+        val dlJob = scope.launch {
+            val cacheDir = File(ctx.cacheDir, "msd_dl").apply { mkdirs() }
+            val tempFile = File(cacheDir, "${job.jobId}_${asset.id}.tmp")
+            try {
+                val pat = currentPat()
+                tempFile.outputStream().use { out ->
+                    client.downloadProcessingAsset(
+                        pat = pat,
+                        owner = conn.storageOwner,
+                        repo = conn.storageRepo,
+                        assetId = asset.id,
+                        size = asset.sizeBytes,
+                        digest = asset.digest,
+                        target = out,
+                        onProgress = { dl, _, bps ->
+                            upsertDownload(
+                                initial.copy(
+                                    state = DownloadItemState.Downloading,
+                                    downloadedBytes = dl,
+                                    speedBps = bps,
+                                    updatedAtMs = System.currentTimeMillis(),
+                                ),
+                                persist = false,
+                            )
+                        },
+                        isCancelled = { cancelFlag.get() },
+                    )
+                }
+                val mime = ActionsFormat.mimeForFileName(saveName)
+                val (savedUri, displayPath) = saveVerifiedFile(ctx, tempFile, saveName, mime)
+                upsertDownload(
+                    initial.copy(
+                        state = DownloadItemState.Done,
+                        downloadedBytes = asset.sizeBytes,
+                        speedBps = 0L,
+                        savedUri = savedUri.toString(),
+                        savedDisplayPath = displayPath,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                log("INFO", "Downloaded and verified $saveName (${ActionsFormat.formatBytes(asset.sizeBytes)}).")
+                notifyUser("Downloaded $saveName", "Saved to $displayPath", openDownloads = true)
+            } catch (t: Throwable) {
+                val cancelled = cancelFlag.get() || t is CancellationException
+                upsertDownload(
+                    initial.copy(
+                        state = if (cancelled) DownloadItemState.Cancelled else DownloadItemState.Failed,
+                        speedBps = 0L,
+                        error = if (cancelled) null else safeErr(t),
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                if (!cancelled) log("ERROR", "Download failed for $saveName: ${safeErr(t)}")
+            } finally {
+                tempFile.delete()
+                activeDownloadJobs.remove(id)
+            }
+        }
+        activeDownloadJobs[id] = dlJob to cancelFlag
+    }
+
+    private fun saveVerifiedFile(ctx: Context, tempFile: File, saveName: String, mime: String): Pair<Uri, String> {
+        val tree = Destinations.tree(ctx)
+        if (tree != null) {
+            val dest = Destinations.createInTree(ctx, tree, saveName, mime)
+            try {
+                tempFile.inputStream().use { input ->
+                    ctx.contentResolver.openOutputStream(dest, "w")?.use { input.copyTo(it) }
+                        ?: throw IOException("Cannot write to chosen folder")
+                }
+                return dest to Destinations.label(ctx)
+            } catch (e: Exception) {
+                Destinations.delete(ctx, dest)
+                throw e
+            }
+        }
+        return runCatching {
+            val uri = SavedFolder.save(ctx, tempFile, saveName, mime)
+            val folder = if (mime.startsWith("video/")) "Movies/MotionSalt Downscaler" else "Download/MotionSalt Downscaler"
+            uri to folder
+        }.getOrElse {
+            val fallback = Destinations.createFallbackAppFile(ctx, saveName)
+            File(fallback.path!!).outputStream().use { out -> tempFile.inputStream().use { it.copyTo(out) } }
+            fallback to "App Downloads"
+        }
+    }
+
+    fun retryDownload(item: DownloadItem) {
+        val job = _state.value.jobs.firstOrNull { it.jobId == item.jobId }
+            ?: JobRecord(jobId = item.jobId)
+        val asset = ReleaseAsset(item.assetId, item.assetName, item.sizeBytes, "uploaded", item.digest)
+        downloadAsset(job, asset)
+    }
+
+    fun cancelDownload(id: String) {
+        activeDownloadJobs[id]?.let { (j, flag) ->
+            flag.set(true)
+            j.cancel()
+        }
+    }
+
+    fun removeDownload(id: String) {
+        cancelDownload(id)
+        _state.update { s ->
+            val next = s.downloads.filterNot { it.id == id }
+            prefs.saveDownloadsCache(next)
+            s.copy(downloads = next)
+        }
+    }
+
+    fun clearFinishedDownloads() {
+        _state.update { s ->
+            val next = s.downloads.filter { it.state == DownloadItemState.Downloading || it.state == DownloadItemState.Queued }
+            prefs.saveDownloadsCache(next)
+            s.copy(downloads = next)
+        }
+    }
+
+    private fun upsertDownload(item: DownloadItem, persist: Boolean = true) {
+        _state.update { s ->
+            val list = s.downloads.toMutableList()
+            val idx = list.indexOfFirst { it.id == item.id }
+            if (idx >= 0) list[idx] = item else list.add(0, item)
+            val sorted = list.sortedByDescending { it.updatedAtMs }
+            if (persist) prefs.saveDownloadsCache(sorted)
+            s.copy(downloads = sorted)
+        }
+    }
+
+    fun openDownloaded(context: Context, item: DownloadItem): Boolean {
+        val uri = item.savedUri?.let(Uri::parse) ?: return false
+        return runCatching {
+            val shareUri = Destinations.shareable(context, uri)
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(shareUri, ActionsFormat.mimeForFileName(item.saveName))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }.isSuccess
+    }
+
+    fun shareDownloaded(context: Context, item: DownloadItem): Boolean {
+        val uri = item.savedUri?.let(Uri::parse) ?: return false
+        return runCatching {
+            val shareUri = Destinations.shareable(context, uri)
+            val intent = Intent(Intent.ACTION_SEND)
+                .setType(ActionsFormat.mimeForFileName(item.saveName))
+                .putExtra(Intent.EXTRA_STREAM, shareUri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(Intent.createChooser(intent, "Share ${item.saveName}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+    }
+
+    private fun notifyUser(title: String, body: String, openDownloads: Boolean = false) {
+        val ctx = appContext ?: return
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        val intent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_DOWNLOADS, openDownloads)
+        }
+        val pi = PendingIntent.getActivity(
+            ctx,
+            if (openDownloads) 2 else 1,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notif = NotificationCompat.Builder(ctx, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_brand)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        nm.notify((title.hashCode() and 0x7fffffff), notif)
+    }
+}
+
+class DuplicateJobException(val existingJobId: String, message: String) : Exception(message)

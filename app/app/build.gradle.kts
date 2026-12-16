@@ -12,7 +12,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 1 } }
     defaultConfig {
         applicationId = "com.motionsalt.downscaler"
-        minSdk = 26 // Android 8.0: WebView multi-profile, notification channels, adaptive icons; see docs/DECISIONS.md
+        minSdk = 26 // Android 8.0: notification channels, adaptive icons, java.time WebView multi-profile, notification channels, adaptive icons java.util.Base64; see docs/DECISIONS.md
         targetSdk = 37
         versionCode = build
         versionName = "${System.getenv("MSD_VERSION_PREFIX") ?: "1.0"}.$build"
@@ -41,7 +41,6 @@ android {
 
 dependencies {
     implementation(project(":core"))
-    implementation(project(":colabhost"))
     implementation(platform("androidx.compose:compose-bom:2026.11.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")

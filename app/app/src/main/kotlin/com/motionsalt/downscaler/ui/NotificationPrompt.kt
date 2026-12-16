@@ -28,7 +28,7 @@ fun NotificationPrompt() {
     if (show) AlertDialog(
         onDismissRequest = ::close,
         title = { Text("Stay informed in the background") },
-        text = { Text("Notifications show progress and tell you when setup, a job or a download finishes or fails.") },
+        text = { Text("Notifications show progress and tell you when a job or a download finishes or fails.") },
         confirmButton = { TextButton({ close(); request.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Continue") } },
         dismissButton = { TextButton(::close) { Text("Not now") } },
     )

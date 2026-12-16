@@ -1,206 +1,323 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
 package com.motionsalt.downscaler.ui
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.motionsalt.core.AppInfo
-import com.motionsalt.core.GitHubConnectionStatus
-import com.motionsalt.core.GitHubRepoStatus
+import com.motionsalt.core.StoreSecretState
 import com.motionsalt.downscaler.BuildConfig
-import com.motionsalt.downscaler.data.GitHubDownloadManager
-import com.motionsalt.downscaler.data.Phase
-import com.motionsalt.downscaler.data.SessionRepository
+import com.motionsalt.downscaler.data.ActionsRepository
+import com.motionsalt.downscaler.data.ActionsUiState
+import com.motionsalt.downscaler.dl.Destinations
 import com.motionsalt.downscaler.ui.components.MsIcons
-import com.motionsalt.downscaler.ui.components.StatusPill
 import com.motionsalt.downscaler.ui.components.TonalCard
 import com.motionsalt.downscaler.ui.theme.Ms
-import com.motionsalt.downscaler.ui.theme.NavStyle
+import com.motionsalt.downscaler.ui.theme.MsMonoSmall
 import com.motionsalt.downscaler.ui.theme.ThemeChoice
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
+    state: ActionsUiState,
     themeChoice: ThemeChoice,
     onThemeChange: (ThemeChoice) -> Unit,
-    navStyle: NavStyle,
-    onNavStyleChange: (NavStyle) -> Unit,
+    dynamicColor: Boolean,
+    onDynamicColorChange: (Boolean) -> Unit,
 ) {
-    val session by SessionRepository.state.collectAsState()
-    val ghConn by GitHubDownloadManager.connection.collectAsState()
-    val ghBusy by GitHubDownloadManager.busy.collectAsState()
-    var patInput by remember { mutableStateOf("") }
-    var showToken by remember { mutableStateOf(false) }
-    var repoInput by remember(ghConn.repoName) { mutableStateOf(ghConn.repoName) }
+    val ctx = LocalContext.current
+    val conn = state.connection
+    var folderLabel by remember { mutableStateOf(Destinations.label(ctx)) }
+    var hasCustomFolder by remember { mutableStateOf(Destinations.tree(ctx) != null) }
+    var showReplaceDialog by remember { mutableStateOf(false) }
+    var showDisconnectDialog by remember { mutableStateOf(false) }
+    var showLogsDialog by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text("Settings", style = MaterialTheme.typography.headlineSmall)
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri != null) {
+            runCatching { Destinations.remember(ctx, uri) }
+            folderLabel = Destinations.label(ctx)
+            hasCustomFolder = Destinations.tree(ctx) != null
+        }
+    }
 
-        // Optional GitHub Integration
-        TonalCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("GitHub Integration (Optional)", style = MaterialTheme.typography.titleMedium)
-                val (badgeText, badgeBg, badgeFg) = when (ghConn.status) {
-                    GitHubConnectionStatus.Connected -> Triple("Connected", Ms.colors.successContainer, Ms.colors.onSuccessContainer)
-                    GitHubConnectionStatus.Verifying -> Triple("Verifying…", Ms.colors.warningContainer, Ms.colors.onWarningContainer)
-                    GitHubConnectionStatus.AuthError, GitHubConnectionStatus.PermissionError, GitHubConnectionStatus.Error ->
-                        Triple(ghConn.status.label, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
-                    GitHubConnectionStatus.Disconnected ->
-                        Triple("Disconnected", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                StatusPill(badgeText, MsIcons.Sync, badgeBg, badgeFg)
-            }
-            Text(
-                "Optional remote download backend using GitHub Actions. If not configured, Google Colab handles both downloading and video processing.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            OutlinedTextField(
-                value = patInput,
-                onValueChange = { patInput = it },
-                label = { Text(if (ghConn.isConnected) "New Personal Access Token (optional to re-verify)" else "GitHub Personal Access Token (PAT)") },
-                placeholder = { Text(if (ghConn.isConnected) "Stored encrypted in Android Keystore" else "github_pat_... or ghp_...") },
-                singleLine = true,
-                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    TextButton(onClick = { showToken = !showToken }) {
-                        Text(if (showToken) "Hide" else "Show")
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            OutlinedTextField(
-                value = repoInput,
-                onValueChange = { repoInput = it },
-                label = { Text("Designated private repository name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            if (ghConn.username != null || ghConn.repoFullName != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = MaterialTheme.shapes.small,
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        ghConn.username?.let { u ->
-                            val disp = ghConn.displayName?.let { " ($it)" }.orEmpty()
-                            Text("Account: @$u$disp", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        ghConn.repoFullName?.let { r ->
-                            val vis = if (ghConn.repoPrivate) "Private" else "Public"
-                            Text("Repository: $r ($vis)", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        Text(
-                            "Repository status: ${ghConn.repoStatus.label}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (ghConn.repoStatus == GitHubRepoStatus.PublicWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        ghConn.permissionsSummary?.let { p ->
-                            Text(p, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-
-            ghConn.errorMessage?.let { err ->
-                Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { GitHubDownloadManager.connectAndVerify(patInput, repoInput) },
-                    enabled = !ghBusy && (patInput.isNotBlank() || ghConn.isConnected),
-                ) {
-                    Text(if (ghBusy) "Verifying…" else if (ghConn.isConnected) "Re-verify & Sync" else "Connect & Verify")
-                }
-                if (ghConn.isConnected || ghConn.status != GitHubConnectionStatus.Disconnected) {
-                    OutlinedButton(
-                        onClick = {
-                            patInput = ""
-                            GitHubDownloadManager.disconnect()
+    if (showReplaceDialog) {
+        var newPat by remember { mutableStateOf("") }
+        var show by remember { mutableStateOf(false) }
+        var busy by remember { mutableStateOf(false) }
+        var err by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { if (!busy) showReplaceDialog = false },
+            title = { Text("Replace GitHub PAT") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Your existing token is kept until the new one passes verification.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = newPat,
+                        onValueChange = { newPat = it },
+                        singleLine = true,
+                        enabled = !busy,
+                        label = { Text("New PAT") },
+                        visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                        trailingIcon = {
+                            IconButton(onClick = { show = !show }) {
+                                Icon(if (show) MsIcons.VisibilityOff else MsIcons.Visibility, contentDescription = null)
+                            }
                         },
-                        enabled = !ghBusy,
+                    )
+                    if (!err.isNullOrBlank()) {
+                        Text(err!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !busy && newPat.isNotBlank(),
+                    onClick = {
+                        busy = true
+                        err = null
+                        ActionsRepository.replaceToken(newPat) { ok, msg ->
+                            busy = false
+                            if (ok) showReplaceDialog = false else err = msg
+                        }
+                    },
+                ) { Text(if (busy) "Verifying…" else "Verify & Save") }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { showReplaceDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showDisconnectDialog) {
+        AlertDialog(
+            onDismissRequest = { showDisconnectDialog = false },
+            title = { Text("Disconnect GitHub?") },
+            text = { Text("This wipes your encrypted PAT from Android Keystore on this device. Your private repo jobs and files remain untouched on GitHub.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDisconnectDialog = false
+                    ActionsRepository.disconnect()
+                }) { Text("Disconnect") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDisconnectDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showLogsDialog) {
+        val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
+        AlertDialog(
+            onDismissRequest = { showLogsDialog = false },
+            title = { Text("Activity log") },
+            text = {
+                if (state.logs.isEmpty()) {
+                    Text("No log entries yet.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(state.logs.asReversed()) { entry ->
+                            Text(
+                                "[${fmt.format(Date(entry.timestampMs))}] ${entry.level}: ${entry.message}",
+                                style = MsMonoSmall,
+                                color = if (entry.level == "ERROR") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLogsDialog = false }) { Text("Close") }
+            },
+            dismissButton = {
+                if (state.logs.isNotEmpty()) {
+                    TextButton(onClick = { ActionsRepository.clearLogs() }) { Text("Clear") }
+                }
+            },
+        )
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Text("Settings", style = MaterialTheme.typography.headlineMedium)
+        }
+
+        if (conn != null) {
+            item {
+                TonalCard {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(MsIcons.CloudDone, contentDescription = null, tint = Ms.colors.success)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Connected as @${conn.username}", style = MaterialTheme.typography.titleMedium)
+                            Text("Stored securely in Android Keystore (AES-256-GCM)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    InfoLine("Processor repo", conn.processorFullName)
+                    InfoLine("Workflow", if (conn.workflowActive) "msd-process.yml (active)" else "Inactive")
+                    InfoLine("Private storage", "${conn.storageFullName} (private)")
+                    InfoLine(
+                        "Runner secret",
+                        when (conn.storeSecretState) {
+                            StoreSecretState.Configured -> "MSD_STORE_TOKEN configured"
+                            StoreSecretState.Missing -> "MSD_STORE_TOKEN missing"
+                            StoreSecretState.Unknown -> "Managed by repo owner"
+                        },
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("Disconnect")
+                        OutlinedButton(onClick = { ActionsRepository.reverifySetup() }) {
+                            Icon(MsIcons.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Re-verify")
+                        }
+                        OutlinedButton(onClick = { showReplaceDialog = true }) {
+                            Icon(MsIcons.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Replace PAT")
+                        }
+                        TextButton(onClick = { showDisconnectDialog = true }) {
+                            Icon(MsIcons.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Disconnect")
+                        }
                     }
                 }
             }
-
-            Text(
-                "Security & limits: Token is encrypted with Android Keystore (AES-256-GCM) and never sent to Colab or written to logs. Fine-grained PAT scopes needed: Contents, Actions & Workflows (Read & Write), plus Administration (Read & Write) if creating the repo automatically. GitHub Free private repos provide 2,000 Actions min/mo and 500 MB artifact storage (live Colab streaming bypasses the artifact cap).",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
 
-        TonalCard {
-            Text("Appearance", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ThemeChoice.entries.forEach { ch ->
-                    FilterChip(
-                        selected = themeChoice == ch,
-                        onClick = { onThemeChange(ch) },
-                        label = { Text(ch.label) },
-                    )
-                }
-            }
-            Text("Navigation bar", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NavStyle.entries.forEach { st ->
-                    FilterChip(
-                        selected = navStyle == st,
-                        onClick = { onNavStyleChange(st) },
-                        label = { Text(st.label) },
-                    )
-                }
-            }
-        }
-
-        if (session.phase == Phase.Connected) {
+        item {
             TonalCard {
-                Text("Colab Session", style = MaterialTheme.typography.titleMedium)
+                Text("Downloads & storage", style = MaterialTheme.typography.titleMedium)
+                InfoLine("Output folder", folderLabel)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { SessionRepository.leaveSessionRunning() }) {
-                        Text("Detach App")
+                    OutlinedButton(onClick = { folderPicker.launch(null) }) {
+                        Icon(MsIcons.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Choose folder")
                     }
-                    Button(
-                        onClick = { SessionRepository.requestStopConfirmation() },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    ) {
-                        Text("Stop Colab")
+                    if (hasCustomFolder) {
+                        TextButton(onClick = {
+                            Destinations.clear(ctx)
+                            folderLabel = Destinations.label(ctx)
+                            hasCustomFolder = false
+                        }) { Text("Reset default") }
                     }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-download finished files", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Automatically fetch verified outputs as each file finishes while the app is open.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.autoDownloadFinished,
+                        onCheckedChange = { ActionsRepository.setAutoDownloadFinished(it) },
+                    )
                 }
             }
         }
 
-        TonalCard {
-            Text("About", style = MaterialTheme.typography.titleMedium)
-            Text(AppInfo.NAME, style = MaterialTheme.typography.bodyLarge)
-            Text("Version: ${AppInfo.versionLine(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)}", style = MaterialTheme.typography.bodyMedium)
-            Text(
-                "Note: Google Colab's FAQ disallows peer-to-peer/torrent traffic and public file hosting on managed runtimes. GitHub-hosted runners are restricted by GitHub Terms to project-related work and quota limits; torrent tasks remain disabled on GitHub Actions.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        item { PermissionsCard() }
+
+        item {
+            TonalCard {
+                Text("Appearance", style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemeChoice.entries.forEach { choice ->
+                        FilterChip(
+                            selected = themeChoice == choice,
+                            onClick = { onThemeChange(choice) },
+                            label = { Text(choice.label) },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Dynamic color (Android 12+)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Switch(checked = dynamicColor, onCheckedChange = onDynamicColorChange)
+                }
+            }
         }
+
+        item {
+            TonalCard {
+                Text("Diagnostics & about", style = MaterialTheme.typography.titleMedium)
+                InfoLine("Version", AppInfo.versionLine(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE))
+                InfoLine("Backend", "GitHub Actions (private releases)")
+                OutlinedButton(onClick = { showLogsDialog = true }) {
+                    Icon(MsIcons.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("View activity log (${state.logs.size})")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoLine(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodySmall)
     }
 }

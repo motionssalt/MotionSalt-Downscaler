@@ -1,7 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <exclude domain="sharedpref" path="msd_colab_accounts.xml" />
-    <exclude domain="root" path="app_webview" />
-    <exclude domain="database" path="webview.db" />
-    <exclude domain="database" path="webviewCookiesChromium.db" />
+    <exclude domain="sharedpref" path="msd_secure_creds.xml" />
 </full-backup-content>

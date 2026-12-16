@@ -196,7 +196,7 @@ fun PermissionsCard(modifier: androidx.compose.ui.Modifier = androidx.compose.ui
         ) {
             androidx.compose.material3.Text("Let MotionSalt keep working in the background", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
             PermRow("Notifications", "Progress, Pause and Cancel while the screen is off.", c.notifications, "Allow", c.askNotifications)
-            PermRow("Run in background", "Unrestricted battery use so downloads and the Colab session are not stopped.", c.battery, "Allow", c.askBattery)
+            PermRow("Run in background", "Unrestricted battery use so active downloads are not interrupted.", c.battery, "Allow", c.askBattery)
             PermRow("Videos (media access)", "Saves into Movies/MotionSalt Downscaler. Never asks for all-files access.", c.mediaAccess != MediaAccessStatus.Denied, "Allow", c.fixMediaAccess)
             androidx.compose.material3.Text(ctx.getString(oemTipRes()), style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
         }
@@ -241,7 +241,7 @@ fun FirstRunPermissions() {
     androidx.compose.material3.AlertDialog(
         onDismissRequest = {},
         title = { androidx.compose.material3.Text("Allow MotionSalt to work in the background") },
-        text = { androidx.compose.material3.Text("Three quick permissions: notifications (progress with Pause and Cancel), unrestricted battery use (so the Colab session and downloads keep going with the screen off), and video access (to save into Movies/MotionSalt Downscaler). It never asks for all-files access.") },
+        text = { androidx.compose.material3.Text("Three quick permissions: notifications (progress with Pause and Cancel), unrestricted battery use (so active downloads keep going with the screen off), and video access (to save into Movies/MotionSalt Downscaler). It never asks for all-files access.") },
         confirmButton = {
             androidx.compose.material3.TextButton(onClick = { prefs.edit().putBoolean("perm_prompted", true).apply(); show = false; step = 1 }) {
                 androidx.compose.material3.Text("Continue")
