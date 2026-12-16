@@ -123,3 +123,4 @@ GitHub push protection rejected my first backend commit: backend/tests/test_dlog
 - A PAT was supplied in the uploaded build prompt; used for MotionSalt-Downscaler only, per its stated scope.
 - Needed: add secret MSD_STORE_TOKEN (fine-grained PAT, Contents read/write on motionsalt-download-runner only).
 - Not done: Android app migration (PAT setup, dispatch, timeline, downloads), Colab removal, resume/checkpointing, byte-level progress, docs.
+- 2026-12-16 correction: a token was in the uploaded prompt file; pushing now. MSD_STORE_TOKEN secret and live msd-process run still unverified.
