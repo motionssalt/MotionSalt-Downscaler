@@ -1,0 +1,68 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 62 items
+
+tests/test_actions_pipeline.py ...........................               [ 43%]
+tests/test_media_and_subtitles.py ...                                    [ 48%]
+tests/test_release_flow.py ........F..                                   [ 66%]
+tests/test_storage.py .....................                              [100%]
+
+=================================== FAILURES ===================================
+_________________ test_sweeper_persists_backoff_and_generation _________________
+
+    def test_sweeper_persists_backoff_and_generation():
+        import base64
+        import sweeper as SW
+        files = {
+            "jobs/j1.json": json.dumps({"sources": ["https://example.com/a.mp4"]}).encode(),
+            "state/j1.json": json.dumps({"job_id": "j1", "version": 1, "status": "running", "handover_generation": 2, "lease_expiry": 10}).encode(),
+        }
+        shas = {k: f"sha-{i}" for i, k in enumerate(files)}
+        dispatches = []
+    
+        def fake_gh(args, inp=None):
+            if args[0] == "workflow":
+                dispatches.append(args); return ""
+            if args[0] == "api" and args[1] != "--method":
+                p = args[1]
+                if p.endswith("/contents/state"):
+                    return json.dumps([{"name": "j1.json", "path": "state/j1.json"}])
+                cp = p.split("/contents/", 1)[1]
+                if cp not in files: raise RuntimeError("404")
+                return json.dumps({"sha": shas[cp], "content": base64.b64encode(files[cp]).decode()})
+            if "--method" in args and "PUT" in args:
+                cp = [a for a in args if "/contents/" in a][0].split("/contents/", 1)[1]
+                body = json.loads(inp.decode())
+                files[cp] = base64.b64decode(body["content"])
+                shas[cp] = shas.get(cp, "s") + "x"
+                return "{}"
+            raise AssertionError(args)
+    
+        restarted1 = SW.sweep_once("o/store", "o/proc", gh_fn=fake_gh, now=1000.0)
+>       assert restarted1 == ["j1"]
+E       AssertionError: assert [] == ['j1']
+E         
+E         Right contains one more item: 'j1'
+E         
+E         Full diff: (-: missing in left side, +: extra in left side)
+E         + []
+E         - [
+E         -     'j1',
+E         - ]
+
+tests/test_release_flow.py:194: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_release_flow.py::test_sweeper_persists_backoff_and_generation - AssertionError: assert [] == ['j1']
+  
+  Right contains one more item: 'j1'
+  
+  Full diff: (-: missing in left side, +: extra in left side)
+  + []
+  - [
+  -     'j1',
+  - ]
+========================= 1 failed, 61 passed in 6.39s =========================
