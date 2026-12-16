@@ -375,7 +375,7 @@ class GitHubActionsBridge:
                         self.ctx.transfers.ingest_event(tid, snap)
                         wf_state = str(snap.get("workflow_state") or "")
                         with self.lock:
-                            if job_id in self._jobs:
+                            if job_id in self._jobs and not cancel_ev.is_set():
                                 self._jobs[job_id]["workflow_state"] = wf_state
                                 self._jobs[job_id]["current_operation"] = snap.get("current_operation")
                                 self._jobs[job_id]["error"] = snap.get("error")
@@ -432,10 +432,11 @@ class GitHubActionsBridge:
                             wf_st = "runner_initializing" if rstatus == "in_progress" else "waiting_for_runner"
                             op = "Runner allocated — initializing download environment." if wf_st == "runner_initializing" else "Waiting for GitHub runner."
                             with self.lock:
-                                if job_id in self._jobs:
+                                if job_id in self._jobs and not cancel_ev.is_set():
                                     self._jobs[job_id]["workflow_state"] = wf_st
                                     self._jobs[job_id]["current_operation"] = op
-                            self.ctx.transfers.ingest_event(tid, {"workflow_state": wf_st, "stage": wf_st, "current_operation": op})
+                if not cancel_ev.is_set():
+                    self.ctx.transfers.ingest_event(tid, {"workflow_state": wf_st, "stage": wf_st, "current_operation": op})
             except Exception as exc:
                 self.ctx.alog.warning(_scrub(f"GitHub bridge poll error for {job_id}: {exc}", pat))
 
