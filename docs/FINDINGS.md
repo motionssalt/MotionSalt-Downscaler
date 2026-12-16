@@ -69,3 +69,9 @@ GitHub push protection rejected my first backend commit: backend/tests/test_dlog
 
 ## 2026-12-16T10:55:00Z  Correction
 - Earlier statement that no new release existed was wrong: app-v1.0.21 (af66054) was published by CI. Remaining work is in docs/REMAINING.md.
+
+## 2026-12-16 Fix round: false "libtorrent is not installed ... Run Setup first" REPRODUCED
+- Where the string comes from: backend/msd/torrent.py `_require_libtorrent()` (the app only displays it). It tests a module global `lt` bound ONCE at import time.
+- Order in Colab: the notebook installs a hardcoded package list that does NOT include libtorrent (and does not read backend/requirements.txt, so the earlier FINDINGS note that the `av` pin reaches Colab via that file was WRONG), then imports the backend in the kernel process (`msd.colab.run` -> Context -> domain.attach -> torrent.py, so `lt = None`), and only later does Setup pip-install it and verify in a CHILD process. The running process never re-imports.
+- Evidence (fresh venv without libtorrent, real Setup, real pip, Python 3.12.3): `setup state: done caps libtorrent: 2.1.3.0` / `fresh import in SAME process works: 2.1.3.0` / `ERROR: libtorrent_missing libtorrent is not installed in this runtime. Run Setup first.`
+- Ruled out: different interpreter (backend runs inside the kernel, Setup used sys.executable), wrong module name, wheel incompatibility, kernel restart.
