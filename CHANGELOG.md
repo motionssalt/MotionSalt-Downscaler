@@ -2,6 +2,42 @@
 
 Status words: VERIFIED = executed in CI or locally with a result recorded here. IMPLEMENTED = code present, not executed end to end. NOT RUN = no test exists or it could not run. Nothing here was marked fixed on the strength of a code change alone.
 
+## 2026-12-16 — Optional GitHub Actions Download Backend, Individual/ZIP File Downloads & Real-Time Progress Broadcasting
+
+### New GitHub settings & PAT security
+- Added an optional **GitHub Integration** section in Settings (`SettingsScreen.kt`): PAT input with show/hide toggle, Connect & Verify button, connection status badge, configurable repository name (default `motionssalt-downloads`), repository status, and Disconnect button.
+- Optional by design: users without a PAT continue using Google Colab for both downloading and processing.
+- PAT storage uses Android Keystore-backed AES-256-GCM encryption (`SecureCredentialStore.kt`) and wipes credentials on Disconnect.
+- PAT values are never hardcoded, never logged, never forwarded to Colab, masked in error messages (`Redaction.redactSecrets`), and stripped via `followRedirects=false` before fetching signed artifact SAS URLs.
+- **Required PAT permissions**: fine-grained PAT with **Contents (Read & Write)**, **Actions (Read & Write)**, **Workflows (Read & Write)**, and **Administration (Read & Write)** for automatic repo creation/configuration (or classic `repo` + `workflow`).
+
+### Repository creation & workflow architecture
+- `GitHubClient.connectAndPrepareRepo()` validates the token, retrieves the authenticated user, checks for an existing repository (no duplicates), creates a **private** repository automatically if missing, enables Actions with `default_workflow_permissions: write`, and idempotently syncs `.github/scripts/msd_gh_downloader.py` and `.github/workflows/msd-remote-download.yml`.
+- **Download backend selector** in New Job lets users choose Google Colab or GitHub Actions (selectable only when connected). Remembers the last choice and never silently switches backends when GitHub is disconnected.
+
+### Transfer mechanism & Colab producer-consumer integration
+- Large video files are **never committed to Git**.
+- Primary path: **direct chunked streaming transfer** from the GitHub Actions runner to Colab (`/api/v1/transfers/*`) using a short-lived scoped transfer token masked with `::add-mask::`.
+- Fallback path: **ephemeral GitHub Actions artifact** (`retention-days: 1`), enforcing a 450 MB budget below GitHub's 500 MB free private-repo artifact quota and providing cleanup APIs once Colab confirms transfer.
+- Colab remains responsible for video downscaling, encoding, AI speech-to-text, subtitle embedding, and SRT output. Each completed file is verified (SHA-256 + byte count) and queued for Colab processing immediately without waiting for other downloads to finish.
+- Fixed a bug in `github-runner/msd_gh_downloader.py` where `transfer_worker()` used the temp prefix `path.name` (`00_clip.mp4`) instead of `Path(rel_path).name` (`clip.mp4`) for progress events and artifact staging; added collision-safe artifact renaming, Content-Length integrity checks, and transient HTTP retry (429/502/503/504 and `RequestException`).
+
+### Individual & ZIP download modes
+- Added file selection mode (`OutputSelection.kt`, `DownloadsScreen.kt`, `PackagingSection.kt`): Select All, Clear Selection, individual checkboxes, selected count, total selected size, **Download Individually** (single or multi-select saved directly to the dedicated output folder preserving original filenames), and **Download as ZIP** (full archive or selected-only archive preserving folder structure).
+
+### Real-time structured progress broadcasting & unified live UI
+- `msd_gh_downloader.py` emits structured progress events (`job_id`, `event_id`, `timestamp`, `stage`, `operation`, `filename`, `progress_pct`, `downloaded_bytes`, `total_bytes`, `download_speed_bps`, `transfer_speed_bps`, `eta_s`, `status`, `error`) covering initialization, source inspection, downloading, integrity verification, Colab transfer, retries, cancellation, failure, and completion.
+- Progress is broadcast via two low-overhead channels: live push to Colab (`/api/v1/transfers/{id}/events`) and compact JSON updates on orphan branch `msd-state/{job_id}` polled with HTTP `If-None-Match` ETags (minimizing GitHub API rate-limit consumption). No scraping of raw console logs.
+- `DownloadsScreen.kt` shows separate **Download**, **Transfer**, and **Colab Processing** status and progress bars per file, honest indeterminate bars when totals are unknown or initializing, DL/Xfer speeds, ETA, Completed/Active/Pending counts, and a clean timestamped Activity Timeline.
+
+### Performance benchmarks & remaining limitations
+- Added `scripts/benchmark_backends.py` to record initialization, download, transfer, and total durations for identical synthetic files across direct streaming vs GitHub-style producer-consumer workflows. No claim is made that GitHub Actions is faster in real-world usage without comparable live measurements on real sources and Colab.
+- **Limitations**: GitHub Free private repos cap artifact storage at 500 MB (use direct Colab streaming for larger files). GitHub-hosted runner Acceptable Use Terms restrict non-project media workloads (see `docs/PLATFORM_EVALUATION.md`). Live phone UI checks, real PAT end-to-end run, and real Colab T4 benchmarks remain **NOT RUN** in CI.
+
+### Verification notes (2026-12-16)
+- Fixed `GitHubSecurityAndStoreTest.kt` to match current `OutputSelectionState`, `BackendAvailability`, and `Redaction.redactSecrets` APIs.
+- Fixed `msd_gh_downloader.py` filename bug causing `test_artifact_fallback_and_quota_enforcement` failure; added Content-Length truncation integrity test and structured event field assertions in `backend/tests/test_github_backend.py`.
+
 ## 2026-12-16 audit round
 
 ### 1. Download performance

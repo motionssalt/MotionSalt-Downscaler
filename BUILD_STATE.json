@@ -95,7 +95,8 @@
     "Audit round: kept Colab as backend; GitHub-hosted runners only for build/test/probes because their terms limit use to the repo's own software project (docs/PLATFORM_EVALUATION.md).",
     "Selection logic moved to core/RangeSelection.kt so it is JVM-testable.",
     "GPU NVENC encode default enabled when verified usable; CPU libx264 fallback on runtime error or CPU runtime.",
-    "DependencyManager tracks per-session package state and verifies imports inside the running backend interpreter."
+    "DependencyManager tracks per-session package state and verifies imports inside the running backend interpreter.",
+    "Optional GitHub Actions download backend uses direct Colab streaming first with 1-day 450MB-budgeted ephemeral artifact fallback and ETag-polled msd-state/<job_id> structured progress broadcasting; never commits media to Git."
   ],
   "known_issues": [
     "Colab FAQ disallows torrents and file hosting/media serving on managed runtimes; see docs/FINDINGS.md",
@@ -114,6 +115,6 @@
       "ANDROID_KEY_PASSWORD"
     ]
   },
-  "last_updated": "2026-12-16T12:00:00Z",
-  "last_session_note": "Fixed ISSUE-5 (2-minute tunnel hang on blocked QUIC / reach=60s timeout) in 293bc6b; backend-tests run 49790785306 green (235 passed, 1 GPU test NOT RUN). No new APK needed (Colab pulls backend from main); latest APK remains app-v1.0.24."
+  "last_updated": "2026-12-16T12:48:00Z",
+  "last_session_note": "Fixed CI failures on 82286f6 (GitHubSecurityAndStoreTest API mismatch and msd_gh_downloader.py 00_ filename bug), added transient retry + Content-Length integrity check, upgraded DownloadsScreen live per-file progress bars/indeterminate states, expanded backend tests, and updated CHANGELOG.md & FINDINGS.md."
 }

@@ -101,3 +101,13 @@ GitHub push protection rejected my first backend commit: backend/tests/test_dlog
 - `android-build-release` (run `49785796499` on `03f8943`): **passed**, JVM `:core` tests (including `RuntimeStatusTest` against real backend JSON vectors in `backend/tests/vectors/runtime_state/`) passed, signed release `app-v1.0.24` published.
 - `android-instrumented` (run `49785796577` on `03f8943`): **passed** (10/10 emulator tests).
 - Real Colab T4 hardware encode & real phone verification: **NOT RUN** (sandbox and GitHub runners have no GPU or Colab).
+
+## 2026-12-16T12:48:00Z  GitHub Actions backend & real-time progress broadcasting fixes
+- Diagnosed CI failures on `82286f6`:
+  - `android-build-release` (run `49797028253`): `:app:compileDebugUnitTestKotlin` failed in `GitHubSecurityAndStoreTest.kt` due to stale helper calls (`selectAll(list)`, `selectedEntries(list)`, `blocked.effective`, `blocked.canSubmit`, `Redaction.scrub`). Updated to match current `OutputSelectionState`, `BackendAvailability`, and `Redaction.redactSecrets` APIs.
+  - `backend-tests` (run `49797028150`): `test_artifact_fallback_and_quota_enforcement` failed with `FileNotFoundError: .../out_ok/artifacts/clip.mp4`. Root cause: `github-runner/msd_gh_downloader.py` line 629 set `fname = path.name` (temp prefix `00_clip.mp4`) instead of `Path(rel_path).name` (`clip.mp4`), leaking `00_` into both artifact paths and progress events.
+- Fixes applied:
+  - `github-runner/msd_gh_downloader.py` (mirrored identically to `app/app/src/main/assets/github/msd_gh_downloader.py`): fixed `fname` resolution in `transfer_worker()`, added collision-safe naming in `artifact_dir`, enforced `Content-Length` byte-count integrity check, and added bounded transient HTTP retry with `status="retrying"` telemetry events.
+  - `app/app/src/main/kotlin/com/motionsalt/downscaler/ui/DownloadsScreen.kt`: added indeterminate bars when overall or per-file totals are unknown / runner initializing, avoided showing misleading `0% overall`, added separate Download and Transfer progress bars per file, and expanded timeline preview to 20 events.
+  - `backend/tests/test_github_backend.py`: asserted clean artifact/file names, structured event schema keys, and added `test_truncated_download_fails_integrity_check`.
+  - `CHANGELOG.md`: documented GitHub settings, PAT permissions, repo setup, workflow/transfer architecture, individual/ZIP modes, security, live progress broadcasting, benchmark harness, and limitations.

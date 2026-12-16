@@ -627,7 +627,7 @@ def run_job(
                 idx, path, rel_path, sha256_hex, size_bytes = item
                 if xfer_t0 is None:
                     xfer_t0 = time.monotonic()
-                fname = path.name
+                fname = _safe_filename(Path(rel_path).name, path.name)
                 if direct_enabled:
                     bc.update_file(idx, transfer_status="preparing", transfer_pct=0.0)
                     bc.emit(
@@ -709,6 +709,16 @@ def run_job(
                     continue
                 artifact_dir.mkdir(parents=True, exist_ok=True)
                 dest = artifact_dir / fname
+                if dest.exists():
+                    stem = Path(fname).stem
+                    suf = Path(fname).suffix
+                    n = 2
+                    while (artifact_dir / f"{stem}_{n}{suf}").exists():
+                        n += 1
+                    fname = f"{stem}_{n}{suf}"
+                    dest = artifact_dir / fname
+                    rel_path = fname
+                    bc.update_file(idx, filename=fname, rel_path=rel_path)
                 shutil.move(str(path), str(dest))
                 artifact_used_bytes[0] += size_bytes
                 bc.update_file(
@@ -752,7 +762,39 @@ def run_job(
             file_t0 = time.monotonic()
             last_emit_pct = -10.0
             try:
-                resp = _open_download_stream(requests.Session(), url)
+                max_attempts = 3
+                resp = None
+                for attempt in range(1, max_attempts + 1):
+                    check_cancel()
+                    try:
+                        cand = _open_download_stream(requests.Session(), url)
+                        if cand.status_code in (429, 502, 503, 504) and attempt < max_attempts:
+                            code = cand.status_code
+                            cand.close()
+                            bc.emit(
+                                workflow_state="downloading",
+                                stage="downloading",
+                                operation=f"Transient HTTP {code} for {fname}; retrying ({attempt}/{max_attempts - 1}).",
+                                filename=fname,
+                                status="retrying",
+                            )
+                            time.sleep(0.5 * attempt)
+                            continue
+                        resp = cand
+                        break
+                    except requests.RequestException as req_exc:
+                        if attempt >= max_attempts:
+                            raise
+                        bc.emit(
+                            workflow_state="downloading",
+                            stage="downloading",
+                            operation=f"Temporary error downloading {fname}; retrying ({attempt}/{max_attempts - 1}).",
+                            filename=fname,
+                            status="retrying",
+                            error=str(req_exc),
+                        )
+                        time.sleep(0.5 * attempt)
+                assert resp is not None
                 try:
                     if resp.status_code >= 400:
                         raise RuntimeError(f"HTTP {resp.status_code} while downloading {fname}")
@@ -822,6 +864,8 @@ def run_job(
                     sha256_hex = h.hexdigest().lower()
                     if done <= 0:
                         raise RuntimeError(f"Downloaded file {fname} is empty.")
+                    if total and done != total:
+                        raise RuntimeError(f"Integrity check failed for {fname}: expected {total} bytes, got {done} bytes.")
                     avg_spd = done / max(0.05, time.monotonic() - file_t0)
                     bc.update_file(
                         idx,

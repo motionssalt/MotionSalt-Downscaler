@@ -66,8 +66,8 @@ class GitHubSecurityAndStoreTest {
 
         val f1 = OutputFileEntry("Season 1/ep1.mkv", "ep1.mkv", 1024L, sha256 = "a".repeat(64))
         val f2 = OutputFileEntry("Season 1/ep2.mkv", "ep2.mkv", 2048L, sha256 = "b".repeat(64))
-        val sel = OutputSelectionState().selectAll(listOf(f1, f2)).toggle("Season 1/ep2.mkv")
-        val count = Packaging.enqueueSelectedFiles(ctx, "job_x", sel.selectedEntries(listOf(f1, f2)))
+        val sel = OutputSelectionState().withFiles(listOf(f1, f2)).selectAll().toggle("Season 1/ep2.mkv")
+        val count = Packaging.enqueueSelectedFiles(ctx, "job_x", sel.selectedFiles)
         assertEquals(1, count)
         val recs = Downloads.store(ctx).all()
         assertEquals(1, recs.size)
@@ -86,19 +86,21 @@ class GitHubSecurityAndStoreTest {
         assertEquals(DownloadBackend.GitHubActions, AppPrefs(ctx).downloadBackend)
 
         val blocked = resolveBackendAvailability(DownloadBackend.GitHubActions, githubConnected = false)
-        assertEquals(DownloadBackend.GitHubActions, blocked.effective)
-        assertFalse(blocked.canSubmit)
-        assertNotNull(blocked.blockerMessage)
+        assertEquals(DownloadBackend.GitHubActions, blocked.preferred)
+        assertNull(blocked.readyBackend)
+        assertTrue(blocked.requiresExplicitSwitch)
+        assertFalse(blocked.githubSelectable)
+        assertNotNull(blocked.message)
 
         val fallbackColab = resolveBackendAvailability(DownloadBackend.Colab, githubConnected = false)
-        assertEquals(DownloadBackend.Colab, fallbackColab.effective)
-        assertTrue(fallbackColab.canSubmit)
+        assertEquals(DownloadBackend.Colab, fallbackColab.readyBackend)
+        assertFalse(fallbackColab.requiresExplicitSwitch)
     }
 
     @Test
     fun `redaction scrubs PAT from error strings`() {
         val fake = "github_pat_FAKE_LEAK_GUARD_1234567890"
-        val cleaned = Redaction.scrub("Authorization failed using $fake on repo", listOf(fake))
+        val cleaned = Redaction.redactSecrets("Authorization failed using $fake on repo", listOf(fake))
         assertFalse(cleaned.contains("FAKE_LEAK_GUARD"))
     }
 }

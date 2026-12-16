@@ -352,6 +352,12 @@ def test_artifact_fallback_and_quota_enforcement(tmp_path):
             enable_git_state=False,
         )
         assert ok["workflow_state"] == "download_completed"
+        assert ok["files"][0]["filename"] == "clip.mp4"
+        assert ok["artifacts"][0]["filename"] == "clip.mp4"
+        assert len(ok["timeline"]) >= 4
+        for ev in ok["timeline"]:
+            for key in ("job_id", "event_id", "timestamp", "stage", "operation", "status"):
+                assert key in ev and ev[key]
         art_zip = tmp_path / "artifact.zip"
         with zipfile.ZipFile(art_zip, "w") as zf:
             zf.write(tmp_path / "out_ok" / "artifacts" / "clip.mp4", "clip.mp4")
@@ -414,3 +420,37 @@ def test_benchmark_harness_produces_valid_timings():
     assert b["workflow_state"] == "transfer_completed"
     assert a["total_duration_s"] > 0
     assert b["total_duration_s"] > 0
+
+
+def test_truncated_download_fails_integrity_check(tmp_path):
+    class TruncSrv(BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "1024")
+            self.end_headers()
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "1024")
+            self.end_headers()
+            self.wfile.write(b"x" * 100)
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), TruncSrv)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        res = gh_dl.run_job(
+            job_id="gh_trunc",
+            urls=[f"http://127.0.0.1:{srv.server_port}/short.mp4"],
+            out_dir=tmp_path / "out_trunc",
+            transfer_mode="artifact",
+            enable_git_state=False,
+        )
+        assert res["workflow_state"] == "failed"
+        err = res.get("error") or ""
+        assert "Integrity check failed" in err or "IncompleteRead" in err or "1024" in err, err
+    finally:
+        srv.shutdown()
+        srv.server_close()

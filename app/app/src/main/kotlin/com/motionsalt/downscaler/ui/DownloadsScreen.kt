@@ -332,14 +332,24 @@ private fun RemoteGitHubJobCard(
         Text("Handled by: $activeService · Stage: ${job.stage.replace('_', ' ')}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         Text(job.currentOperation, style = MaterialTheme.typography.bodyMedium)
 
+        val overallKnown = job.totalBytes > 0L || job.completedCount > 0 ||
+            job.workflowState == RemoteWorkflowState.DownloadCompleted ||
+            job.workflowState == RemoteWorkflowState.TransferCompleted
         if (job.active) {
-            LinearProgressIndicator(
-                progress = { (job.overallPct / 100.0).toFloat().coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (!overallKnown ||
+                job.workflowState == RemoteWorkflowState.WaitingForRunner ||
+                job.workflowState == RemoteWorkflowState.RunnerInitializing
+            ) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            } else {
+                LinearProgressIndicator(
+                    progress = { (job.overallPct / 100.0).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
         val summaryFacts = listOfNotNull(
-            "${job.overallPct.toInt()}% overall",
+            if (overallKnown) "${job.overallPct.toInt()}% overall" else null,
             if (job.totalBytes > 0) "${DlNotifications.bytes(job.downloadedBytes)} / ${DlNotifications.bytes(job.totalBytes)}" else if (job.downloadedBytes > 0) DlNotifications.bytes(job.downloadedBytes) else null,
             DlNotifications.speed(job.downloadSpeedBps ?: 0.0)?.let { "DL $it" },
             DlNotifications.speed(job.transferSpeedBps ?: 0.0)?.let { "Xfer $it" },
@@ -385,15 +395,40 @@ private fun RemoteGitHubJobCard(
                                 Text("File ${idx + 1}: ${f.filename}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                 f.totalBytes?.let { Text(DlNotifications.bytes(it), style = MaterialTheme.typography.labelSmall) }
                             }
+                            val dlKnown = f.totalBytes != null || f.downloadStatus == "completed"
+                            val dlPctLabel = if (dlKnown) "${f.downloadPct.toInt()}%" else DlNotifications.bytes(f.downloadedBytes)
+                            val dlEtaLabel = DlNotifications.eta(f.downloadEtaS)?.let { " · ETA $it" }.orEmpty()
                             Text(
-                                "Source: GitHub Actions · DL: ${f.downloadStatus} (${f.downloadPct.toInt()}%${DlNotifications.speed(f.downloadSpeedBps ?: 0.0)?.let { " · $it" }.orEmpty()})",
+                                "GitHub DL: ${f.downloadStatus} ($dlPctLabel${DlNotifications.speed(f.downloadSpeedBps ?: 0.0)?.let { " · $it" }.orEmpty()}$dlEtaLabel)",
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            if (f.downloadStatus == "downloading" && !dlKnown) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            } else if (f.downloadStatus == "downloading" || f.downloadStatus == "completed") {
+                                LinearProgressIndicator(
+                                    progress = { (f.downloadPct / 100.0).toFloat().coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            val xferPctLabel = if (f.transferStatus == "transferring" || f.transferStatus == "completed" || f.transferStatus == "artifact_ready") {
+                                "${f.transferPct.toInt()}%"
+                            } else {
+                                f.transferStatus.replace('_', ' ')
+                            }
+                            val xferEtaLabel = DlNotifications.eta(f.transferEtaS)?.let { " · ETA $it" }.orEmpty()
                             Text(
-                                "Verify: ${f.verificationStatus} · Transfer: ${f.transferStatus} (${f.transferPct.toInt()}%${DlNotifications.speed(f.transferSpeedBps ?: 0.0)?.let { " · $it" }.orEmpty()}) · Colab: $procLabel",
+                                "Verify: ${f.verificationStatus} · Transfer: $xferPctLabel${DlNotifications.speed(f.transferSpeedBps ?: 0.0)?.let { " · $it" }.orEmpty()}$xferEtaLabel · Colab: $procLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (f.transferStatus == "preparing") {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            } else if (f.transferStatus == "transferring" || f.transferStatus == "completed" || f.transferStatus == "artifact_ready") {
+                                LinearProgressIndicator(
+                                    progress = { (f.transferPct / 100.0).toFloat().coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                             f.error?.let { ferr ->
                                 Text(ferr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             }
@@ -427,7 +462,7 @@ private fun RemoteGitHubJobCard(
             if (showTimeline) {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shape = MaterialTheme.shapes.small) {
                     Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        job.timeline.takeLast(12).forEach { ev ->
+                        job.timeline.takeLast(20).forEach { ev ->
                             Text(ev.timelineLine(), style = MaterialTheme.typography.bodySmall)
                         }
                     }
