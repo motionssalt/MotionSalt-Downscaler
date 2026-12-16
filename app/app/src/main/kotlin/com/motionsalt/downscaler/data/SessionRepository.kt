@@ -7,6 +7,9 @@ import com.motionsalt.core.AlertInput
 import com.motionsalt.core.AlertPlanner
 import com.motionsalt.core.ConnectionHealthMonitor
 import com.motionsalt.core.DiagnosticsReport
+import com.motionsalt.core.DownloadSnapshot
+import com.motionsalt.core.InputBatch
+import com.motionsalt.core.TorrentItem
 import com.motionsalt.core.Health
 import com.motionsalt.core.Job
 import com.motionsalt.core.LinkState
@@ -48,6 +51,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 
 enum class Phase { None, Connecting, Connected, Disconnected, Ended }
@@ -60,6 +64,11 @@ data class SessionState(
     val health: Health? = null,
     val setup: SetupStatus? = null,
     val jobs: List<Job>? = null,
+    val torrents: List<TorrentItem> = emptyList(),
+    val batches: List<InputBatch> = emptyList(),
+    val selectedBatchId: String? = null,
+    val inputBusy: Boolean = false,
+    val inputError: String? = null,
     val activityEntries: List<ActivityEntry> = emptyList(),
     val activityRev: Long = 0L,
     val latestLine: String? = null,
@@ -93,6 +102,7 @@ data class SessionState(
         latestLine = latestLine,
         secondsSinceUpdate = if (lastOkMs == 0L) 0L else ((nowMs - lastOkMs) / 1000L).coerceAtLeast(0L),
         finishedJobId = finishedJobId,
+        activeDownload = DownloadSnapshot(torrents, batches).activeNotification(),
     )
 }
 
@@ -281,6 +291,9 @@ object SessionRepository {
                 val actRev = actRaw?.optLong("rev", _state.value.activityRev) ?: _state.value.activityRev
                 val actLatest = actRaw?.optString("latest_line")?.takeIf { it.isNotBlank() }
 
+                val dlRaw = runCatching { Api.call(currentPair, "/inputs/downloads") }.getOrNull()
+                val dlSnap = dlRaw?.let { DownloadSnapshot.parse(it) }
+
                 val jobsRaw = runCatching { Api.call(currentPair, "/jobs") }.getOrNull()
                 val jobs = jobsRaw?.optJSONArray("jobs")?.let { arr ->
                     (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> Job.parse(o) } }
@@ -294,6 +307,9 @@ object SessionRepository {
                         health = h,
                         setup = setup ?: s.setup,
                         jobs = jobs ?: s.jobs,
+                        torrents = dlSnap?.torrents ?: s.torrents,
+                        batches = dlSnap?.batches ?: s.batches,
+                        selectedBatchId = s.selectedBatchId ?: dlSnap?.batches?.firstOrNull { it.state == "ready" }?.id,
                         activityEntries = mergedActivity,
                         activityRev = actRev,
                         latestLine = actLatest ?: s.latestLine,
@@ -485,5 +501,158 @@ object SessionRepository {
                 updatedAtMs = System.currentTimeMillis(),
             ),
         )
+    }
+
+    fun clearInputError() {
+        _state.update { it.copy(inputError = null) }
+    }
+
+    fun selectActiveBatch(batchId: String?) {
+        _state.update { it.copy(selectedBatchId = batchId) }
+    }
+
+    fun submitLinks(urls: List<String>, connections: Int = prefs.downloadConnections) {
+        val pair = _state.value.pairing ?: return
+        scope.launch {
+            _state.update { it.copy(inputBusy = true, inputError = null) }
+            try {
+                val arr = JSONArray()
+                urls.forEach { arr.put(it) }
+                val res = Api.call(pair, "/inputs/links", "POST", JSONObject().put("urls", arr).put("connections", connections))
+                val b = InputBatch.parse(res)
+                _state.update { it.copy(inputBusy = false, selectedBatchId = b.id) }
+                kick()
+            } catch (e: Exception) {
+                _state.update { it.copy(inputBusy = false, inputError = e.message ?: "Failed to queue links") }
+            }
+        }
+    }
+
+    fun submitMagnet(uri: String, metadataTimeoutS: Double = 60.0) {
+        val pair = _state.value.pairing ?: return
+        scope.launch {
+            _state.update { it.copy(inputBusy = true, inputError = null) }
+            try {
+                Api.call(
+                    pair,
+                    "/inputs/torrent/magnet",
+                    "POST",
+                    JSONObject()
+                        .put("uri", uri)
+                        .put("torrent_ack", prefs.torrentRiskAccepted)
+                        .put("metadata_timeout_s", metadataTimeoutS),
+                )
+                _state.update { it.copy(inputBusy = false) }
+                kick()
+            } catch (e: Exception) {
+                _state.update { it.copy(inputBusy = false, inputError = e.message ?: "Failed to add magnet") }
+            }
+        }
+    }
+
+    fun uploadTorrent(filename: String, bytes: ByteArray, metadataTimeoutS: Double = 60.0) {
+        val pair = _state.value.pairing ?: return
+        scope.launch {
+            _state.update { it.copy(inputBusy = true, inputError = null) }
+            try {
+                Api.uploadMultipart(
+                    pair = pair,
+                    path = "/inputs/torrent/upload",
+                    fileField = "file",
+                    filename = filename,
+                    bytes = bytes,
+                    fields = mapOf(
+                        "torrent_ack" to prefs.torrentRiskAccepted.toString(),
+                        "metadata_timeout_s" to metadataTimeoutS.toString(),
+                    ),
+                )
+                _state.update { it.copy(inputBusy = false) }
+                kick()
+            } catch (e: Exception) {
+                _state.update { it.copy(inputBusy = false, inputError = e.message ?: "Failed to upload torrent") }
+            }
+        }
+    }
+
+    fun retryTorrentMetadata(tid: String) {
+        val pair = _state.value.pairing ?: return
+        scope.launch {
+            runCatching { Api.call(pair, "/inputs/torrent/$tid/retry_metadata", "POST") }
+                .onFailure { e -> _state.update { it.copy(inputError = e.message) } }
+            kick()
+        }
+    }
+
+    fun selectTorrentFiles(tid: String, fileIndices: List<Int>) {
+        val pair = _state.value.pairing ?: return
+        scope.launch {
+            _state.update { it.copy(inputBusy = true, inputError = null) }
+            try {
+                val arr = JSONArray()
+                fileIndices.forEach { arr.put(it) }
+                Api.call(pair, "/inputs/torrent/$tid/select", "POST", JSONObject().put("file_indices", arr))
+                _state.update { it.copy(inputBusy = false) }
+                kick()
+            } catch (e: Exception) {
+                _state.update { it.copy(inputBusy = false, inputError = e.message ?: "Failed to start torrent download") }
+            }
+        }
+    }
+
+    fun pauseTorrent(tid: String) {
+        val pair = _state.value.pairing ?: return
+        scope.launch { runCatching { Api.call(pair, "/inputs/torrent/$tid/pause", "POST") }; kick() }
+    }
+
+    fun resumeTorrent(tid: String) {
+        val pair = _state.value.pairing ?: return
+        scope.launch { runCatching { Api.call(pair, "/inputs/torrent/$tid/resume", "POST") }; kick() }
+    }
+
+    fun cancelTorrent(tid: String) {
+        val pair = _state.value.pairing ?: return
+        scope.launch { runCatching { Api.call(pair, "/inputs/torrent/$tid/cancel", "POST") }; kick() }
+    }
+
+    fun importTorrentToBatch(tid: String, onReady: ((String) -> Unit)? = null) {
+        val pair = _state.value.pairing ?: return
+        scope.launch {
+            _state.update { it.copy(inputBusy = true, inputError = null) }
+            try {
+                val b = InputBatch.parse(Api.call(pair, "/inputs/torrent/$tid/import", "POST"))
+                _state.update { it.copy(inputBusy = false, selectedBatchId = b.id) }
+                kick()
+                onReady?.invoke(b.id)
+            } catch (e: Exception) {
+                _state.update { it.copy(inputBusy = false, inputError = e.message ?: "Import failed") }
+            }
+        }
+    }
+
+    fun cancelBatch(bid: String) {
+        val pair = _state.value.pairing ?: return
+        scope.launch { runCatching { Api.call(pair, "/inputs/batches/$bid/cancel", "POST") }; kick() }
+    }
+
+    fun selectBatchItems(bid: String, selectedIds: List<String>? = null, selectAll: Boolean? = null) {
+        val pair = _state.value.pairing ?: return
+        scope.launch {
+            try {
+                val body = JSONObject()
+                if (selectAll != null) {
+                    body.put("select_all", selectAll)
+                } else if (selectedIds != null) {
+                    val arr = JSONArray()
+                    selectedIds.forEach { arr.put(it) }
+                    body.put("selected_ids", arr)
+                }
+                val updated = InputBatch.parse(Api.call(pair, "/inputs/batches/$bid/select", "POST", body))
+                _state.update { s ->
+                    s.copy(batches = s.batches.map { if (it.id == bid) updated else it })
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(inputError = e.message ?: "Selection update failed") }
+            }
+        }
     }
 }

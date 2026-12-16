@@ -3,7 +3,7 @@
   "repo": "motionssalt/MotionSalt-Downscaler",
   "goal": "Native Android app + Colab backend that fetches videos (HTTP, Google Drive, torrent/magnet), downscales them keeping all audio/subtitle tracks, and returns results to the phone.",
   "status": "in_progress",
-  "current_phase": "Q2",
+  "current_phase": "Q3-Q4",
   "queue": [
     {
       "id": "Q1",
@@ -14,20 +14,20 @@
     {
       "id": "Q2",
       "title": "Connect and background session",
-      "status": "in_progress",
-      "notes": "Embedded Colab, multi-account profiles, tunnel, FFmpeg/FFprobe/libtorrent/faster-whisper setup checks, notifications, reconnect & state survival tests."
+      "status": "done",
+      "notes": "Verified: backend CI run 49712281123 & signed Android release CI run 49714271467 passed cleanly."
     },
     {
       "id": "Q3",
       "title": "Input: HTTP(S), Google Drive, torrent/magnet + download logger",
-      "status": "pending",
-      "notes": ""
+      "status": "in_progress",
+      "notes": "Backend implemented + 183 tests passing; Android UI + Download Activity + Inspect & Select added."
     },
     {
       "id": "Q4",
       "title": "Inspect and select",
-      "status": "pending",
-      "notes": ""
+      "status": "in_progress",
+      "notes": "Backend implemented + 183 tests passing; Android UI + Download Activity + Inspect & Select added."
     },
     {
       "id": "Q5",
@@ -67,10 +67,10 @@
     }
   ],
   "completed": [
-    "Q1"
+    "Q1",
+    "Q2"
   ],
   "next_steps": [
-    "Q2",
     "Q3",
     "Q4",
     "Q5",
@@ -103,6 +103,6 @@
       "ANDROID_KEY_PASSWORD"
     ]
   },
-  "last_updated": "2026-12-16T03:40:17Z",
-  "last_session_note": "Q1 complete (app-v1.0.1 signed release verified, MSU->MSD prefix/env fixes, full prompt synced); starting Q2."
+  "last_updated": "2026-12-16T04:01:54Z",
+  "last_session_note": "Q2 complete & green on CI; Q3+Q4 backend + Android Download Activity & Inspect/Select pushed for CI verification."
 }

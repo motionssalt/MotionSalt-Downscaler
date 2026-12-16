@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -47,6 +48,36 @@ object Api {
             else -> null
         }
         val req = request(pair, path).method(method, reqBody).build()
+        try {
+            http.newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                val obj = runCatching { JSONObject(raw) }.getOrNull()
+                if (!res.isSuccessful) {
+                    val err = obj?.optJSONObject("error")
+                    val code = err?.optString("code").orEmpty().ifBlank { "http_${res.code}" }
+                    val msg = err?.optString("message").orEmpty().ifBlank { "HTTP ${res.code}" }
+                    throw ApiFailure(res.code, code, msg)
+                }
+                obj ?: JSONObject()
+            }
+        } catch (e: IOException) {
+            throw ApiFailure(null, "network_error", e.message ?: "Network error")
+        }
+    }
+
+    suspend fun uploadMultipart(
+        pair: Pairing,
+        path: String,
+        fileField: String,
+        filename: String,
+        bytes: ByteArray,
+        mimeType: String = "application/x-bittorrent",
+        fields: Map<String, String> = emptyMap(),
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val mb = MultipartBody.Builder().setType(MultipartBody.FORM)
+        for ((k, v) in fields) mb.addFormDataPart(k, v)
+        mb.addFormDataPart(fileField, filename, bytes.toRequestBody(mimeType.toMediaType()))
+        val req = request(pair, path).post(mb.build()).build()
         try {
             http.newCall(req).execute().use { res ->
                 val raw = res.body?.string().orEmpty()

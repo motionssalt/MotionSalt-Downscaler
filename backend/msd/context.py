@@ -11,7 +11,7 @@ from .probes import Probes
 
 
 class Context:
-    def __init__(self, token=None, session_id=None, log_dir="/content/logs", content_dir="/content",
+    def __init__(self, token=None, session_id=None, log_dir=None, content_dir="/content",
                  probes=None, heartbeat_interval=DEFAULT_INTERVAL, ring_size=20000, start_heartbeat=True,
                  start_memguard=None, allow_private_urls=False):
         self.token = token or new_token()
@@ -19,7 +19,7 @@ class Context:
         self.content_dir = content_dir
         self.started = time.time()
         self.allow_private_urls = allow_private_urls   # tests only: loopback fixtures
-        self.bus = EventBus(self.session_id, log_dir=log_dir, ring_size=ring_size)
+        self.bus = EventBus(self.session_id, log_dir=(log_dir or os.path.join(content_dir, "logs")), ring_size=ring_size)
         self.bus.add_secret(self.token)
         self.alog = ActivityLog(self.bus)              # the clean "Download Activity" log
         self.activity = Activity()

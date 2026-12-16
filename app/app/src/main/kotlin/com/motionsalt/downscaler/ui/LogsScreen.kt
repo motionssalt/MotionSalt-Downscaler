@@ -1,14 +1,21 @@
 package com.motionsalt.downscaler.ui
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import com.motionsalt.core.ActivityEntry
 import com.motionsalt.core.ActivityLevel
 import com.motionsalt.downscaler.Api
 import com.motionsalt.downscaler.data.SessionRepository
@@ -19,33 +26,109 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun LogsScreen(session: SessionState) {
-    val entries = session.activityEntries
-    val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
+    Column(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        ActivityLogPanel(
+            session = session,
+            title = "Download & Session Activity",
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Download & Job Activity", style = MaterialTheme.typography.headlineSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = {
-                    val p = session.pairing ?: return@OutlinedButton
-                    scope.launch {
-                        runCatching { Api.call(p, "/activity/clear", "POST") }
-                        SessionRepository.kick()
-                    }
-                }) { Text("Clear Logs") }
-                OutlinedButton(onClick = {
-                    val text = entries.joinToString("\n") { it.formattedLine() }
-                    clipboard.setText(AnnotatedString(text))
-                }) { Text("Copy") }
+@Composable
+fun ActivityLogPanel(
+    session: SessionState,
+    title: String = "Download Logger",
+    modifier: Modifier = Modifier,
+) {
+    val entries = session.activityEntries
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    var followLatest by remember { mutableStateOf(true) }
+    var exportTextCache by remember { mutableStateOf("") }
+
+    val saveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(exportTextCache.toByteArray(Charsets.UTF_8))
+                }
             }
         }
+    }
 
+    LaunchedEffect(entries.size, entries.lastOrNull()?.rev, followLatest) {
+        if (followLatest && entries.isNotEmpty()) {
+            listState.scrollToItem(entries.lastIndex)
+        }
+    }
+
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = { followLatest = !followLatest }) {
+                    Text(if (followLatest) "Auto-scroll On" else "Auto-scroll Off")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val p = session.pairing ?: return@OutlinedButton
+                        scope.launch {
+                            runCatching { Api.call(p, "/activity/clear", "POST") }
+                            SessionRepository.kick()
+                        }
+                    },
+                    enabled = entries.isNotEmpty(),
+                ) { Text("Clear Logs") }
+                OutlinedButton(
+                    onClick = {
+                        val p = session.pairing
+                        scope.launch {
+                            val txt = if (p != null) {
+                                runCatching { Api.callRawText(p, "/activity/export") }
+                                    .getOrElse { entries.joinToString("\n") { it.formattedLine() } }
+                            } else {
+                                entries.joinToString("\n") { it.formattedLine() }
+                            }
+                            exportTextCache = txt
+                            saveLauncher.launch("motionsalt-activity.log")
+                        }
+                    },
+                    enabled = entries.isNotEmpty(),
+                ) { Text("Export") }
+                OutlinedButton(
+                    onClick = {
+                        val txt = entries.joinToString("\n") { it.formattedLine() }
+                        clipboard.setText(AnnotatedString(txt))
+                    },
+                    enabled = entries.isNotEmpty(),
+                ) { Text("Copy") }
+            }
+        }
         if (entries.isEmpty()) {
-            Text("No activity entries yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "No activity entries yet.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         } else {
-            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(entries, key = { it.id }) { e ->
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f, fill = true).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(entries, key = { it.id }) { e: ActivityEntry ->
                     val color = when (e.level) {
                         ActivityLevel.SUCCESS -> Ms.colors.success
                         ActivityLevel.WARNING -> Ms.colors.warning

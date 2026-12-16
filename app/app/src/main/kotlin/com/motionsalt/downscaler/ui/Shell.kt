@@ -73,7 +73,7 @@ fun AppRoot(
                             onOpenNewJob = { tab = Tab.NewJob },
                             onOpenLogs = { tab = Tab.Logs },
                         )
-                        Tab.NewJob -> SetupScreen(session = session)
+                        Tab.NewJob -> NewJobScreen(session = session, onOpenLogs = { tab = Tab.Logs })
                         Tab.Logs -> LogsScreen(session = session)
                         Tab.Settings -> SettingsScreen(themeChoice, onThemeChange, navStyle, onNavStyleChange)
                     }

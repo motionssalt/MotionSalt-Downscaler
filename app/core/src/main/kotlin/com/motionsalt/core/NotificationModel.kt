@@ -10,6 +10,7 @@ data class SessionSnapshot(
     val secondsSinceUpdate: Long = 0,
     val finishedJobId: String? = null,
     val colabHostAccountNickname: String? = null,
+    val activeDownload: ActiveDownloadNotification? = null,
 )
 
 enum class NotifKind { Idle, Setup, JobRunning, Lost, Done }
@@ -83,6 +84,25 @@ data class NotificationModel(
                     pct == null,
                     NotifChannel.Progress,
                     listOf(NotifAction.Open, NotifAction.Cancel, NotifAction.Disconnect),
+                )
+            }
+            val dl = s.activeDownload
+            if (dl != null) {
+                val dlParts = buildList {
+                    add(dl.label)
+                    speedText(dl.speedBps)?.let { add(it) }
+                    dl.etaS?.let { add("ETA ${etaText(it)}") }
+                }
+                val title = dl.operation + (dl.pct?.let { " · $it%" } ?: "")
+                return NotificationModel(
+                    NotifKind.JobRunning,
+                    title,
+                    dlParts.joinToString(" · "),
+                    s.latestLine?.let { clip(it, 300) },
+                    dl.pct,
+                    dl.indeterminate,
+                    NotifChannel.Progress,
+                    listOf(NotifAction.Open, NotifAction.Disconnect),
                 )
             }
             if (h != null && h.setupState == "running") {
