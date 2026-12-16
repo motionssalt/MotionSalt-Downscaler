@@ -1532,7 +1532,7 @@ def _wait_for_new_run(
         if proc_repo and new_rid and new_rid != str(current_run_id):
             try:
                 run_obj = json.loads(run(["gh", "api", f"repos/{proc_repo}/actions/runs/{new_rid}"], timeout=30))
-                if run_obj.get("status") == "in_progress":
+                if run_obj.get("status") in ("in_progress", "completed"):
                     return True
             except Exception:
                 continue
@@ -1747,7 +1747,10 @@ def main(job_id: str):
             print("handover confirmed; next run holds the lease")
             return
         if store is not None:
-            _cas_state(store, lambda st: {**st, "status": "needs_attention", "reason": "handover_failed", "lease_owner": None, "lease_expiry": 0})
+            _cas_state(
+                store,
+                lambda st: st if st.get("status") == "done" else {**st, "status": "needs_attention", "reason": "handover_failed", "lease_owner": None, "lease_expiry": 0},
+            )
         emit("job", "needs_attention", reason="handover_failed", completed_count=run_state.get("completed_count", 0))
         print("handover failed; checkpoint kept, sweeper/user attention required")
         sys.exit(1)

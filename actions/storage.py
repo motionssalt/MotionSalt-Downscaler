@@ -433,12 +433,28 @@ class GhContentsStore(StateStore):
             raise CASConflict(f"put failed: {e}")
 
     def write(self, new: dict, expect_version: int | None) -> dict:
+        cur = None
+        main_corrupt = False
         try:
             cur = self._get(self.path_main)
-        except Exception:
-            cur = None
-        if (cur["version"] if cur else None) != expect_version:
-            raise CASConflict("version changed")
+        except RuntimeError:
+            cur = None  # absent (404)
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+            main_corrupt = True  # _sha[path_main] captured before payload decode failed
+        if cur is not None:
+            if cur["version"] != expect_version:
+                raise CASConflict("version changed")
+        elif expect_version is not None:
+            # Recover if path_main was corrupt/missing while .prev.json holds expect_version
+            try:
+                prev = self._get(self.path_prev)
+            except Exception:
+                prev = None
+            if prev is None or prev.get("version") != expect_version:
+                raise CASConflict("version changed")
+        elif not main_corrupt:
+            # Neither valid nor corrupt path_main should have an unknown stale sha
+            pass
         new = {k: v for k, v in new.items() if k != "_src"}
         new["version"] = (expect_version or 0) + 1
         if cur:

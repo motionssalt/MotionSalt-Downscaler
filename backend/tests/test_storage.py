@@ -146,13 +146,19 @@ def test_gh_contents_store_cas_and_fallback():
     st2 = store.write({**st1, "progress": 1}, 1)
     assert st2["version"] == 2
     assert "state/job-1.prev.json" in files
-    # Corrupt main checkpoint -> falls back to .prev.json
+    # Corrupt main checkpoint -> falls back to .prev.json and repairs main on write!
     files["state/job-1.json"] = b"{corrupt"
-    assert store.read()["version"] == 1
-    # Corrupt both -> raises FileNotFoundError
+    fell_back = store.read()
+    assert fell_back["version"] == 1 and fell_back["_src"] == "state/job-1.prev.json"
+    repaired = store.write({**fell_back, "progress": 2}, 1)
+    assert repaired["version"] == 2 and store.read()["progress"] == 2
+    # Corrupt both -> raises FileNotFoundError, rebuilds (version=None) and overwrites corrupt main cleanly
+    files["state/job-1.json"] = b"{corrupt"
     files["state/job-1.prev.json"] = b"{also-corrupt"
     with pytest.raises(FileNotFoundError):
         store.read()
+    rebuilt_ok = store.write({"job_id": "job-1", "status": "running", "tasks": {}}, None)
+    assert rebuilt_ok["version"] == 1
 
 
 def test_release_lease(tmp_path):
