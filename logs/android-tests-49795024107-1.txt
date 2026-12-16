@@ -1,0 +1,123 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.7.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core:processResources NO-SOURCE
+> Task :core:processTestResources NO-SOURCE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :colabhost:preBuild UP-TO-DATE
+> Task :colabhost:preDebugBuild UP-TO-DATE
+> Task :colabhost:processDebugNavigationResources
+> Task :app:processDebugNavigationResources
+> Task :colabhost:generateDebugResources
+> Task :colabhost:packageDebugResources
+> Task :colabhost:javaPreCompileDebug
+> Task :app:javaPreCompileDebug
+> Task :colabhost:parseDebugLocalResources
+> Task :colabhost:writeDebugAarMetadata
+> Task :app:parseDebugLocalResources
+> Task :colabhost:generateDebugRFile
+> Task :app:mapDebugSourceSetPaths
+> Task :app:checkDebugAarMetadata
+> Task :app:generateDebugRFile
+> Task :app:compileDebugNavigationResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :colabhost:extractDeepLinksDebug
+> Task :colabhost:mapDebugSourceSetPaths
+> Task :colabhost:compileDebugLibraryResources
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :colabhost:generateDebugAssets UP-TO-DATE
+> Task :colabhost:mergeDebugAssets
+> Task :colabhost:processDebugManifest
+> Task :app:mergeDebugAssets
+> Task :app:mergeDebugResources
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+
+> Task :app:mergeDebugUnitTestManifest
+/home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest4757068058793894436.xml:25:5-88:19 Warning:
+	application@android:usesCleartextTraffic was tagged at tempFile2ProcessTestManifest4757068058793894436.xml:25 to replace other declarations but no other declaration present
+
+> Task :app:processDebugManifestForPackage
+> Task :app:processDebugUnitTestManifest
+> Task :app:processDebugResources
+> Task :app:packageDebugUnitTestForUnitTest
+> Task :app:generateDebugUnitTestConfig
+
+> Task :core:compileKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/main/kotlin/com/motionsalt/core/dl/DlNotifications.kt:123:73 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Long'.
+
+> Task :core:compileJava NO-SOURCE
+> Task :core:classes UP-TO-DATE
+> Task :core:jar
+
+> Task :core:compileTestKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/GitHubIntegrationTest.kt:22:35 The corresponding parameter in the supertype 'Dispatcher' is named 'request'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/GitHubIntegrationTest.kt:109:35 The corresponding parameter in the supertype 'Dispatcher' is named 'request'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/GitHubIntegrationTest.kt:147:35 The corresponding parameter in the supertype 'Dispatcher' is named 'request'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:102:35 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobVerification'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:103:35 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobVerification'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:104:40 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobVerification'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:106:40 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobAiSubtitleResult'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:107:34 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobAiSubtitleResult'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/dl/DlNotificationsTest.kt:76:83 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/dl/DlNotificationsTest.kt:78:79 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/dl/DlNotificationsTest.kt:78:120 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/dl/DownloaderTest.kt:321:68 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Double'.
+
+> Task :core:compileTestJava NO-SOURCE
+> Task :core:testClasses UP-TO-DATE
+> Task :colabhost:compileDebugKotlin
+> Task :core:test
+> Task :colabhost:compileDebugJavaWithJavac NO-SOURCE
+> Task :colabhost:bundleLibCompileToJarDebug
+> Task :colabhost:bundleLibRuntimeToJarDebug
+> Task :colabhost:processDebugJavaRes
+
+> Task :app:compileDebugKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/ConnectScreen.kt:31:21 'val LocalClipboardManager: ProvidableCompositionLocal<ClipboardManager>' is deprecated. Use LocalClipboard instead which supports suspend functions.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/LogsScreen.kt:48:21 'val LocalClipboardManager: ProvidableCompositionLocal<ClipboardManager>' is deprecated. Use LocalClipboard instead which supports suspend functions.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/NewJobScreen.kt:206:21 'fun Slider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = ..., enabled: Boolean = ..., valueRange: ClosedFloatingPointRange<Float> = ..., steps: Int = ..., onValueChangeFinished: (() -> Unit)? = ..., colors: SliderColors = ..., interactionSource: MutableInteractionSource = ...): Unit' is deprecated. Use the Slider overload that accepts SliderState, onValueChange, and onValueChangeFinished instead.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/NewJobScreen.kt:628:39 Unnecessary non-null assertion (!!) on a non-null receiver of type 'RangeSelection'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/NewJobScreen.kt:802:13 'fun Slider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = ..., enabled: Boolean = ..., valueRange: ClosedFloatingPointRange<Float> = ..., steps: Int = ..., onValueChangeFinished: (() -> Unit)? = ..., colors: SliderColors = ..., interactionSource: MutableInteractionSource = ...): Unit' is deprecated. Use the Slider overload that accepts SliderState, onValueChange, and onValueChangeFinished instead.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/NewJobScreen.kt:997:9 'fun Slider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = ..., enabled: Boolean = ..., valueRange: ClosedFloatingPointRange<Float> = ..., steps: Int = ..., onValueChangeFinished: (() -> Unit)? = ..., colors: SliderColors = ..., interactionSource: MutableInteractionSource = ...): Unit' is deprecated. Use the Slider overload that accepts SliderState, onValueChange, and onValueChangeFinished instead.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:46:77 Unnecessary non-null assertion (!!) on a non-null receiver of type 'List<String>'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/PackagingSection.kt:72:21 'val LocalClipboardManager: ProvidableCompositionLocal<ClipboardManager>' is deprecated. Use LocalClipboard instead which supports suspend functions.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/SettingsScreen.kt:78:55 'fun interface VisualTransformation : Any' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to OutputTransformation.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/SettingsScreen.kt:78:86 'constructor(mask: Char = ...): PasswordVisualTransformation' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to BasicSecureTextField and other SecureTextField composables for password inputs.
+
+> Task :app:compileDebugJavaWithJavac
+> Task :app:processDebugJavaRes
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:bundleDebugClassesToCompileJar
+
+> Task :app:compileDebugUnitTestKotlin FAILED
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/test/kotlin/com/motionsalt/downscaler/GitHubSecurityAndStoreTest.kt:4:22 Unresolved reference 'core'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/test/kotlin/com/motionsalt/downscaler/GitHubSecurityAndStoreTest.kt:36:19 Unresolved reference 'ApplicationProvider'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/test/kotlin/com/motionsalt/downscaler/GitHubSecurityAndStoreTest.kt:56:19 Unresolved reference 'ApplicationProvider'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/test/kotlin/com/motionsalt/downscaler/GitHubSecurityAndStoreTest.kt:70:19 Unresolved reference 'ApplicationProvider'.
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1797423608599.json
+
+[Incubating] Problems report is available at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugUnitTestKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1m 14s
+49 actionable tasks: 49 executed
