@@ -272,6 +272,22 @@ fun SettingsScreen(
                         onCheckedChange = { ActionsRepository.setAutoDownloadFinished(it) },
                     )
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text("Large job warning threshold", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Warn before starting jobs larger than ${state.storageWarnGb} GB (GitHub limits: 2 GiB/asset, 14 GB runner SSD).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(10, 25, 50, 100).forEach { gb ->
+                        FilterChip(
+                            selected = state.storageWarnGb == gb,
+                            onClick = { ActionsRepository.setStorageWarnGb(gb) },
+                            label = { Text("$gb GB") },
+                        )
+                    }
+                }
             }
         }
 

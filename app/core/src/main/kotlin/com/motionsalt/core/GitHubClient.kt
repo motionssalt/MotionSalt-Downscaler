@@ -265,13 +265,15 @@ class GitHubClient(
     }
 
     /** Dispatch the public workflow with opaque `job_id` ONLY — never any source, filename, or token. */
-    fun dispatchProcessingJob(pat: String, owner: String, repo: String, jobId: String): Long? {
+    fun dispatchProcessingJob(pat: String, owner: String, repo: String, jobId: String, generation: Int? = null): Long? {
         val path = repoPath(owner, repo)
         val id = validateJobId(jobId)
         val branch = JSONObject(requestJson(pat, path).body).getString("default_branch")
+        val inputs = JSONObject().put("job_id", id)
+        if (generation != null && generation > 0) inputs.put("generation", generation.toString())
         val payload = JSONObject()
             .put("ref", branch)
-            .put("inputs", JSONObject().put("job_id", id))
+            .put("inputs", inputs)
             .put("return_run_details", true)
         val dispatched = requestJson(pat, "$path/actions/workflows/${ActionsDefaults.WORKFLOW_FILE}/dispatches", payload)
         return if (dispatched.body.isBlank()) null else runCatching {
@@ -333,13 +335,122 @@ class GitHubClient(
             .filter { it.optString("tag_name").startsWith("job-") }
     }
 
-    fun deleteProcessingRelease(pat: String, storageOwner: String, storageRepo: String, jobId: String, releaseId: Long) {
+    data class DeleteVerificationResult(
+        val deleted: Boolean,
+        val releaseGone: Boolean,
+        val tagGone: Boolean,
+        val filesGone: Boolean,
+        val error: String? = null,
+    )
+
+    fun readProcessingState(pat: String, storageOwner: String, storageRepo: String, jobId: String): JSONObject? {
         val path = repoPath(storageOwner, storageRepo)
         val id = validateJobId(jobId)
-        if (releaseId > 0L) {
-            exec(pat, reqBuilder(pat, "$path/releases/$releaseId").delete().build())
+        for (relPath in listOf("state/$id.json", "state/$id.prev.json")) {
+            val reply = exec(pat, reqBuilder(pat, "$path/contents/$relPath").get().build())
+            if (reply.code == 404) continue
+            if (reply.code !in 200..299) throw processingError(reply.code)
+            val parsed = runCatching {
+                val content = JSONObject(reply.body).optString("content").filterNot { it.isWhitespace() }
+                JSONObject(String(Base64.getDecoder().decode(content), Charsets.UTF_8))
+            }.getOrNull()
+            if (parsed != null) return parsed
         }
-        exec(pat, reqBuilder(pat, "$path/git/refs/tags/job-$id").delete().build())
+        return null
+    }
+
+    private fun deleteRepoFileIfPresent(pat: String, repoPath: String, filePath: String) {
+        val getReply = exec(pat, reqBuilder(pat, "$repoPath/contents/$filePath").get().build())
+        if (getReply.code == 404) return
+        if (getReply.code !in 200..299) throw processingError(getReply.code)
+        val arr = runCatching { JSONArray(getReply.body) }.getOrNull()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val entry = arr.optJSONObject(i) ?: continue
+                val ep = entry.optString("path")
+                val sha = entry.optString("sha")
+                if (ep.isNotBlank() && sha.isNotBlank()) {
+                    val body = JSONObject().put("message", "Cleanup $ep").put("sha", sha)
+                    val del = exec(pat, reqBuilder(pat, "$repoPath/contents/$ep").delete(body.toString().toRequestBody(jsonType)).build())
+                    if (del.code !in 200..299 && del.code != 404) throw processingError(del.code)
+                }
+            }
+            return
+        }
+        val sha = JSONObject(getReply.body).optString("sha").takeIf { it.isNotBlank() } ?: return
+        val body = JSONObject().put("message", "Cleanup $filePath").put("sha", sha)
+        val del = exec(pat, reqBuilder(pat, "$repoPath/contents/$filePath").delete(body.toString().toRequestBody(jsonType)).build())
+        if (del.code !in 200..299 && del.code != 404) throw processingError(del.code)
+    }
+
+    fun deleteProcessingReleaseChecked(
+        pat: String,
+        storageOwner: String,
+        storageRepo: String,
+        jobId: String,
+        expectedReleaseId: Long?,
+        knownJobIds: Set<String>,
+        requireUuidTag: Boolean = true,
+    ): DeleteVerificationResult {
+        val path = repoPath(storageOwner, storageRepo)
+        val id = validateJobId(jobId)
+        val expectedTag = "job-$id"
+        if (id !in knownJobIds) {
+            return DeleteVerificationResult(false, releaseGone = false, tagGone = false, filesGone = false, error = "Refused: job is not in app records.")
+        }
+        if (requireUuidTag && !ActionsDefaults.UUID_TAG_REGEX.matches(expectedTag)) {
+            return DeleteVerificationResult(false, releaseGone = false, tagGone = false, filesGone = false, error = "Refused: tag does not match job-<uuid>.")
+        }
+        if (expectedReleaseId != null && expectedReleaseId > 0L) {
+            val relReply = exec(pat, reqBuilder(pat, "$path/releases/$expectedReleaseId").get().build())
+            if (relReply.code == 200) {
+                val rel = JSONObject(relReply.body)
+                if (rel.optLong("id", -1L) != expectedReleaseId || rel.optString("tag_name") != expectedTag) {
+                    return DeleteVerificationResult(false, releaseGone = false, tagGone = false, filesGone = false, error = "Refused: release ID or tag ownership mismatch.")
+                }
+                val delRel = exec(pat, reqBuilder(pat, "$path/releases/$expectedReleaseId").delete().build())
+                if (delRel.code !in 200..299 && delRel.code != 404) {
+                    return DeleteVerificationResult(false, releaseGone = false, tagGone = false, filesGone = false, error = "Failed to delete release (HTTP ${delRel.code}).")
+                }
+            } else if (relReply.code != 404) {
+                return DeleteVerificationResult(false, releaseGone = false, tagGone = false, filesGone = false, error = "Failed to verify release (HTTP ${relReply.code}).")
+            }
+        }
+        val delTag = exec(pat, reqBuilder(pat, "$path/git/refs/tags/$expectedTag").delete().build())
+        if (delTag.code !in 200..299 && delTag.code != 404 && delTag.code != 422) {
+            return DeleteVerificationResult(false, releaseGone = false, tagGone = false, filesGone = false, error = "Failed to delete tag (HTTP ${delTag.code}).")
+        }
+        runCatching {
+            deleteRepoFileIfPresent(pat, path, "jobs/$id")
+            deleteRepoFileIfPresent(pat, path, "jobs/$id.json")
+            deleteRepoFileIfPresent(pat, path, "state/$id.json")
+            deleteRepoFileIfPresent(pat, path, "state/$id.prev.json")
+        }.onFailure { e ->
+            return DeleteVerificationResult(false, releaseGone = false, tagGone = false, filesGone = false, error = e.message ?: "Failed to delete job files.")
+        }
+        val relCheck = exec(pat, reqBuilder(pat, "$path/releases/tags/$expectedTag").get().build()).code == 404
+        val tagCheck = exec(pat, reqBuilder(pat, "$path/git/refs/tags/$expectedTag").get().build()).code == 404
+        val jobCheck = exec(pat, reqBuilder(pat, "$path/contents/jobs/$id.json").get().build()).code == 404
+        val stateCheck = exec(pat, reqBuilder(pat, "$path/contents/state/$id.json").get().build()).code == 404
+        val filesGone = jobCheck && stateCheck
+        val ok = relCheck && tagCheck && filesGone
+        return DeleteVerificationResult(
+            deleted = ok,
+            releaseGone = relCheck,
+            tagGone = tagCheck,
+            filesGone = filesGone,
+            error = if (ok) null else "Re-query failed: releaseGone=$relCheck tagGone=$tagCheck filesGone=$filesGone",
+        )
+    }
+
+    fun deleteProcessingRelease(pat: String, storageOwner: String, storageRepo: String, jobId: String, releaseId: Long) {
+        val res = deleteProcessingReleaseChecked(
+            pat, storageOwner, storageRepo, jobId,
+            expectedReleaseId = releaseId.takeIf { it > 0L },
+            knownJobIds = setOf(jobId),
+            requireUuidTag = false,
+        )
+        if (!res.deleted) throw GitHubApiException(null, message = res.error ?: "Delete verification failed")
     }
 
     /**
@@ -414,6 +525,46 @@ class GitHubClient(
             throw IOException("Unexpected release asset host")
         }
         noRedirectHttp.newCall(Request.Builder().url(url).get().build()).execute().use(::copy)
+    }
+
+    /** Stream a public HTTP(S) URL directly to [target] without any GitHub PAT (Download-only mode). */
+    fun downloadPublicDirect(
+        url: String,
+        target: OutputStream,
+        onProgress: ((downloaded: Long, total: Long, speedBps: Long) -> Unit)? = null,
+        isCancelled: (() -> Boolean)? = null,
+    ): Long {
+        val parsed = url.toHttpUrl()
+        if (parsed.scheme != "http" && parsed.scheme != "https") throw IOException("Unsupported URL scheme")
+        val req = Request.Builder().url(parsed).header("User-Agent", "MotionSalt-Downscaler-Android/2.0").get().build()
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
+            val body = res.body ?: throw IOException("Empty response")
+            val total = body.contentLength().coerceAtLeast(0L)
+            var count = 0L
+            val startedNs = System.nanoTime()
+            var lastEmitNs = 0L
+            body.byteStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    if (isCancelled?.invoke() == true) throw IOException("Download cancelled")
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    count += n
+                    target.write(buffer, 0, n)
+                    if (onProgress != null) {
+                        val now = System.nanoTime()
+                        if (now - lastEmitNs >= 250_000_000L) {
+                            val elapsedSec = ((now - startedNs).coerceAtLeast(1_000_000L)) / 1_000_000_000.0
+                            onProgress(count, total, (count / elapsedSec).toLong())
+                            lastEmitNs = now
+                        }
+                    }
+                }
+            }
+            onProgress?.invoke(count, if (total > 0L) total else count, 0L)
+            return count
+        }
     }
 
     /** Fetch a public `.torrent` URL (without any PAT) so the app can parse and select files locally. */

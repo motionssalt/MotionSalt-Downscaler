@@ -253,7 +253,7 @@ private fun JobSummaryCard(job: JobRecord, onClick: () -> Unit) {
 private fun JobStatusBadge(job: JobRecord) {
     val (icon, bg, fg) = when {
         job.isComplete -> Triple(MsIcons.CheckCircle, Ms.colors.successContainer, Ms.colors.onSuccessContainer)
-        job.isFailed -> Triple(MsIcons.Error, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+        job.isFailed || job.isNeedsAttention -> Triple(MsIcons.Error, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
         job.isCancelled || job.isPausedTimeout -> Triple(MsIcons.Warning, Ms.colors.warningContainer, Ms.colors.onWarningContainer)
         job.isActive -> Triple(MsIcons.Sync, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
         else -> Triple(MsIcons.Schedule, MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
@@ -311,6 +311,7 @@ private fun JobDetailScreen(
                     Text(
                         buildString {
                             append(job.jobId)
+                            if (job.effectiveGeneration > 0) append(" · gen ${job.effectiveGeneration}")
                             job.runId?.let { append(" · run #$it") }
                         },
                         style = MsMonoSmall,
@@ -345,9 +346,40 @@ private fun JobDetailScreen(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                if (job.isContinuing) {
+                if (job.effectiveGeneration > 0 || !job.leaseOwner.isNullOrBlank() || job.lastHeartbeatMs != null) {
+                    val hbText = job.lastHeartbeatMs?.let { ts ->
+                        DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(ts))
+                    }
                     Text(
-                        "Reached the 5h 20m checkpoint limit. A continuation run was queued automatically and will skip finished files.",
+                        buildString {
+                            append("Gen ${job.effectiveGeneration}")
+                            job.runId?.let { append(" · Run #$it") }
+                            job.leaseOwner?.let { append(" · Lease $it") }
+                            hbText?.let { append(" · Heartbeat $it") }
+                        },
+                        style = MsMonoSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (job.isNeedsAttention) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            buildString {
+                                append("Handover needs attention. Checkpoint is preserved safely")
+                                job.needsAttentionReason?.takeIf { it.isNotBlank() }?.let { append(": $it") }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                } else if (job.isContinuing) {
+                    Text(
+                        "Reached the 5h checkpoint limit. Automatic handover queued generation ${job.effectiveGeneration + 1} and will resume unfinished files without redoing completed ones.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -358,6 +390,29 @@ private fun JobDetailScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (!job.deleteError.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                "Delete failed: ${job.deleteError}",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            OutlinedButton(onClick = { ActionsRepository.deleteRemoteJob(job.jobId) }) {
+                                Icon(MsIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Retry delete")
+                            }
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (job.isActive) {
                         OutlinedButton(onClick = { ActionsRepository.cancelJob(job.jobId) }) {
@@ -365,11 +420,11 @@ private fun JobDetailScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Cancel")
                         }
-                    } else if (job.isFailed || job.isCancelled || job.isPausedTimeout) {
+                    } else if (job.isFailed || job.isCancelled || job.isPausedTimeout || job.isNeedsAttention) {
                         Button(onClick = { ActionsRepository.retryOrResumeJob(job.jobId) }) {
                             Icon(MsIcons.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (job.doneFileCount > 0 || job.isPausedTimeout) "Resume unfinished" else "Retry")
+                            Text(if (job.doneFileCount > 0 || job.isPausedTimeout || job.isNeedsAttention) "Resume unfinished" else "Retry")
                         }
                     }
                     if (!job.isActive) {
@@ -386,8 +441,9 @@ private fun JobDetailScreen(
 
         // Available private release assets (download while processing supported!)
         val outputs = job.outputAssets
+        val splitPackages = job.splitPackages
         val zip = job.zipAsset
-        if (outputs.isNotEmpty() || zip != null) {
+        if (outputs.isNotEmpty() || splitPackages.isNotEmpty() || zip != null) {
             item {
                 TonalCard {
                     Row(
@@ -490,6 +546,60 @@ private fun JobDetailScreen(
                                 Icon(
                                     if (dlItem?.state == DownloadItemState.Done) MsIcons.CheckCircle else MsIcons.Download,
                                     contentDescription = "Download $displayName",
+                                    tint = if (dlItem?.state == DownloadItemState.Done) Ms.colors.success else MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+
+                    splitPackages.forEach { pkg ->
+                        val dlId = "${job.jobId}:split:${pkg.baseName}"
+                        val dlItem = state.downloads.firstOrNull { it.id == dlId }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(pkg.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val meta = buildString {
+                                    append("${pkg.partAssets.size} parts · ${ActionsFormat.formatBytes(pkg.totalBytes)}")
+                                    when (dlItem?.state) {
+                                        DownloadItemState.Downloading -> append(" · Downloading ${String.format(Locale.US, "%.0f%%", dlItem.progress * 100f)}")
+                                        DownloadItemState.Done -> append(" · Reassembled")
+                                        DownloadItemState.Failed -> append(" · Failed (resume ready)")
+                                        else -> {}
+                                    }
+                                }
+                                Text(
+                                    meta,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (pkg.missingParts.isNotEmpty()) {
+                                    Text(
+                                        "Missing split parts: ${pkg.missingParts.joinToString(", ")}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                } else if (!dlItem?.error.isNullOrBlank()) {
+                                    Text(
+                                        dlItem!!.error!!,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                            IconButton(
+                                enabled = pkg.isComplete && dlItem?.state != DownloadItemState.Downloading,
+                                onClick = {
+                                    ActionsRepository.downloadSplitPackage(job, pkg)
+                                    onOpenDownloads()
+                                },
+                            ) {
+                                Icon(
+                                    if (dlItem?.state == DownloadItemState.Done) MsIcons.CheckCircle else MsIcons.Download,
+                                    contentDescription = "Download and reassemble ${pkg.displayName}",
                                     tint = if (dlItem?.state == DownloadItemState.Done) Ms.colors.success else MaterialTheme.colorScheme.primary,
                                 )
                             }

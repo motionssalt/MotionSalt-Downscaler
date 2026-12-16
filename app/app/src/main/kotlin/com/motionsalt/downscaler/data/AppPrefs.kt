@@ -58,6 +58,9 @@ class AppPrefs(ctx: Context) {
     var autoDownloadFinished: Boolean
         get() = sp.getBoolean("auto_download_finished", false)
         set(v) { sp.edit().putBoolean("auto_download_finished", v).apply() }
+    var storageWarnGb: Int
+        get() = sp.getInt("storage_warn_gb", ActionsDefaults.DEFAULT_STORAGE_WARN_GB).coerceIn(1, 5000)
+        set(v) { sp.edit().putInt("storage_warn_gb", v.coerceIn(1, 5000)).apply() }
 
     fun loadJobsCache(): List<JobRecord> {
         val raw = sp.getString("jobs_cache", null) ?: return emptyList()

@@ -14,6 +14,9 @@ object ActionsDefaults {
     const val STORE_SECRET_NAME = "MSD_STORE_TOKEN"
     const val MAX_TORRENT_BYTES = 5 * 1024 * 1024
     const val MAX_SOURCES = 32
+    const val DEFAULT_STORAGE_WARN_GB = 50
+    val UUID_TAG_REGEX = Regex("^job-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    val SPLIT_PART_REGEX = Regex("^(.+)\\.part(\\d{3,})$")
     val TARGET_HEIGHTS = listOf<Int?>(null, 144, 240, 360, 480, 540, 720, 1080, 1440, 2160)
     val SUBTITLE_LANGUAGES = listOf(
         "auto" to "Auto-detect",
@@ -42,6 +45,7 @@ object ActionsDefaults {
 enum class CompressionMode(val id: String, val label: String, val summary: String) {
     VisuallyLossless("visually_lossless", "Visually lossless", "CRF 20 · Sharp quality with smaller size (default)"),
     Balanced("balanced", "Balanced", "CRF 25 · Best size reduction"),
+    Compact("compact", "Compact", "CRF 28 · Smallest output to stay under GitHub limits"),
     Lossless("lossless", "True lossless", "Mathematically exact after any resize · May be larger"),
     ;
     companion object {
@@ -130,6 +134,7 @@ data class JobConfig(
     val aiModel: AiSubtitleModel = AiSubtitleModel.Small,
     val aiLanguage: String = "auto",
     val packageZip: Boolean = false,
+    val downloadOnly: Boolean = false,
 ) {
     fun normalized(): JobConfig {
         val effAi = if (container == OutputContainer.Mp4 && aiSubtitles == AiSubtitleOutput.Embed) {
@@ -155,7 +160,8 @@ data class JobConfig(
             manifest.put("model", n.aiModel.id)
             manifest.put("language", n.aiLanguage.ifBlank { "auto" })
         }
-        if (n.packageZip) manifest.put("package", "zip")
+        if (n.packageZip && !n.downloadOnly) manifest.put("package", "zip")
+        if (n.downloadOnly) manifest.put("storage_mode", "download_only")
         return manifest
     }
 
@@ -171,6 +177,7 @@ data class JobConfig(
         .put("ai_model", aiModel.id)
         .put("ai_lang", aiLanguage)
         .put("zip", packageZip)
+        .put("download_only", downloadOnly)
         .toString()
 
     companion object {
@@ -189,6 +196,7 @@ data class JobConfig(
                 aiModel = AiSubtitleModel.fromId(j.optString("ai_model")),
                 aiLanguage = j.optString("ai_lang", "auto").ifBlank { "auto" },
                 packageZip = j.optBoolean("zip", false),
+                downloadOnly = j.optBoolean("download_only", false),
             ).normalized()
         }
     }
@@ -276,6 +284,8 @@ data class FileProgress(
     val displayName: String? = null,
     val assetName: String? = null,
     val srtAsset: String? = null,
+    val manifestAsset: String? = null,
+    val partAssets: List<String> = emptyList(),
     val percent: Double? = null,
     val bytes: Long? = null,
     val totalBytes: Long? = null,
@@ -335,27 +345,38 @@ data class JobRecord(
     val jobStage: String? = null,
     val failedCount: Int = 0,
     val continuation: Int = 0,
+    val handoverGeneration: Int = 0,
+    val leaseOwner: String? = null,
+    val lastHeartbeatMs: Long? = null,
+    val leaseExpiryMs: Long? = null,
+    val stateStatus: String? = null,
+    val needsAttentionReason: String? = null,
+    val deleteError: String? = null,
     val files: List<FileProgress> = emptyList(),
     val assets: List<ReleaseAsset> = emptyList(),
     val inspected: InspectedTorrent? = null,
     val lastUpdatedMs: Long = System.currentTimeMillis(),
 ) {
     val isInspect: Boolean get() = action == "inspect" || inspected != null
-    val isComplete: Boolean get() = jobStage == "done" || (runStatus == "completed" && runConclusion == "success" && jobStage != "continuing" && jobStage != "paused_timeout")
+    val isComplete: Boolean get() = jobStage == "done" || stateStatus == "done" || (runStatus == "completed" && runConclusion == "success" && jobStage != "continuing" && jobStage != "paused_timeout" && jobStage != "needs_attention" && stateStatus != "needs_attention")
     val isContinuing: Boolean get() = jobStage == "continuing"
     val isPausedTimeout: Boolean get() = jobStage == "paused_timeout"
-    val isCancelled: Boolean get() = runStatus == "completed" && runConclusion == "cancelled" && !isComplete
-    val isFailed: Boolean get() = !isComplete && !isContinuing && !isPausedTimeout && !isCancelled && (jobStage == "failed" || (runStatus == "completed" && runConclusion != null && runConclusion != "success"))
-    val isActive: Boolean get() = !isComplete && !isFailed && !isCancelled && !isPausedTimeout && (
+    val isNeedsAttention: Boolean get() = !isComplete && !isCancelled && (jobStage == "needs_attention" || stateStatus == "needs_attention")
+    val isCancelled: Boolean get() = stateStatus == "cancelled" || (runStatus == "completed" && runConclusion == "cancelled" && !isComplete)
+    val isFailed: Boolean get() = !isComplete && !isContinuing && !isPausedTimeout && !isNeedsAttention && !isCancelled && (jobStage == "failed" || stateStatus == "failed" || (runStatus == "completed" && runConclusion != null && runConclusion != "success"))
+    val isActive: Boolean get() = !isComplete && !isFailed && !isNeedsAttention && !isCancelled && !isPausedTimeout && (
         runStatus in setOf("queued", "in_progress", "waiting", "pending", "requested") ||
             jobStage in setOf("running", "continuing") ||
+            stateStatus == "running" ||
             (runStatus == null && jobStage == null && (System.currentTimeMillis() - createdAtMs) < 12 * 60 * 60 * 1000L)
         )
+    val effectiveGeneration: Int get() = maxOf(handoverGeneration, continuation)
 
     val statusLabel: String
         get() = when {
             isComplete -> if (isInspect) "Files ready" else "Completed"
-            isContinuing -> "Continuing (part ${continuation + 1})"
+            isNeedsAttention -> "Needs attention"
+            isContinuing -> "Continuing (gen ${effectiveGeneration + 1})"
             isPausedTimeout -> "Paused at time limit"
             isCancelled -> "Cancelled"
             isFailed -> "Failed"
@@ -371,7 +392,49 @@ data class JobRecord(
             ?: "Job ${jobId.take(12)}"
 
     val outputAssets: List<ReleaseAsset>
-        get() = assets.filter { it.state == "uploaded" && !it.name.endsWith(".torrent") && it.name != "outputs.zip" }
+        get() = assets.filter {
+            it.state == "uploaded" &&
+                !it.name.endsWith(".torrent") &&
+                !it.name.endsWith(".manifest.json") &&
+                !ActionsDefaults.SPLIT_PART_REGEX.matches(it.name) &&
+                !it.name.endsWith(".uploading") &&
+                it.name != "outputs.zip"
+        }
+    val splitPackages: List<SplitPackage>
+        get() {
+            val uploaded = assets.filter { it.state == "uploaded" }
+            val byName = uploaded.associateBy { it.name }
+            val manifests = uploaded.filter { it.name.endsWith(".manifest.json") }
+            val bases = LinkedHashSet<String>()
+            manifests.forEach { bases += it.name.removeSuffix(".manifest.json") }
+            uploaded.forEach { a ->
+                ActionsDefaults.SPLIT_PART_REGEX.matchEntire(a.name)?.let { m ->
+                    bases += m.groupValues[1]
+                }
+            }
+            return bases.map { base ->
+                val man = byName["$base.manifest.json"]
+                val parts = uploaded.filter { it.name.startsWith("$base.part") }.sortedBy { it.name }
+                val missing = mutableListOf<String>()
+                if (man == null) {
+                    missing += "$base.manifest.json"
+                } else {
+                    val fp = files.firstOrNull { it.manifestAsset == man.name || it.assetName == base }
+                    val expectedParts = fp?.partAssets ?: emptyList()
+                    for (pn in expectedParts) {
+                        if (pn !in byName) missing += pn
+                    }
+                }
+                SplitPackage(
+                    baseName = base,
+                    displayName = displayNameForAsset(base),
+                    manifestAsset = man,
+                    partAssets = parts,
+                    missingParts = missing,
+                    totalBytes = parts.sumOf { it.sizeBytes },
+                )
+            }
+        }
 
     val zipAsset: ReleaseAsset?
         get() = assets.firstOrNull { it.state == "uploaded" && it.name == "outputs.zip" }
@@ -474,6 +537,8 @@ data class JobRecord(
                 displayName = ev.optString("display_name").takeIf { it.isNotBlank() && !ev.isNull("display_name") } ?: prev?.displayName,
                 assetName = ev.optString("asset_name").takeIf { it.isNotBlank() && !ev.isNull("asset_name") } ?: prev?.assetName,
                 srtAsset = ev.optString("srt_asset").takeIf { it.isNotBlank() && !ev.isNull("srt_asset") } ?: prev?.srtAsset,
+                manifestAsset = ev.optString("manifest_asset").takeIf { it.isNotBlank() && !ev.isNull("manifest_asset") } ?: prev?.manifestAsset,
+                partAssets = ev.optJSONArray("part_assets")?.let { pa -> (0 until pa.length()).mapNotNull { k -> pa.optString(k).takeIf { it.isNotBlank() } } } ?: prev?.partAssets ?: emptyList(),
                 percent = ev.optDoubleOrNull("percent"),
                 bytes = ev.optLongOrNull("bytes"),
                 totalBytes = ev.optLongOrNull("total_bytes") ?: prev?.totalBytes,
@@ -508,6 +573,27 @@ data class JobRecord(
         )
     }
 
+    fun withState(stateJson: JSONObject?): JobRecord {
+        if (stateJson == null) return this
+        val gen = stateJson.optInt("handover_generation", handoverGeneration)
+        val owner = stateJson.optString("lease_owner").takeIf { it.isNotBlank() && !stateJson.isNull("lease_owner") }
+        val hbSec = stateJson.optDoubleOrNull("last_heartbeat") ?: stateJson.optDoubleOrNull("heartbeat")
+        val expSec = stateJson.optDoubleOrNull("lease_expiry")
+        val stStatus = stateJson.optString("status").takeIf { it.isNotBlank() && !stateJson.isNull("status") }
+        val reason = stateJson.optString("reason").takeIf { it.isNotBlank() && !stateJson.isNull("reason") }
+        val stateRunId = stateJson.optString("run_id").toLongOrNull()?.takeIf { it > 0L }
+            ?: stateJson.optLongOrNull("run_id")?.takeIf { it > 0L }
+        return copy(
+            runId = if (stateRunId != null && (runId == null || stateRunId > runId)) stateRunId else runId,
+            handoverGeneration = maxOf(handoverGeneration, gen),
+            leaseOwner = owner,
+            lastHeartbeatMs = hbSec?.let { (it * 1000.0).toLong() } ?: lastHeartbeatMs,
+            leaseExpiryMs = expSec?.let { (it * 1000.0).toLong() } ?: leaseExpiryMs,
+            stateStatus = stStatus ?: stateStatus,
+            needsAttentionReason = reason ?: needsAttentionReason,
+        )
+    }
+
     fun toCacheJson(): JSONObject = JSONObject()
         .put("job_id", jobId)
         .putOpt("title", title)
@@ -521,6 +607,11 @@ data class JobRecord(
         .putOpt("job_stage", jobStage)
         .put("failed_count", failedCount)
         .put("continuation", continuation)
+        .put("handover_generation", handoverGeneration)
+        .putOpt("lease_owner", leaseOwner)
+        .putOpt("last_heartbeat_ms", lastHeartbeatMs)
+        .putOpt("state_status", stateStatus)
+        .putOpt("needs_attention_reason", needsAttentionReason)
         .put("last_updated_ms", lastUpdatedMs)
 
     companion object {
@@ -539,6 +630,11 @@ data class JobRecord(
                 jobStage = j.optString("job_stage").takeIf { it.isNotBlank() && !j.isNull("job_stage") },
                 failedCount = j.optInt("failed_count", 0),
                 continuation = j.optInt("continuation", 0),
+                handoverGeneration = j.optInt("handover_generation", 0),
+                leaseOwner = j.optString("lease_owner").takeIf { it.isNotBlank() && !j.isNull("lease_owner") },
+                lastHeartbeatMs = j.optLongOrNull("last_heartbeat_ms"),
+                stateStatus = j.optString("state_status").takeIf { it.isNotBlank() && !j.isNull("state_status") },
+                needsAttentionReason = j.optString("needs_attention_reason").takeIf { it.isNotBlank() && !j.isNull("needs_attention_reason") },
                 lastUpdatedMs = j.optLong("last_updated_ms", System.currentTimeMillis()),
             )
         }
@@ -561,6 +657,7 @@ data class DownloadItem(
     val savedUri: String? = null,
     val savedDisplayPath: String? = null,
     val error: String? = null,
+    val sourceUrl: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis(),
 ) {
     val progress: Float
@@ -579,6 +676,7 @@ data class DownloadItem(
         .putOpt("saved_uri", savedUri)
         .putOpt("saved_path", savedDisplayPath)
         .putOpt("error", error)
+        .putOpt("source_url", sourceUrl)
         .put("updated_at_ms", updatedAtMs)
 
     companion object {
@@ -597,6 +695,7 @@ data class DownloadItem(
                 savedUri = j.optString("saved_uri").takeIf { it.isNotBlank() && !j.isNull("saved_uri") },
                 savedDisplayPath = j.optString("saved_path").takeIf { it.isNotBlank() && !j.isNull("saved_path") },
                 error = j.optString("error").takeIf { it.isNotBlank() && !j.isNull("error") },
+                sourceUrl = j.optString("source_url").takeIf { it.isNotBlank() && !j.isNull("source_url") },
                 updatedAtMs = j.optLong("updated_at_ms", System.currentTimeMillis()),
             )
         }
@@ -688,11 +787,8 @@ object ActionsFormat {
         }
     }
 
-    fun generateJobId(prefix: String = "job"): String {
-        val hex = UUID.randomUUID().toString().replace("-", "").take(16)
-        val ts = (System.currentTimeMillis() / 1000L).toString(36)
-        return "${prefix}_${ts}_$hex"
-    }
+    fun generateJobId(@Suppress("UNUSED_PARAMETER") prefix: String = "job"): String =
+        UUID.randomUUID().toString().lowercase(Locale.US)
 
     fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
         .digest(bytes)
@@ -705,6 +801,8 @@ object ActionsFormat {
         "source_fetch_failed" -> "Could not download the source file."
         "processing_or_publish_failed" -> "Encoding or uploading failed (files must be under 2 GiB)."
         "package_or_publish_failed" -> "ZIP creation failed (archive must be under 2 GiB)."
+        "insufficient_disk_space" -> "Runner did not have enough free disk space for this file."
+        "handover_failed" -> "Automatic handover failed; checkpoint preserved for retry."
         "inspect_failed" -> "Could not retrieve torrent metadata (no peers or invalid link)."
         null -> "Unknown error"
         else -> code.replace('_', ' ')

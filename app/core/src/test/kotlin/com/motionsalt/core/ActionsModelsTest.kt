@@ -72,4 +72,34 @@ class ActionsModelsTest {
         assertFalse(ActionsFormat.isValidSource("file:///etc/passwd"))
         assertFalse(ActionsFormat.isValidSource("not a url"))
     }
+
+    @Test fun `job record tracks handover generation, lease, needs_attention, split packages and uuid ids`() {
+        val uuid = ActionsFormat.generateJobId()
+        assertTrue(ActionsDefaults.UUID_TAG_REGEX.matches("job-$uuid"))
+        val compactCfg = JobConfig(mode = CompressionMode.Compact, targetHeight = 480, downloadOnly = true)
+        assertEquals("compact", compactCfg.applyToManifest(JSONObject()).getString("mode"))
+
+        val state = JSONObject()
+            .put("run_id", 9001L)
+            .put("handover_generation", 2)
+            .put("lease_owner", "runner-2")
+            .put("last_heartbeat", 1700000100.0)
+            .put("status", "needs_attention")
+            .put("reason", "Handover failed after 3 attempts")
+        val rec = JobRecord(
+            jobId = uuid,
+            assets = listOf(
+                ReleaseAsset(1L, "file1-1.mkv.manifest.json", 512L, "uploaded"),
+                ReleaseAsset(2L, "file1-1.mkv.part001", 1000L, "uploaded"),
+                ReleaseAsset(3L, "file1-1.mkv.part002", 500L, "uploaded"),
+            ),
+        ).withState(state)
+        assertTrue(rec.isNeedsAttention)
+        assertEquals(2, rec.effectiveGeneration)
+        assertEquals("runner-2", rec.leaseOwner)
+        assertEquals(9001L, rec.runId)
+        assertEquals(1, rec.splitPackages.size)
+        assertTrue(rec.splitPackages.first().isComplete)
+        assertEquals(1500L, rec.splitPackages.first().totalBytes)
+    }
 }

@@ -24,6 +24,9 @@ import com.motionsalt.core.LocalLogEntry
 import com.motionsalt.core.ParsedTorrent
 import com.motionsalt.core.Redaction
 import com.motionsalt.core.ReleaseAsset
+import com.motionsalt.core.SplitManifest
+import com.motionsalt.core.SplitPackage
+import com.motionsalt.core.SplitStorage
 import com.motionsalt.core.StagedTorrentSource
 import com.motionsalt.core.StoreSecretState
 import com.motionsalt.core.TorrentParser
@@ -67,6 +70,7 @@ data class ActionsUiState(
     val notice: String? = null,
     val jobConfig: JobConfig = JobConfig(),
     val autoDownloadFinished: Boolean = false,
+    val storageWarnGb: Int = ActionsDefaults.DEFAULT_STORAGE_WARN_GB,
     val activeInspectJobId: String? = null,
 ) {
     val isConnected: Boolean get() = hasPat && connection != null
@@ -118,6 +122,7 @@ object ActionsRepository {
             downloads = cachedDownloads,
             jobConfig = prefs.jobConfig,
             autoDownloadFinished = prefs.autoDownloadFinished,
+            storageWarnGb = prefs.storageWarnGb,
         )
         if (conn != null) {
             log("INFO", "Restored GitHub Actions connection for @${conn.username}.")
@@ -173,6 +178,12 @@ object ActionsRepository {
         val norm = config.normalized()
         prefs.jobConfig = norm
         _state.update { it.copy(jobConfig = norm) }
+    }
+
+    fun setStorageWarnGb(gb: Int) {
+        val clamped = gb.coerceIn(1, 5000)
+        prefs.storageWarnGb = clamped
+        _state.update { it.copy(storageWarnGb = clamped) }
     }
 
     fun setAutoDownloadFinished(enabled: Boolean) {
@@ -530,13 +541,16 @@ object ActionsRepository {
         scope.launch {
             try {
                 val pat = currentPat()
-                val newRunId = client.dispatchProcessingJob(pat, conn.processorOwner, conn.processorRepo, jobId)
+                val gen = job.effectiveGeneration.takeIf { it > 0 }
+                val newRunId = client.dispatchProcessingJob(pat, conn.processorOwner, conn.processorRepo, jobId, generation = gen)
                 upsertJob(
                     job.copy(
                         runId = newRunId ?: job.runId,
                         runStatus = "queued",
                         runConclusion = null,
                         jobStage = "running",
+                        stateStatus = "running",
+                        needsAttentionReason = null,
                         lastUpdatedMs = System.currentTimeMillis(),
                     ),
                 )
@@ -553,23 +567,42 @@ object ActionsRepository {
     fun deleteRemoteJob(jobId: String) {
         val conn = _state.value.connection ?: return
         val job = _state.value.jobs.firstOrNull { it.jobId == jobId } ?: return
+        val knownIds = _state.value.jobs.mapTo(HashSet()) { it.jobId }
         scope.launch {
             try {
                 val pat = currentPat()
-                job.releaseId?.let { rid ->
-                    client.deleteProcessingRelease(pat, conn.storageOwner, conn.storageRepo, jobId, rid)
-                }
-            } catch (t: Throwable) {
-                log("WARN", "Could not delete remote release for $jobId: ${safeErr(t)}")
-            }
-            _state.update { s ->
-                val next = s.jobs.filterNot { it.jobId == jobId }
-                prefs.saveJobsCache(next)
-                s.copy(
-                    jobs = next,
-                    selectedJobId = if (s.selectedJobId == jobId) null else s.selectedJobId,
-                    notice = "Removed job from history.",
+                val isUuid = ActionsDefaults.UUID_TAG_REGEX.matches("job-$jobId")
+                val res = client.deleteProcessingReleaseChecked(
+                    pat = pat,
+                    storageOwner = conn.storageOwner,
+                    storageRepo = conn.storageRepo,
+                    jobId = jobId,
+                    expectedReleaseId = job.releaseId,
+                    knownJobIds = knownIds,
+                    requireUuidTag = isUuid,
                 )
+                if (!res.deleted) {
+                    val err = res.error ?: "Remote cleanup did not complete."
+                    upsertJob(job.copy(deleteError = err))
+                    _state.update { it.copy(notice = "Delete failed: $err") }
+                    log("ERROR", "Delete check failed for $jobId: $err")
+                    return@launch
+                }
+                _state.update { s ->
+                    val next = s.jobs.filterNot { it.jobId == jobId }
+                    prefs.saveJobsCache(next)
+                    s.copy(
+                        jobs = next,
+                        selectedJobId = if (s.selectedJobId == jobId) null else s.selectedJobId,
+                        notice = "Confirmed: private release, tag, and job files deleted from GitHub.",
+                    )
+                }
+                log("INFO", "Confirmed deletion of release, tag, and state files for job $jobId.")
+            } catch (t: Throwable) {
+                val msg = safeErr(t)
+                upsertJob(job.copy(deleteError = msg))
+                _state.update { it.copy(notice = "Delete failed: $msg") }
+                log("ERROR", "Could not delete remote release for $jobId: $msg")
             }
         }
     }
@@ -601,7 +634,11 @@ object ActionsRepository {
                     if (jid.isBlank()) continue
                     val createdMs = GitHubClient.parseIsoInstantMs(rel.optString("created_at")) ?: System.currentTimeMillis()
                     val base = merged[jid] ?: JobRecord(jobId = jid, createdAtMs = createdMs)
-                    merged[jid] = base.withRelease(rel)
+                    val withRel = base.withRelease(rel)
+                    val stJson = if (withRel.isActive || withRel.isContinuing || withRel.isNeedsAttention) {
+                        runCatching { client.readProcessingState(pat, conn.storageOwner, conn.storageRepo, jid) }.getOrNull()
+                    } else null
+                    merged[jid] = withRel.withState(stJson)
                 }
                 for ((jid, r) in latestRunByJob) {
                     val createdMs = GitHubClient.parseIsoInstantMs(r.optString("created_at")) ?: System.currentTimeMillis()
@@ -634,13 +671,14 @@ object ActionsRepository {
         val existing = _state.value.jobs.firstOrNull { it.jobId == jobId } ?: return
         val pat = runCatching { currentPat() }.getOrNull() ?: return
         val rel = client.readProcessingRelease(pat, conn.storageOwner, conn.storageRepo, jobId)
-        val afterRel = existing.withRelease(rel)
+        val stJson = runCatching { client.readProcessingState(pat, conn.storageOwner, conn.storageRepo, jobId) }.getOrNull()
+        val afterRel = existing.withRelease(rel).withState(stJson)
         val rid = afterRel.runId ?: client.findProcessingRun(pat, conn.processorOwner, conn.processorRepo, jobId)
         val updated = if (rid != null) {
             val run = client.getProcessingRun(pat, conn.processorOwner, conn.processorRepo, rid)
-            // If continuing, check whether a newer run with the same msd-<jobId> title was queued.
-            val newestRid = if (afterRel.isContinuing && run.optString("status") == "completed") {
-                client.findProcessingRun(pat, conn.processorOwner, conn.processorRepo, jobId) ?: rid
+            // Always check for a newer run across handovers or sweeper restarts.
+            val newestRid = if (afterRel.isContinuing || afterRel.handoverGeneration > existing.handoverGeneration || run.optString("status") == "completed") {
+                maxOf(rid, client.findProcessingRun(pat, conn.processorOwner, conn.processorRepo, jobId) ?: rid)
             } else {
                 rid
             }
@@ -717,7 +755,260 @@ object ActionsRepository {
                     if (!already) downloadAsset(j, asset)
                 }
             }
+            for (pkg in j.splitPackages) {
+                if (!pkg.isComplete) continue
+                val key = "${j.jobId}:split:${pkg.baseName}"
+                if (autoQueuedAssets.add(key)) {
+                    val already = _state.value.downloads.any {
+                        it.id == key &&
+                            it.state in setOf(DownloadItemState.Done, DownloadItemState.Downloading, DownloadItemState.Queued)
+                    }
+                    if (!already) downloadSplitPackage(j, pkg)
+                }
+            }
         }
+    }
+
+    /** Direct Download-only mode: download HTTP(S) URLs straight to device with zero GitHub Release storage. */
+    fun submitDirectDownloadOnly(links: List<String>, onResult: (Result<Int>) -> Unit) {
+        val ctx = appContext ?: return onResult(Result.failure(IllegalStateException("App not initialized")))
+        val clean = links.map(String::trim).filter(String::isNotBlank).distinct()
+        val httpLinks = clean.filter { !ActionsFormat.isMagnetUri(it) && !ActionsFormat.isTorrentUrl(it) }
+        if (httpLinks.isEmpty()) {
+            return onResult(Result.failure(IllegalArgumentException("Direct download-only mode supports HTTP(S) links; torrents require Actions processing.")))
+        }
+        httpLinks.forEach { url ->
+            val saveName = ActionsFormat.sanitizeFileName(url.substringBefore('?').substringAfterLast('/'))
+            val dlId = "direct:${ActionsFormat.sha256Hex(url.toByteArray()).take(16)}"
+            startDirectDownload(ctx, dlId, url, saveName)
+        }
+        _state.update { it.copy(notice = "Queued ${httpLinks.size} direct download(s) without GitHub storage.") }
+        onResult(Result.success(httpLinks.size))
+    }
+
+    private fun startDirectDownload(ctx: Context, dlId: String, url: String, saveName: String) {
+        val existing = _state.value.downloads.firstOrNull { it.id == dlId && it.state == DownloadItemState.Downloading }
+        if (existing != null) return
+        val initial = DownloadItem(
+            id = dlId,
+            jobId = "direct",
+            assetId = 0L,
+            assetName = saveName,
+            saveName = saveName,
+            sizeBytes = 0L,
+            sourceUrl = url,
+            state = DownloadItemState.Downloading,
+        )
+        upsertDownload(initial)
+        val cancelFlag = AtomicBoolean(false)
+        val dlJob = scope.launch {
+            val cacheDir = File(ctx.cacheDir, "msd_dl").apply { mkdirs() }
+            val tempFile = File(cacheDir, "${dlId.replace(':', '_')}.tmp")
+            try {
+                val totalRead = tempFile.outputStream().use { out ->
+                    client.downloadPublicDirect(
+                        url = url,
+                        target = out,
+                        onProgress = { dl, tot, bps ->
+                            upsertDownload(
+                                initial.copy(
+                                    state = DownloadItemState.Downloading,
+                                    downloadedBytes = dl,
+                                    sizeBytes = tot,
+                                    speedBps = bps,
+                                    updatedAtMs = System.currentTimeMillis(),
+                                ),
+                                persist = false,
+                            )
+                        },
+                        isCancelled = { cancelFlag.get() },
+                    )
+                }
+                val mime = ActionsFormat.mimeForFileName(saveName)
+                val (savedUri, displayPath) = saveVerifiedFile(ctx, tempFile, saveName, mime)
+                upsertDownload(
+                    initial.copy(
+                        state = DownloadItemState.Done,
+                        sizeBytes = totalRead,
+                        downloadedBytes = totalRead,
+                        speedBps = 0L,
+                        savedUri = savedUri.toString(),
+                        savedDisplayPath = displayPath,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                log("INFO", "Direct downloaded $saveName (${ActionsFormat.formatBytes(totalRead)}) with zero GitHub storage.")
+            } catch (t: Throwable) {
+                val cancelled = cancelFlag.get() || t is CancellationException
+                upsertDownload(
+                    initial.copy(
+                        state = if (cancelled) DownloadItemState.Cancelled else DownloadItemState.Failed,
+                        speedBps = 0L,
+                        error = if (cancelled) null else safeErr(t),
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+            } finally {
+                tempFile.delete()
+                activeDownloadJobs.remove(dlId)
+            }
+        }
+        activeDownloadJobs[dlId] = dlJob to cancelFlag
+    }
+
+    /**
+     * Download a split output: fetch manifest with auth, verify all parts exist on the release,
+     * resume/skip any already hash-verified cached parts, download remaining parts with auth,
+     * verify each part's SHA-256, reassemble in order, verify final SHA-256, save, and delete parts.
+     */
+    fun downloadSplitPackage(job: JobRecord, pkg: SplitPackage) {
+        val ctx = appContext ?: return
+        val conn = _state.value.connection ?: return
+        val id = "${job.jobId}:split:${pkg.baseName}"
+        val existing = _state.value.downloads.firstOrNull { it.id == id && it.state == DownloadItemState.Downloading }
+        if (existing != null) return
+        val manAsset = pkg.manifestAsset
+        if (manAsset == null) {
+            upsertDownload(
+                DownloadItem(
+                    id = id,
+                    jobId = job.jobId,
+                    assetId = 0L,
+                    assetName = "${pkg.baseName}.manifest.json",
+                    saveName = pkg.displayName,
+                    sizeBytes = pkg.totalBytes,
+                    state = DownloadItemState.Failed,
+                    error = "Missing manifest asset (${pkg.baseName}.manifest.json). Upload may still be in progress.",
+                ),
+            )
+            return
+        }
+        val initial = DownloadItem(
+            id = id,
+            jobId = job.jobId,
+            assetId = manAsset.id,
+            assetName = manAsset.name,
+            saveName = pkg.displayName,
+            sizeBytes = pkg.totalBytes,
+            digest = manAsset.digest,
+            state = DownloadItemState.Downloading,
+        )
+        upsertDownload(initial)
+        val cancelFlag = AtomicBoolean(false)
+        val dlJob = scope.launch {
+            val splitDir = File(ctx.cacheDir, "msd_split/${job.jobId}/${ActionsFormat.sanitizeFileName(pkg.baseName)}").apply { mkdirs() }
+            val manFile = File(splitDir, manAsset.name)
+            val reassembledTemp = File(splitDir, "${ActionsFormat.sanitizeFileName(pkg.baseName)}.reassembled")
+            try {
+                val pat = currentPat()
+                manFile.outputStream().use { out ->
+                    client.downloadProcessingAsset(
+                        pat = pat,
+                        owner = conn.storageOwner,
+                        repo = conn.storageRepo,
+                        assetId = manAsset.id,
+                        size = manAsset.sizeBytes,
+                        digest = manAsset.digest,
+                        target = out,
+                        isCancelled = { cancelFlag.get() },
+                    )
+                }
+                val manifest = SplitManifest.fromJson(JSONObject(manFile.readText(Charsets.UTF_8)))
+                val latestRel = runCatching { client.readProcessingRelease(pat, conn.storageOwner, conn.storageRepo, job.jobId) }.getOrNull()
+                val liveAssets = (latestRel?.let { job.withRelease(it).assets } ?: job.assets)
+                    .filter { it.state == "uploaded" }
+                    .associateBy { it.name }
+                val missing = manifest.parts.map { it.name }.filter { it !in liveAssets }
+                if (missing.isNotEmpty()) {
+                    throw IOException("Missing split part(s) on GitHub Release: ${missing.joinToString(", ")}")
+                }
+                var completedBytes = 0L
+                val totalBytes = manifest.originalSize
+                for (part in manifest.parts) {
+                    if (cancelFlag.get()) throw IOException("Download cancelled")
+                    val partFile = File(splitDir, part.name)
+                    if (SplitStorage.isPartAlreadyVerified(partFile, part.size, part.sha256)) {
+                        completedBytes += part.size
+                        upsertDownload(
+                            initial.copy(
+                                state = DownloadItemState.Downloading,
+                                sizeBytes = totalBytes,
+                                downloadedBytes = completedBytes,
+                                updatedAtMs = System.currentTimeMillis(),
+                            ),
+                            persist = false,
+                        )
+                        continue
+                    }
+                    partFile.delete()
+                    val asset = liveAssets.getValue(part.name)
+                    partFile.outputStream().use { out ->
+                        client.downloadProcessingAsset(
+                            pat = pat,
+                            owner = conn.storageOwner,
+                            repo = conn.storageRepo,
+                            assetId = asset.id,
+                            size = part.size,
+                            digest = "sha256:${part.sha256}",
+                            target = out,
+                            onProgress = { dl, _, bps ->
+                                upsertDownload(
+                                    initial.copy(
+                                        state = DownloadItemState.Downloading,
+                                        sizeBytes = totalBytes,
+                                        downloadedBytes = completedBytes + dl,
+                                        speedBps = bps,
+                                        updatedAtMs = System.currentTimeMillis(),
+                                    ),
+                                    persist = false,
+                                )
+                            },
+                            isCancelled = { cancelFlag.get() },
+                        )
+                    }
+                    if (!SplitStorage.isPartAlreadyVerified(partFile, part.size, part.sha256)) {
+                        partFile.delete()
+                        throw IOException("Downloaded split part ${part.name} failed SHA-256 verification.")
+                    }
+                    completedBytes += part.size
+                }
+                SplitStorage.reassembleParts(manifest, splitDir, reassembledTemp, removeParts = true)
+                manFile.delete()
+                val mime = ActionsFormat.mimeForFileName(pkg.displayName)
+                val (savedUri, displayPath) = saveVerifiedFile(ctx, reassembledTemp, pkg.displayName, mime)
+                reassembledTemp.delete()
+                splitDir.deleteRecursively()
+                upsertDownload(
+                    initial.copy(
+                        state = DownloadItemState.Done,
+                        sizeBytes = totalBytes,
+                        downloadedBytes = totalBytes,
+                        speedBps = 0L,
+                        savedUri = savedUri.toString(),
+                        savedDisplayPath = displayPath,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                log("INFO", "Downloaded, verified, and reassembled ${pkg.displayName} (${manifest.parts.size} parts).")
+                notifyUser("Reassembled ${pkg.displayName}", "Saved to $displayPath", openDownloads = true)
+            } catch (t: Throwable) {
+                val cancelled = cancelFlag.get() || t is CancellationException
+                reassembledTemp.delete()
+                // Note: keep verified parts in splitDir on cancel/failure so retry resumes cleanly!
+                upsertDownload(
+                    initial.copy(
+                        state = if (cancelled) DownloadItemState.Cancelled else DownloadItemState.Failed,
+                        speedBps = 0L,
+                        error = if (cancelled) null else safeErr(t),
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                if (!cancelled) log("ERROR", "Split download failed for ${pkg.displayName}: ${safeErr(t)}")
+            } finally {
+                activeDownloadJobs.remove(id)
+            }
+        }
+        activeDownloadJobs[id] = dlJob to cancelFlag
     }
 
     fun downloadAssets(job: JobRecord, assets: List<ReleaseAsset>) {
@@ -833,8 +1124,27 @@ object ActionsRepository {
     }
 
     fun retryDownload(item: DownloadItem) {
+        val ctx = appContext ?: return
+        if (item.id.startsWith("direct:") && !item.sourceUrl.isNullOrBlank()) {
+            startDirectDownload(ctx, item.id, item.sourceUrl!!, item.saveName)
+            return
+        }
         val job = _state.value.jobs.firstOrNull { it.jobId == item.jobId }
             ?: JobRecord(jobId = item.jobId)
+        if (item.id.contains(":split:")) {
+            val base = item.id.substringAfter(":split:")
+            val pkg = job.splitPackages.firstOrNull { it.baseName == base }
+                ?: SplitPackage(
+                    baseName = base,
+                    displayName = item.saveName,
+                    manifestAsset = if (item.assetId > 0L) ReleaseAsset(item.assetId, item.assetName, item.sizeBytes, "uploaded", item.digest) else null,
+                    partAssets = emptyList(),
+                    missingParts = emptyList(),
+                    totalBytes = item.sizeBytes,
+                )
+            downloadSplitPackage(job, pkg)
+            return
+        }
         val asset = ReleaseAsset(item.assetId, item.assetName, item.sizeBytes, "uploaded", item.digest)
         downloadAsset(job, asset)
     }

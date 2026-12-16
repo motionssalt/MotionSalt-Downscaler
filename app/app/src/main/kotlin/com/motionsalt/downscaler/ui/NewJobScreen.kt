@@ -210,6 +210,24 @@ fun NewJobScreen(
         }
         val effConfig = if (customH != null) config.copy(targetHeight = customH) else config
         val links = linksText.lineSequence().map(String::trim).filter(String::isNotBlank).toList()
+        if (effConfig.downloadOnly) {
+            if (torrents.isNotEmpty() || links.any { ActionsFormat.isMagnetUri(it) || ActionsFormat.isTorrentUrl(it) }) {
+                localError = "Direct download-only mode supports HTTP(S) links only; torrents require GitHub Actions."
+                return
+            }
+            ActionsRepository.submitDirectDownloadOnly(links) { res ->
+                res.onSuccess {
+                    title = ""
+                    linksText = ""
+                    manualSelectSpec = ""
+                    torrents = emptyList()
+                    onJobSubmitted()
+                }.onFailure { err ->
+                    localError = err.message ?: "Failed to queue direct download."
+                }
+            }
+            return
+        }
         ActionsRepository.submitJob(
             title = title,
             links = links,
@@ -406,6 +424,59 @@ fun NewJobScreen(
             }
         }
 
+        val estimatedSourceBytes = torrents.sumOf { it.selectedBytes }
+        val warnThresholdBytes = state.storageWarnGb.toLong() * 1_073_741_824L
+        if (!config.downloadOnly && (estimatedSourceBytes >= warnThresholdBytes || linkLines.size >= 15)) {
+            item {
+                Surface(
+                    color = Ms.colors.warningContainer,
+                    contentColor = Ms.colors.onWarningContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Icon(MsIcons.Warning, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Text(
+                                buildString {
+                                    if (estimatedSourceBytes >= warnThresholdBytes) {
+                                        append("Selected sources total ${ActionsFormat.formatBytes(estimatedSourceBytes)} (above your ${state.storageWarnGb} GB warning threshold). ")
+                                    } else {
+                                        append("${linkLines.size} links queued. ")
+                                    }
+                                    append("GitHub Releases limit each asset to <2 GiB (larger outputs split automatically) and standard runners have ~14 GB SSD per file. Very large archives risk hitting GitHub storage limits.")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                customHeight = ""
+                                ActionsRepository.updateJobConfig(
+                                    config.copy(mode = CompressionMode.Compact, targetHeight = 480, downloadOnly = false),
+                                )
+                            }) {
+                                Text("Use Compact (480p)")
+                            }
+                            if (!hasMagnetOrTorrentLink && torrents.isEmpty()) {
+                                OutlinedButton(onClick = {
+                                    ActionsRepository.updateJobConfig(config.copy(downloadOnly = true))
+                                }) {
+                                    Text("Switch to Download-only")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Compression card
         item {
             TonalCard {
@@ -545,9 +616,26 @@ fun NewJobScreen(
                 TextButton(onClick = { showAdvanced = !showAdvanced }) {
                     Icon(if (showAdvanced) MsIcons.ExpandLess else MsIcons.ExpandMore, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
-                    Text("Audio, container & speed preset")
+                    Text("Audio, container, mode & speed preset")
                 }
                 if (showAdvanced) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Download-only (no GitHub storage)", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Downloads HTTP(S) links straight to this phone and skips GitHub Actions & Releases.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = config.downloadOnly,
+                            onCheckedChange = { ActionsRepository.updateJobConfig(config.copy(downloadOnly = it)) },
+                        )
+                    }
                     Text("Container", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutputContainer.entries.forEach { c ->
@@ -616,7 +704,7 @@ fun NewJobScreen(
                     Spacer(Modifier.width(10.dp))
                     Text("Staging & dispatching…")
                 } else {
-                    Text("Start processing")
+                    Text(if (config.downloadOnly) "Queue direct download" else "Start processing")
                 }
             }
             Spacer(Modifier.height(24.dp))
