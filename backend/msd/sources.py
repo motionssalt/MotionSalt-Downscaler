@@ -2,6 +2,7 @@
 from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import copy
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -20,6 +21,9 @@ class SourceManager:
         self.ctx = ctx
         self.root = Path(ctx.content_dir) / f"msd-{ctx.session_id}"
         self.root.mkdir(parents=True, exist_ok=True)
+        # Session-independent on purpose: partial downloads survive a backend restart on the same runtime.
+        self.dl_root = Path(ctx.content_dir) / "msd-downloads"
+        self.dl_root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.closed = threading.Event()
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="msd-src")
@@ -49,15 +53,27 @@ class SourceManager:
             b = self.batches.pop(bid, None)
             if not b:
                 raise not_found("Batch")
+        shutil.rmtree(self.dl_root / bid, ignore_errors=True)
         shutil.rmtree(self.root / "batches" / bid, ignore_errors=True)
 
-    def add_links(self, urls: list[str], connections: int = 4, auto_process: dict | None = None) -> dict:
+    def add_links(self, urls: list[str], connections: int = 4, auto_process: dict | None = None, parallel: int = 1) -> dict:
         clean = [u.strip() for u in urls if u and u.strip()]
         if not clean:
             raise ApiError(422, "empty_links", "Paste at least one HTTP(S) or Google Drive link.")
-        bid = uuid4().hex[:12]
+        parallel = max(1, min(4, int(parallel or 1)))
+        free = shutil.disk_usage(self.ctx.content_dir).free
+        if free < 512 * 1024 * 1024:
+            raise ApiError(507, "low_disk", f"Only {free / 1048576:.0f} MB free on the runtime; free space or reconnect before downloading.")
+        # The id (and so the folder) comes from the link set: submitting the same links again after a restart
+        # finds the partial files and continues, and submitting them twice at once cannot start two writers.
+        bid = hashlib.sha256("\n".join(sorted(clean)).encode()).hexdigest()[:12]
+        with self.lock:
+            existing = self.batches.get(bid)
+            if existing and existing["state"] == "downloading":
+                self.ctx.alog.warning("These links are already downloading; showing the running transfer.", scope="http")
+                return self.get_batch(bid)
         cancel_ev = threading.Event()
-        batch_dir = self.root / "batches" / bid
+        batch_dir = self.dl_root / bid
         batch_dir.mkdir(parents=True, exist_ok=True)
         batch = {
             "id": bid,
@@ -65,11 +81,12 @@ class SourceManager:
             "state": "downloading",
             "urls": clean,
             "connections": max(1, min(16, int(connections))),
+            "parallel": parallel,
             "items": [],
             "unmatched_subtitles": [],
             "ambiguous_subtitles": [],
             "errors": [],
-            "progress": {"done_links": 0, "total_links": len(clean), "current_file": None, "pct": 0.0, "speed_bps": 0.0},
+            "progress": {"done_links": 0, "total_links": len(clean), "current_file": None, "pct": 0.0, "speed_bps": 0.0, "files": []},
             "created_at": time.time(),
             "_dir": str(batch_dir),
         }
@@ -84,48 +101,77 @@ class SourceManager:
         self.pool.submit(self._run_links_batch, bid, clean, batch_dir, batch["connections"], cancel_ev)
         return self.get_batch(bid)
 
-    def _run_links_batch(self, bid: str, urls: list[str], batch_dir: Path, connections: int, cancel_ev: threading.Event):
-        downloaded_files = []
-        errors = []
+    def _file_row(self, bid: str, key: str, **fields):
         with self.lock:
-            streaming_job = (self.batches.get(bid) or {}).get("job_id") if (self.batches.get(bid) or {}).get("auto_process") else None
-        for idx, url in enumerate(urls):
+            b = self.batches.get(bid)
+            if not b:
+                return
+            rows = b["progress"]["files"]
+            row = next((r for r in rows if r["key"] == key), None)
+            if row is None:
+                row = {"key": key, "filename": key, "state": "waiting", "pct": 0.0, "bytes": 0, "total_bytes": None, "speed_bps": 0.0}
+                rows.append(row)
+            row.update(fields)
+
+    def _run_links_batch(self, bid: str, urls: list[str], batch_dir: Path, connections: int, cancel_ev: threading.Event):
+        downloaded_files: list[Path] = []
+        errors: list[dict] = []
+        glock = threading.Lock()
+        with self.lock:
+            b0 = self.batches.get(bid) or {}
+            streaming_job = b0.get("job_id") if b0.get("auto_process") else None
+            parallel = int(b0.get("parallel") or 1)
+        done_count = [0]
+
+        def one(idx_url):
+            idx, url = idx_url
             if cancel_ev.is_set() or self.closed.is_set():
-                break
+                return
+            key = f"#{idx + 1}"
+            self._file_row(bid, key, filename=url.rsplit("/", 1)[-1][:80] or key, state="downloading")
+
             def on_p(p):
+                self._file_row(bid, key, filename=p["filename"], state="downloading", pct=p["pct"], bytes=p.get("bytes", 0),
+                               total_bytes=p.get("total"), speed_bps=p["speed_bps"])
                 with self.lock:
                     b = self.batches.get(bid)
                     if b:
+                        files = b["progress"]["files"]
                         b["progress"].update({
-                            "current_file": p["filename"],
-                            "pct": p["pct"],
-                            "speed_bps": p["speed_bps"],
-                            "bytes": p["bytes"],
-                            "total_bytes": p["total"],
+                            "current_file": p["filename"], "pct": p["pct"], "speed_bps": sum(r["speed_bps"] or 0 for r in files if r["state"] == "downloading"),
+                            "bytes": p.get("bytes"), "total_bytes": p.get("total"),
                         })
             try:
-                res = download_url(
-                    url,
-                    batch_dir,
-                    connections=connections,
-                    allow_private=getattr(self.ctx, "allow_private_urls", False),
-                    cancel_event=cancel_ev,
-                    on_progress=on_p,
-                    alog=self.ctx.alog,
-                )
+                res = download_url(url, batch_dir, connections=connections, allow_private=getattr(self.ctx, "allow_private_urls", False),
+                                   cancel_event=cancel_ev, on_progress=on_p, alog=self.ctx.alog)
                 new_files = [Path(p) for p in res["extracted"]] if res["extracted"] else [Path(res["path"])]
-                downloaded_files.extend(new_files)
+                self._file_row(bid, key, filename=res["filename"], state="downloaded", pct=100.0, speed_bps=0.0)
+                with glock:
+                    downloaded_files.extend(new_files)
+                    snapshot = list(downloaded_files)
                 if streaming_job:
-                    self._stream_files(bid, batch_dir, downloaded_files, new_files, errors, streaming_job)
+                    self._stream_files(bid, batch_dir, snapshot, new_files, errors, streaming_job)
             except ApiError as exc:
-                errors.append({"url": url, "message": exc.message, "code": exc.code})
+                with glock:
+                    errors.append({"url": url, "message": exc.message, "code": exc.code})
+                self._file_row(bid, key, state="failed", error=exc.message)
                 self.ctx.alog.error(f"Link failed: {exc.message}", scope="http", detail=url)
             except Exception as exc:
-                errors.append({"url": url, "message": str(exc), "code": "download_failed"})
+                with glock:
+                    errors.append({"url": url, "message": str(exc), "code": "download_failed"})
+                self._file_row(bid, key, state="failed", error=str(exc))
                 self.ctx.alog.error(f"Link failed: {exc}", scope="http", exc=exc)
             with self.lock:
+                done_count[0] += 1
                 if bid in self.batches:
-                    self.batches[bid]["progress"]["done_links"] = idx + 1
+                    self.batches[bid]["progress"]["done_links"] = done_count[0]
+
+        if parallel > 1 and len(urls) > 1:
+            with ThreadPoolExecutor(max_workers=parallel, thread_name_prefix="msd-dl") as ex:
+                list(ex.map(one, list(enumerate(urls))))
+        else:
+            for pair in enumerate(urls):
+                one(pair)
 
         if streaming_job:
             self._finish_streaming(bid, errors, streaming_job)

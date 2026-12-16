@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import copy
+import json
 import queue
 import os
 from pathlib import Path
@@ -30,6 +31,70 @@ class JobManager:
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="msd-jobs")
         self.jobs: dict[str, dict] = {}
         self._cancel_events: dict[str, threading.Event] = {}
+        self.state_path = Path(ctx.content_dir) / "msd-jobs-state.json"
+        self._load_previous()
+        self.cleanup_stale()
+
+    # ---- checkpointing: job records outlive the backend process (not the Colab runtime itself) -------------------
+    def _persist(self):
+        try:
+            with self.lock:
+                snap = [{k: v for k, v in j.items() if not k.startswith("_")} for j in list(self.jobs.values())[-30:]]
+                for j in snap:
+                    j["_out_root"] = j.get("output_dir")
+            tmp = self.state_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(snap, default=str))
+            os.replace(tmp, self.state_path)
+        except Exception as exc:  # noqa: BLE001 - checkpointing must never break a running job
+            try:
+                self.ctx.alog.warning(f"Could not save job state: {exc}", scope="process")
+            except Exception:
+                pass
+
+    def _load_previous(self):
+        try:
+            data = json.loads(self.state_path.read_text())
+        except (OSError, ValueError):
+            return
+        n = 0
+        for j in data if isinstance(data, list) else []:
+            if not isinstance(j, dict) or "id" not in j:
+                continue
+            if j.get("state") in ("queued", "running"):
+                j["state"] = "interrupted"
+                j["finished_at"] = j.get("finished_at") or time.time()
+                j["stage"] = {"id": "interrupted", "title": "Interrupted", "index": j.get("counts", {}).get("done", 0), "total": j.get("counts", {}).get("total", 0)}
+                j["error"] = {"code": "runtime_restarted",
+                              "message": "The backend restarted while this job was running. Videos that were already processed are kept; submit the same links again to continue."}
+                n += 1
+            j["_items"] = []
+            j["_out_root"] = j.get("output_dir") or ""
+            j["_work_dir"] = ""
+            self.jobs[j["id"]] = j
+        if self.jobs:
+            self.ctx.alog.warning(f"Recovered {len(self.jobs)} job record(s) from an earlier run ({n} were interrupted).", scope="process")
+
+    def cleanup_stale(self, max_age_s: float = 6 * 3600) -> int:
+        """Remove temporary work folders and empty sessions left by earlier runs. Finished outputs are never touched."""
+        freed = 0
+        base = Path(self.ctx.content_dir)
+        mine = f"msd-{self.ctx.session_id}"
+        try:
+            for d in base.glob("msd-*"):
+                if not d.is_dir() or d.name in (mine, "msd-downloads"):
+                    continue
+                for work in d.glob("jobs/*/work"):
+                    freed += sum(f.stat().st_size for f in work.rglob("*") if f.is_file())
+                    shutil.rmtree(work, ignore_errors=True)
+                has_output = any(f.is_file() for f in d.glob("jobs/*/outputs/**/*"))
+                if not has_output and time.time() - d.stat().st_mtime > max_age_s:
+                    freed += sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+                    shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
+        if freed:
+            self.ctx.alog.info(f"Cleaned {freed / 1048576:.0f} MB of leftover temporary files.", scope="process")
+        return freed
 
     def close(self):
         self.closed.set()
@@ -140,6 +205,7 @@ class JobManager:
             self.jobs[jid] = job
             self._cancel_events[jid] = cancel_ev
 
+        self._persist()
         self.ctx.alog.info(f"Queued processing job: {title}", scope="process")
         self.pool.submit(self._run_job, jid, cancel_ev)
         return self.get(jid)
@@ -170,6 +236,7 @@ class JobManager:
         with self.lock:
             self.jobs[jid] = job
             self._cancel_events[jid] = cancel_ev
+        self._persist()
         self.ctx.alog.info("Auto-processing is on: each video starts as soon as it has downloaded.", scope="process")
         self.pool.submit(self._run_job, jid, cancel_ev)
         return self.get(jid)
@@ -340,6 +407,7 @@ class JobManager:
                         )
                         j["progress"]["pct"] = round(100.0 * (idx + 1) / total, 1)
                         j["progress"]["elapsed_s"] = round(time.monotonic() - t0, 1)
+                self._persist()
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
             self.ctx.activity.end("process")
@@ -377,6 +445,7 @@ class JobManager:
                         "filename": f"{len(ok_res)} processed video(s)",
                         "size_bytes": j["summary"]["total_output_bytes"],
                     }
+        self._persist()
         if j["state"] == "completed":
             self.ctx.alog.success(f"Job complete: {done_cnt} succeeded, {failed_cnt} failed.", scope="process")
 

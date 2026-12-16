@@ -152,6 +152,14 @@ def download_url(
     part = dest_dir / f"{filename}.part"
     t_start = time.monotonic()
 
+    if total_size and target.is_file() and target.stat().st_size == total_size and not part.exists():
+        # Finished by an earlier run (for example before the backend restarted): do not fetch it again.
+        if alog:
+            alog.success(f"{filename} is already downloaded ({total_size / 1048576:.1f} MB); skipping.", scope=scope)
+        if on_progress:
+            on_progress({"filename": filename, "pct": 100.0, "speed_bps": 0.0, "bytes": total_size, "total": total_size})
+        return _finish_download(target, filename, scope, dest_dir, 1, alog, resumed=True)
+
     if alog:
         alog.info(f"Downloading {filename}" + (f" ({total_size / 1048576:.1f} MB)" if total_size else ""), scope=scope)
 
@@ -176,12 +184,23 @@ def download_url(
             on_progress=lambda done, tot, spd: _emit_progress(done, tot, spd, filename, scope, on_progress, alog),
         )
 
+    size_on_disk = part.stat().st_size if part.exists() else 0
+    if total_size and size_on_disk != total_size:
+        # Integrity gate: a short or oversized file must never reach the processing queue.
+        part.unlink(missing_ok=True)
+        Path(str(part) + ".seg.json").unlink(missing_ok=True)
+        raise ApiError(422, "download_failed", f"{filename}: received {size_on_disk} bytes but expected {total_size}. Try again.")
     part.replace(target)
+    Path(str(part) + ".seg.json").unlink(missing_ok=True)
     elapsed = max(0.01, time.monotonic() - t_start)
-    size_bytes = target.stat().st_size
+    used = connections if (accept_ranges and total_size and total_size >= MIN_SPLIT_BYTES and connections > 1) else 1
     if alog:
-        alog.finish(f"dl:{filename}", f"{filename} downloaded ({size_bytes / 1048576:.2f} MB in {elapsed:.1f}s)", level="SUCCESS", scope=scope)
+        alog.finish(f"dl:{filename}", f"{filename} downloaded ({target.stat().st_size / 1048576:.2f} MB in {elapsed:.1f}s, {used} connection(s))", level="SUCCESS", scope=scope)
+    return _finish_download(target, filename, scope, dest_dir, used, alog)
 
+
+def _finish_download(target: Path, filename: str, scope: str, dest_dir: Path, used: int, alog, resumed: bool = False) -> dict:
+    size_bytes = target.stat().st_size
     extracted = []
     if target.suffix.lower() == ".zip":
         if alog:
@@ -189,14 +208,14 @@ def download_url(
         extracted = safe_extract_zip(target, dest_dir / target.stem)
         if alog:
             alog.success(f"Extracted {len(extracted)} file(s) from {filename}", scope=scope)
-
     return {
         "filename": filename,
         "path": str(target),
         "size_bytes": size_bytes,
         "source_type": scope,
-        "connections_used": connections if (accept_ranges and total_size and total_size >= MIN_SPLIT_BYTES and connections > 1) else 1,
+        "connections_used": used,
         "extracted": [str(p) for p in extracted],
+        "reused": resumed,
     }
 
 
