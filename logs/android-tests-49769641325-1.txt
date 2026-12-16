@@ -1,0 +1,100 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.7.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core:processResources NO-SOURCE
+> Task :core:processTestResources NO-SOURCE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :colabhost:preBuild UP-TO-DATE
+> Task :colabhost:preDebugBuild UP-TO-DATE
+> Task :colabhost:processDebugNavigationResources
+> Task :app:processDebugNavigationResources
+> Task :colabhost:generateDebugResources
+> Task :colabhost:packageDebugResources
+> Task :colabhost:javaPreCompileDebug
+> Task :app:javaPreCompileDebug
+> Task :colabhost:parseDebugLocalResources
+> Task :colabhost:writeDebugAarMetadata
+> Task :app:parseDebugLocalResources
+> Task :app:generateDebugRFile
+> Task :colabhost:generateDebugRFile
+> Task :app:mapDebugSourceSetPaths
+> Task :app:checkDebugAarMetadata
+> Task :app:compileDebugNavigationResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :colabhost:extractDeepLinksDebug
+> Task :colabhost:mapDebugSourceSetPaths
+> Task :colabhost:compileDebugLibraryResources
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :colabhost:generateDebugAssets UP-TO-DATE
+> Task :colabhost:mergeDebugAssets
+> Task :colabhost:processDebugManifest
+> Task :app:mergeDebugAssets
+> Task :app:mergeDebugResources
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+
+> Task :app:mergeDebugUnitTestManifest
+/home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest12794698974179396824.xml:25:5-88:19 Warning:
+	application@android:usesCleartextTraffic was tagged at tempFile2ProcessTestManifest12794698974179396824.xml:25 to replace other declarations but no other declaration present
+
+> Task :app:processDebugUnitTestManifest
+> Task :app:processDebugManifestForPackage
+> Task :app:processDebugResources
+> Task :app:packageDebugUnitTestForUnitTest
+> Task :app:generateDebugUnitTestConfig
+
+> Task :core:compileKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/main/kotlin/com/motionsalt/core/dl/DlNotifications.kt:123:73 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Long'.
+
+> Task :core:compileJava NO-SOURCE
+> Task :core:classes UP-TO-DATE
+> Task :core:jar
+
+> Task :core:compileTestKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:102:35 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobVerification'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:103:35 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobVerification'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:104:40 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobVerification'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:106:40 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobAiSubtitleResult'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/Q5ModelsTest.kt:107:34 Unnecessary non-null assertion (!!) on a non-null receiver of type 'JobAiSubtitleResult'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/dl/DlNotificationsTest.kt:76:83 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/dl/DlNotificationsTest.kt:78:79 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/dl/DlNotificationsTest.kt:78:120 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/dl/DownloaderTest.kt:321:68 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Double'.
+
+> Task :core:compileTestJava NO-SOURCE
+> Task :core:testClasses UP-TO-DATE
+> Task :colabhost:compileDebugKotlin
+> Task :core:test
+> Task :colabhost:compileDebugJavaWithJavac NO-SOURCE
+> Task :colabhost:processDebugJavaRes
+> Task :colabhost:bundleLibRuntimeToJarDebug
+> Task :colabhost:bundleLibCompileToJarDebug
+
+> Task :app:compileDebugKotlin FAILED
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/HomeScreen.kt:136:36 Smart cast to 'Double' is impossible, because 'pct' is a public API property declared in different module.
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1797415131168.json
+
+[Incubating] Problems report is available at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 46s
+44 actionable tasks: 44 executed
