@@ -1,0 +1,220 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 243 items
+
+tests/test_auth.py ...........                                           [  4%]
+tests/test_colab.py ..............                                       [ 10%]
+tests/test_connection.py .............................                   [ 22%]
+tests/test_deps.py .......                                               [ 25%]
+tests/test_dlog.py ...........                                           [ 29%]
+tests/test_events.py .......                                             [ 32%]
+tests/test_files_q6.py ......                                            [ 34%]
+tests/test_fresh_env.py .                                                [ 35%]
+tests/test_github_backend.py .....FF                                     [ 38%]
+tests/test_hardware.py .....s.                                           [ 41%]
+tests/test_heartbeat.py .......                                          [ 44%]
+tests/test_inputs_http.py ....                                           [ 45%]
+tests/test_keepalive.py ..............                                   [ 51%]
+tests/test_memguard.py .............                                     [ 56%]
+tests/test_misc.py ..                                                    [ 57%]
+tests/test_notebook.py ..                                                [ 58%]
+tests/test_package_q7_q8.py .....                                        [ 60%]
+tests/test_processor_q5.py .......                                       [ 63%]
+tests/test_resilience.py ......                                          [ 65%]
+tests/test_setup.py ....                                                 [ 67%]
+tests/test_streaming_pipeline.py ...                                     [ 68%]
+tests/test_subtitles.py .............                                    [ 74%]
+tests/test_subtitles_ai.py .....                                         [ 76%]
+tests/test_torrent_real.py ..                                            [ 76%]
+tests/test_torrent_streaming.py .                                        [ 77%]
+tests/test_tunnel.py .............................................       [ 95%]
+tests/test_vitals.py ..........                                          [100%]
+
+=================================== FAILURES ===================================
+_________ test_real_end_to_end_producer_consumer_and_structured_events _________
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_real_end_to_end_producer_0')
+
+    def test_real_end_to_end_producer_consumer_and_structured_events(tmp_path):
+        """Spins up a real HTTP file server + bare git remote + live FastAPI Colab server and runs msd_gh_downloader."""
+        vid1 = _make_sample_video(tmp_path / "src" / "video_01.mp4", duration_s=1.0)
+        vid2 = _make_sample_video(tmp_path / "src" / "video_02.mp4", duration_s=1.0)
+        data1 = vid1.read_bytes()
+        data2 = vid2.read_bytes()
+    
+        # Slow video_02 slightly so video_01 reliably starts Colab FFmpeg processing before video_02 finishes!
+        class MediaSrv(BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                d = data1 if "video_01" in self.path else data2
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(d)))
+                self.end_headers()
+    
+            def do_GET(self):
+                d = data1 if "video_01" in self.path else data2
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(len(d)))
+                self.end_headers()
+                if "video_02" in self.path:
+                    mid = len(d) // 2
+                    self.wfile.write(d[:mid])
+                    self.wfile.flush()
+                    time.sleep(1.2)
+                    self.wfile.write(d[mid:])
+                else:
+                    self.wfile.write(d)
+    
+            def log_message(self, *a):
+                pass
+    
+        media_srv = ThreadingHTTPServer(("127.0.0.1", 0), MediaSrv)
+        threading.Thread(target=media_srv.serve_forever, daemon=True).start()
+    
+        # Real live Colab uvicorn server
+        colab_dir = tmp_path / "colab"
+        ctx = Context(token="colab_tok_e2e", content_dir=str(colab_dir), start_heartbeat=False, start_memguard=False, allow_private_urls=True)
+        app = create_app(ctx)
+        sock_srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
+        srv_thread = threading.Thread(target=sock_srv.run, daemon=True)
+        srv_thread.start()
+        port = None
+        for _ in range(100):
+            if sock_srv.started and sock_srv.servers:
+                port = sock_srv.servers[0].sockets[0].getsockname()[1]
+                break
+            time.sleep(0.05)
+        assert port is not None
+        colab_url = f"http://127.0.0.1:{port}"
+    
+        # Real local bare git repo + runner checkout so GitStatePublisher commits refs/heads/msd-state/{job_id}
+        bare = tmp_path / "bare.git"
+        work_repo = tmp_path / "runner_repo"
+        subprocess.run(["git", "init", "--bare", str(bare)], check=True, capture_output=True)
+        subprocess.run(["git", "clone", str(bare), str(work_repo)], check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=work_repo, check=True)
+        subprocess.run(["git", "config", "user.email", "t@t.local"], cwd=work_repo, check=True)
+        (work_repo / "README.md").write_text("test\n")
+        subprocess.run(["git", "add", "README.md"], cwd=work_repo, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=work_repo, check=True)
+        subprocess.run(["git", "push", "origin", "HEAD"], cwd=work_repo, check=True, capture_output=True)
+    
+        import requests
+        sess = requests.post(
+            f"{colab_url}/api/v1/transfers/sessions",
+            json={
+                "remote_job_id": "ghjob_01",
+                "expected_files": 2,
+                "auto_process": {"downscale_enabled": True, "target_height": "360p", "preset": "ultrafast", "use_nvenc": False},
+            },
+            headers={"Authorization": "Bearer colab_tok_e2e"},
+            timeout=10,
+        ).json()
+        tid, ttok, colab_jid = sess["id"], sess["transfer_token"], sess["job_id"]
+        assert colab_jid
+    
+>       res = gh_dl.run_job(
+            job_id="ghjob_01",
+            urls=[
+                f"http://127.0.0.1:{media_srv.server_port}/video_01.mp4",
+                f"http://127.0.0.1:{media_srv.server_port}/video_02.mp4",
+            ],
+            out_dir=tmp_path / "runner_out",
+            colab_url=colab_url,
+            transfer_id=tid,
+            transfer_token=ttok,
+            transfer_mode="direct_colab",
+            repo_dir=work_repo,
+            enable_git_state=True,
+        )
+
+tests/test_github_backend.py:223: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+../github-runner/msd_gh_downloader.py:858: in run_job
+    bc.emit(
+../github-runner/msd_gh_downloader.py:298: in emit
+    self._flush(snap, ev if milestone else None, force=milestone)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <msd_gh_downloader.ProgressBroadcaster object at 0x7fe9f85a7770>
+snap = {'job_id': 'ghjob_01', 'transfer_id': 'e487d99e5be9', 'workflow_state': 'download_completed', 'stage': 'downloading', ...}
+event = {'job_id': 'ghjob_01', 'event_id': '420655faf957', 'timestamp': '2026-12-16T12:10:15.830Z', 'stage': 'downloading', ...}
+force = True
+
+    def _flush(self, snap: dict, event: dict | None, *, force: bool):
+        self.out_state_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.out_state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(snap, indent=2), encoding="utf-8")
+>       os.replace(tmp, self.out_state_path)
+E       FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-runner/pytest-0/test_real_end_to_end_producer_0/runner_out/state.tmp' -> '/tmp/pytest-of-runner/pytest-0/test_real_end_to_end_producer_0/runner_out/state.json'
+
+../github-runner/msd_gh_downloader.py:356: FileNotFoundError
+----------------------------- Captured stdout call -----------------------------
+[master (root-commit) 5b9e955] init
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+_________________ test_artifact_fallback_and_quota_enforcement _________________
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_artifact_fallback_and_quo0')
+
+    def test_artifact_fallback_and_quota_enforcement(tmp_path):
+        vid = _make_sample_video(tmp_path / "clip.mp4", duration_s=0.5)
+        data = vid.read_bytes()
+    
+        class OneSrv(BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+    
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+    
+            def log_message(self, *a):
+                pass
+    
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), OneSrv)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    
+        # Over-quota rejection
+>       over = gh_dl.run_job(
+            job_id="gh_over",
+            urls=[f"http://127.0.0.1:{srv.server_port}/clip.mp4"],
+            out_dir=tmp_path / "out_over",
+            transfer_mode="artifact",
+            artifact_quota_bytes=100,
+            enable_git_state=False,
+        )
+
+tests/test_github_backend.py:289: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+../github-runner/msd_gh_downloader.py:858: in run_job
+    bc.emit(
+../github-runner/msd_gh_downloader.py:298: in emit
+    self._flush(snap, ev if milestone else None, force=milestone)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <msd_gh_downloader.ProgressBroadcaster object at 0x7fe9f86f5df0>
+snap = {'job_id': 'gh_over', 'transfer_id': None, 'workflow_state': 'download_completed', 'stage': 'downloading', ...}
+event = {'job_id': 'gh_over', 'event_id': 'c5a48bbf99c7', 'timestamp': '2026-12-16T12:10:15.951Z', 'stage': 'downloading', ...}
+force = True
+
+    def _flush(self, snap: dict, event: dict | None, *, force: bool):
+        self.out_state_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.out_state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(snap, indent=2), encoding="utf-8")
+>       os.replace(tmp, self.out_state_path)
+E       FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-runner/pytest-0/test_artifact_fallback_and_quo0/out_over/state.tmp' -> '/tmp/pytest-of-runner/pytest-0/test_artifact_fallback_and_quo0/out_over/state.json'
+
+../github-runner/msd_gh_downloader.py:356: FileNotFoundError
+=========================== short test summary info ============================
+FAILED tests/test_github_backend.py::test_real_end_to_end_producer_consumer_and_structured_events - FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-runner/pytest-0/test_real_end_to_end_producer_0/runner_out/state.tmp' -> '/tmp/pytest-of-runner/pytest-0/test_real_end_to_end_producer_0/runner_out/state.json'
+FAILED tests/test_github_backend.py::test_artifact_fallback_and_quota_enforcement - FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-runner/pytest-0/test_artifact_fallback_and_quo0/out_over/state.tmp' -> '/tmp/pytest-of-runner/pytest-0/test_artifact_fallback_and_quo0/out_over/state.json'
+============= 2 failed, 240 passed, 1 skipped in 94.29s (0:01:34) ==============
