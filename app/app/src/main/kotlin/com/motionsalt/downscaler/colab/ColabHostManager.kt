@@ -90,7 +90,7 @@ object ColabHostManager {
         )
         initialized = true
         val accounts = store.listAccounts()
-        val selected = store.selectedAccountId()?.takeIf { id -> accounts.any { it.id == id } } ?: accounts.firstOrNull()?.id
+        val selected = SessionRepository.prefs.selectedColabAccountId?.takeIf { id -> accounts.any { it.id == id } } ?: accounts.firstOrNull()?.id
         _state.update {
             it.copy(
                 accounts = accounts,
@@ -103,7 +103,7 @@ object ColabHostManager {
 
     fun startAddAccountSignIn(nickname: String) {
         if (!initialized) return
-        val draft = store.createDraftAccount(nickname.ifBlank { "Google Account" })
+        val draft = store.createDraft(nickname.ifBlank { "Google Account" })
         pendingDraftAccount = draft
         controller.createOrRestoreProfile(draft)
         controller.openSignIn(draft)
@@ -114,7 +114,7 @@ object ColabHostManager {
     fun finishSignIn() {
         if (!initialized) return
         val draft = pendingDraftAccount ?: return
-        val committed = store.commitDraftAccount(draft)
+        val committed = store.commitDraft(draft)
         pendingDraftAccount = null
         controller.stopSession()
         _state.update {
@@ -151,7 +151,7 @@ object ColabHostManager {
 
     fun selectAccount(accountId: String) {
         if (!initialized) return
-        store.setSelectedAccountId(accountId)
+        SessionRepository.prefs.selectedColabAccountId = accountId
         _state.update { it.copy(selectedAccountId = accountId) }
     }
 
@@ -174,8 +174,8 @@ object ColabHostManager {
 
     fun openColabForAccount(account: ColabAccount, notebookUrl: String = COLAB_NOTEBOOK) {
         if (!initialized) return
-        store.setSelectedAccountId(account.id)
-        store.markLastUsed(account.id)
+        SessionRepository.prefs.selectedColabAccountId = account.id
+        store.markUsed(account.id)
         controller.createOrRestoreProfile(account)
         controller.openColab(account, notebookUrl)
         SessionService.start(app)
@@ -193,7 +193,7 @@ object ColabHostManager {
 
     fun minimizeBrowser() {
         if (!initialized) return
-        controller.setMinimized(true)
+        controller.setKeepAlive(true)
         _state.update { it.copy(isBrowserVisible = false) }
     }
 

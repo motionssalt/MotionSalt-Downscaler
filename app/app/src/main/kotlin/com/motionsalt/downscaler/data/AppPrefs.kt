@@ -52,6 +52,10 @@ class AppPrefs(ctx: Context) {
         get() = sp.getString("download_tree_uri", null)
         set(v) { sp.edit().putString("download_tree_uri", v).apply() }
 
+    var selectedColabAccountId: String?
+        get() = sp.getString("selected_colab_account_id", null)
+        set(v) { sp.edit().putString("selected_colab_account_id", v).apply() }
+
     var downloadConnections: Int
         get() = sp.getInt("download_connections", 4).coerceIn(1, 16)
         set(v) { sp.edit().putInt("download_connections", v.coerceIn(1, 16)).apply() }

@@ -34,6 +34,7 @@ import com.motionsalt.downscaler.SessionService
 import com.motionsalt.downscaler.collectSession
 import com.motionsalt.downscaler.colab.ColabHostManager
 import java.io.File
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
