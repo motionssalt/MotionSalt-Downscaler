@@ -26,7 +26,7 @@ class SessionSurvivalTest {
         SessionRepository.init(app)
 
         val code = Protocol.encode(Pairing("https://127.0.0.1:9", "tok_survival_1234", "sess_surv"))
-        val store = SessionStateStore(File(app.filesDir, "session_state.json"))
+        val store = SessionRepository.stateStore
         store.save(
             PersistedSessionState(
                 pairingCode = code,
