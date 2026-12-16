@@ -30,6 +30,8 @@ MEDIA_INPUT = ("-protocol_whitelist", "file,pipe", "-format_whitelist", MEDIA_DE
 VIDEO_EXTS = {".mkv", ".mp4", ".webm", ".avi", ".mov", ".m4v", ".mpeg", ".mpg", ".ts", ".flv", ".wmv", ".ogv"}
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import storage
 from msd.media import direct_response, drive_link, looks_like_html
 
 MODES = {
@@ -45,7 +47,7 @@ SUB_MODELS = {"tiny", "base", "small", "medium", "large-v3"}
 LIMIT = 2 * 1024**3  # GitHub release asset must be strictly smaller than 2 GiB.
 MAX_TORRENT_BYTES = 5 * 1024 * 1024
 MAX_CONTINUATIONS = 20
-DEFAULT_SOFT_LIMIT_S = 320 * 60  # 5h20m soft limit inside 355m workflow timeout (360m hard limit).
+DEFAULT_SOFT_LIMIT_S = 5 * 3600  # target 5h per run; leaves ~1h margin for handover (configurable via MSD_SOFT_LIMIT_SECONDS)
 PROGRESS_INTERVAL_S = 8.0
 
 _GH_TOKEN: str | None = None
@@ -988,8 +990,6 @@ def process(
             reduction = round(100 * (1 - after / before), 1) if before > 0 else 0.0
             emit(name, "uploading", final_bytes=after, display_name=out_disp)
             for f in files:
-                if f.stat().st_size >= LIMIT:
-                    raise RuntimeError("output exceeds 2 GiB release limit")
                 upload(f)
                 uploaded_names.add(f.name)
                 if job.get("package") == "zip":
@@ -1090,42 +1090,103 @@ def retry(operation, *, attempts=3):
             time.sleep(2 ** attempt)
 
 
-def upload_asset(repo: str, tag: str, asset: Path):
-    """Recover lost upload responses and delete stale incomplete starter assets before retrying."""
-    with asset.open("rb") as source:
-        digest = "sha256:" + hashlib.file_digest(source, "sha256").hexdigest()
+def _release_meta(repo: str, tag: str) -> dict:
+    return json.loads(run(["gh", "api", f"repos/{repo}/releases/tags/{tag}"], timeout=60))
+
+
+def _find_asset(meta: dict, name: str) -> dict | None:
+    return next((a for a in meta.get("assets", []) if a.get("name") == name), None)
+
+
+def _remote_sha256(repo: str, tag: str, entry: dict, scratch: Path) -> str:
+    """Prefer GitHub's stored digest; otherwise download and hash (never trust size alone)."""
+    d = entry.get("digest")
+    if isinstance(d, str) and d.startswith("sha256:"):
+        return d[7:]
+    scratch.mkdir(parents=True, exist_ok=True)
+    run(["gh", "release", "download", tag, "-R", repo, "-p", entry["name"], "-D", str(scratch), "--clobber"], timeout=1800)
+    got = scratch / entry["name"]
+    try:
+        return storage.sha256_file(got)
+    finally:
+        got.unlink(missing_ok=True)
+
+
+def upload_asset(repo: str, tag: str, asset: Path, ledger: list | None = None, scratch: Path | None = None):
+    """Upload under a temporary name, verify (exists, uploaded, size, SHA-256), then rename to the final
+    name. Never overwrites a final asset: if it exists with a matching hash it is skipped, a mismatch fails.
+    Returns the verified asset entry. Local deletion by the caller is only allowed after this returns."""
+    scratch = scratch or Path(tempfile.gettempdir()) / "msd-verify"
+    local_sha = storage.sha256_file(asset)
     size = asset.stat().st_size
-
-    def inspect_release():
-        return json.loads(run(["gh", "api", f"repos/{repo}/releases/tags/{tag}"], timeout=60))
-
-    def matches(meta) -> bool:
-        return any(
-            entry.get("name") == asset.name
-            and entry.get("state") == "uploaded"
-            and entry.get("size") == size
-            and (entry.get("digest") in (None, digest))
-            for entry in meta.get("assets", [])
-        )
-
-    def cleanup_stale(meta):
-        for entry in meta.get("assets", []):
-            if entry.get("name") == asset.name and entry.get("state") != "uploaded" and entry.get("id"):
-                try:
-                    run(["gh", "api", "--method", "DELETE", f"repos/{repo}/releases/assets/{entry['id']}"], timeout=30)
-                except Exception:
-                    pass
+    final, tmp_name = asset.name, asset.name + ".uploading"
 
     def do_upload():
-        meta = inspect_release()
-        if matches(meta):
-            return
-        cleanup_stale(meta)
-        run(["gh", "release", "upload", tag, str(asset), "-R", repo, "--clobber"], timeout=1800)
-        if not matches(inspect_release()):
+        meta = _release_meta(repo, tag)
+        cur = _find_asset(meta, final)
+        if cur and cur.get("state") == "uploaded":
+            if storage.verify_upload(cur, asset, _remote_sha256(repo, tag, cur, scratch)):
+                return cur  # already there and identical: skip, never overwrite
+            raise RuntimeError("final asset exists with different content; refusing to overwrite")
+        leftovers = [_find_asset(meta, tmp_name)] + ([cur] if cur else [])  # cur here is not "uploaded"
+        for stale in leftovers:
+            if stale and stale.get("id"):
+                try:
+                    run(["gh", "api", "--method", "DELETE", f"repos/{repo}/releases/assets/{stale['id']}"], timeout=30)
+                except Exception:
+                    pass
+        tmp_path = asset.with_name(tmp_name)
+        tmp_path.unlink(missing_ok=True)
+        os.link(asset, tmp_path)
+        try:
+            run(["gh", "release", "upload", tag, str(tmp_path), "-R", repo], timeout=3000)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+        up = _find_asset(_release_meta(repo, tag), tmp_name)
+        if not up or not storage.verify_upload(up, asset, _remote_sha256(repo, tag, up, scratch)):
             raise RuntimeError("private release asset failed verification")
+        run(["gh", "api", "--method", "PATCH", f"repos/{repo}/releases/assets/{up['id']}", "-f", f"name={final}"], timeout=60)
+        done = _find_asset(_release_meta(repo, tag), final)
+        if not storage.verify_upload(done, asset, local_sha):
+            raise RuntimeError("renamed asset failed verification")
+        return done
 
-    retry(do_upload)
+    entry = retry(do_upload)
+    if ledger is not None:
+        ledger.append({"asset": final, "size": size, "sha256": local_sha, "status": "verified"})
+    return entry
+
+
+def upload_output(repo: str, tag: str, f: Path, ledger: list | None = None, part_size: int | None = None):
+    """Upload one finished output; split into verified parts plus a manifest only above the asset limit."""
+    if not storage.needs_split(f.stat().st_size):
+        return upload_asset(repo, tag, f, ledger)
+    parts_dir = f.parent / (f.name + ".parts")
+    parts_dir.mkdir(exist_ok=True)
+    try:
+        gen = storage.split_iter(f, parts_dir, part_size or storage.DEFAULT_PART_SIZE)
+        manifest = None
+        while True:
+            try:
+                part, _entry = next(gen)
+            except StopIteration as stop:
+                manifest = stop.value
+                break
+            upload_asset(repo, tag, part, ledger)
+            part.unlink(missing_ok=True)  # only reached after verified upload
+        mpath = parts_dir / (f.name + ".manifest.json")
+        mpath.write_text(json.dumps(manifest, indent=1))
+        upload_asset(repo, tag, mpath, ledger)
+    finally:
+        shutil.rmtree(parts_dir, ignore_errors=True)
+
+
+def disk_guard(work: Path, source_bytes: int, output_est: int) -> tuple[bool, int]:
+    free = shutil.disk_usage(work).free
+    split = storage.needs_split(output_est)
+    # split_iter writes one part at a time, so a split copy never exceeds one part
+    extra = min(output_est, storage.DEFAULT_PART_SIZE) if split else 0
+    return free >= source_bytes + output_est + extra + 512 * 1024**2, free
 
 
 def _extract_checkpoint(history: list[dict], release_assets: list[dict]) -> tuple[set[str], set[str], set[str], int]:
@@ -1156,6 +1217,45 @@ def _extract_checkpoint(history: list[dict], release_assets: list[dict]) -> tupl
             if isinstance(sk, str):
                 completed_sources.add(sk)
     return completed_files, completed_sources, uploaded_names, continuations
+
+
+def _gh_cli(args, input_bytes=None):
+    return run(["gh", *args], timeout=120, stdin_bytes=input_bytes)
+
+
+def _open_store(repo: str, job_id: str):
+    return storage.GhContentsStore(_gh_cli, repo, job_id)
+
+
+def _init_state(store, job_id: str, runner_id: str, release_assets: list[dict]) -> dict:
+    """Read the checkpoint (latest, else previous, else rebuild from the release ledger) and take the lease."""
+    try:
+        st = store.read()
+    except FileNotFoundError:
+        st = storage.rebuild_state_from_release(job_id, release_assets)
+        st.pop("version", None)  # absent -> first write creates version 1
+    now = time.time()
+    if st.get("lease_owner") and st.get("lease_owner") != runner_id and not storage.lease_expired(st, now):
+        return {"_busy": True}
+    st.update(lease_owner=runner_id, lease_expiry=now + 300, last_heartbeat=now,
+              run_id=os.environ.get("GITHUB_RUN_ID", ""), status="running")
+    return st
+
+
+def _wait_for_new_run(proc_repo: str, handover_id: str, store, timeout_s: int = 300) -> bool:
+    """Handover is confirmed only when the next run has taken the lease (matching handover_id)."""
+    end = time.monotonic() + timeout_s
+    delay = 10.0
+    while time.monotonic() < end:
+        time.sleep(delay)
+        delay = min(delay * 1.5, 40)
+        try:
+            st = store.read()
+        except Exception:
+            continue
+        if st.get("handover_id") == handover_id and st.get("lease_owner") and st.get("taken_over_handover") == handover_id:
+            return True
+    return False
 
 
 def main(job_id: str):
@@ -1214,6 +1314,18 @@ def main(job_id: str):
             if expected.issubset(completed_files):
                 safe_completed_sources.add(f"source{i + 1}")
 
+    runner_id = uuid.uuid4().hex
+    try:
+        store = _open_store(repo, job_id)
+        sstate = _init_state(store, job_id, runner_id, release_assets)
+        if sstate.get("_busy"):
+            print("another run holds a live lease; exiting")
+            return
+        if os.environ.get("MSD_HANDOVER_ID"):
+            sstate["taken_over_handover"] = os.environ["MSD_HANDOVER_ID"]
+        sstate = store.write(sstate, sstate.get("version"))
+    except Exception:
+        store = None
     def publish(ev):
         trimmed = list(ev)
         payload = json.dumps(trimmed, separators=(",", ":")).encode("utf-8")
@@ -1228,10 +1340,25 @@ def main(job_id: str):
             return run(["gh", "release", "edit", tag, "-R", repo, "--notes-file", "-"], timeout=30, stdin_bytes=payload)
         return retry(edit) if ev[-1]["file"] == "job" else edit()
 
+    hb_stop = threading.Event()
+
+    def _hb():
+        while not hb_stop.wait(60):
+            try:
+                if store:
+                    st = store.read()
+                    if st.get("lease_owner") == runner_id:
+                        st["lease_expiry"] = time.time() + 300
+                        st["last_heartbeat"] = time.time()
+                        store.write(st, st.get("version"))
+            except Exception:
+                pass  # lost CAS: re-read next tick
+    threading.Thread(target=_hb, daemon=True).start()
     emit = Events(job_id, publish, initial=history[-180:] if history else None)
     soft_limit = int(os.environ.get("MSD_SOFT_LIMIT_SECONDS") or DEFAULT_SOFT_LIMIT_S)
     deadline = time.monotonic() + soft_limit if soft_limit > 0 else None
     run_state: dict = {}
+    ledger: list = []
 
     def torrent_loader(src_obj: dict, dest: Path):
         if "torrent_path" in src_obj:
@@ -1256,7 +1383,7 @@ def main(job_id: str):
             job,
             Path(temp),
             emit,
-            lambda f: upload_asset(repo, tag, f),
+            lambda f: upload_output(repo, tag, f, ledger),
             completed=completed_files,
             completed_sources=safe_completed_sources,
             deadline=deadline,
@@ -1270,31 +1397,38 @@ def main(job_id: str):
     if run_state.get("timed_out"):
         proc_repo = os.environ.get("PROCESS_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
         proc_ref = os.environ.get("PROCESS_REF", "main")
-        if continuations < MAX_CONTINUATIONS and REPO_RE.fullmatch(proc_repo):
-            try:
-                run([
-                    "gh", "workflow", "run", "msd-process.yml",
-                    "-R", proc_repo, "--ref", proc_ref,
-                    "-f", f"job_id={job_id}",
-                ], timeout=60)
-                emit(
-                    "job",
-                    "continuing",
-                    continuation=continuations + 1,
-                    completed_count=run_state.get("completed_count", 0),
-                    remaining_sources=run_state.get("remaining_sources", 0),
-                )
-                print("checkpoint saved; continuation queued")
-                return
-            except Exception:
-                pass
-        emit(
-            "job",
-            "paused_timeout",
-            completed_count=run_state.get("completed_count", 0),
-            remaining_sources=run_state.get("remaining_sources", 0),
-        )
-        print("checkpoint saved; manual resume required")
+        handed = False
+        try:
+            st = store.read() if store else {}
+            st["ledger"] = (st.get("ledger") or []) + ledger
+            st["progress"] = run_state.get("completed_count", 0)
+            store.write(st, st.get("version"))
+            hid = uuid.uuid4().hex
+            for attempt in range(4):  # exponential backoff, bounded; checkpoint is never advanced past on failure
+                try:
+                    st = storage.prepare_handover(store, runner_id, hid)
+                    if st.get("status") == "needs_attention":
+                        emit("job", "needs_attention", reason=st.get("reason", "handover refused"))
+                        return
+                    run(["gh", "workflow", "run", "msd-process.yml", "-R", proc_repo, "--ref", proc_ref,
+                         "-f", f"job_id={job_id}", "-f", f"generation={st['handover_generation']}",
+                         "-f", f"handover_id={hid}"], timeout=60)
+                    emit("job", "continuing", continuation=st["handover_generation"],
+                         completed_count=run_state.get("completed_count", 0),
+                         remaining_sources=run_state.get("remaining_sources", 0))
+                    if _wait_for_new_run(proc_repo, hid, store):
+                        handed = True
+                        break
+                except storage.CASConflict:
+                    pass
+                time.sleep(storage.backoff(attempt))
+        except Exception:
+            pass
+        if handed:
+            print("handover confirmed; next run holds the lease")
+            return
+        emit("job", "needs_attention", reason="handover_failed", completed_count=run_state.get("completed_count", 0))
+        print("handover failed; checkpoint kept, sweeper will retry")
         return
 
     emit("job", "failed" if failed else "done", failed_count=len(failed))

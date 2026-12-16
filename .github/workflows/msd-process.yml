@@ -8,6 +8,14 @@ on:
         description: Opaque job identifier
         required: true
         type: string
+      generation:
+        description: Handover generation
+        required: false
+        type: string
+      handover_id:
+        description: Unique handover id
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -100,9 +108,14 @@ jobs:
           STORE_REPO: ${{ github.repository_owner }}/motionsalt-download-runner
           PROCESS_REPO: ${{ github.repository }}
           PROCESS_REF: ${{ github.event.repository.default_branch }}
-          MSD_SOFT_LIMIT_SECONDS: '19200'
+          MSD_SOFT_LIMIT_SECONDS: ${{ vars.MSD_SOFT_LIMIT_SECONDS || '18000' }}
+          MSD_HANDOVER_ID: ${{ inputs.handover_id }}
           JOB_ID: ${{ inputs.job_id }}
         run: python actions/pipeline.py "$JOB_ID"
+
+      - name: Disk report
+        if: always()
+        run: df -h / | tail -1
 
       - name: Clean temporary scratch files
         if: always()

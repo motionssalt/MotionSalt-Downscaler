@@ -56,8 +56,8 @@
     {
       "id": "R2-2",
       "title": "Wire storage.py into pipeline.py/workflow (per-file upload+verify+delete, handover dispatch, sweeper, concurrency group)",
-      "status": "pending",
-      "notes": "Depends on token for real Actions testing."
+      "status": "in_progress",
+      "notes": "Code wired: verified temp-name upload+rename, split_iter upload, disk guard, lease/heartbeat, handover dispatch+confirm, sweeper workflow, release_cleanup.py; 22 offline tests pass. Real Actions runs pending. Token: user explicitly directed use of the supplied PAT (decision recorded; recommend rotating after the round)."
     },
     {
       "id": "R2-3",
