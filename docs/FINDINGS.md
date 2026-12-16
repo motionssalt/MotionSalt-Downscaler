@@ -145,3 +145,39 @@ GitHub push protection rejected my first backend commit: backend/tests/test_dlog
 - Cutover remains blocked. Retained Colab and left the existing APK untouched. Not yet verified: production paths, Android UI/device downloads, torrent and magnet selection, and job continuation across the time limit. Do not mark the migration or signed release complete based on synthetic CI.
 
 Verification: [Android CI 49834240923](https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49834240923) passed JVM and Android unit tests, with signing and publication intentionally skipped. [Main backend CI 49834451256](https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49834451256) passed: 260 tests, 1 skipped. The local backend suite reached 100% without failures (one skip).
+
+## 2026-12-16 — Migration completed, Colab removed, signed release `app-v1.0.39`
+
+### Autonomous decisions made
+- **`MSD_STORE_TOKEN` configured automatically:** Per Victor's explicit instruction ("configure it yourself; all I need to put is my PAT token"), encrypted the supplied PAT using `motionssalt/MotionSalt-Downscaler`'s Actions public key (`libsodium-wrappers`) and stored it as `MSD_STORE_TOKEN` (`HTTP 201`), verified present alongside the 4 Android keystore secrets. **Recommendation:** rotate the PAT pasted in the migration chat once convenient, and optionally narrow `MSD_STORE_TOKEN` to a dedicated storage-only PAT (keep `Actions: write` on `MotionSalt-Downscaler` only if automatic 5h20m continuation dispatches are desired).
+- **Default runner `ubuntu-24.04`:** Because zero self-hosted runners were registered and the user requested zero-config immediate use, changed `msd-process.yml` `runs-on` from a hard-gated `msd-media` self-hosted runner to `${{ vars.MSD_RUNNER_LABEL || 'ubuntu-24.04' }}`. Setting `MSD_RUNNER_LABEL` still switches seamlessly to an isolated self-hosted or GPU runner.
+- **Checkpointing & continuation:** Used a 5h20m soft limit (`MSD_SOFT_LIMIT_SECONDS=19200`) inside the 355-minute workflow timeout, verifying checkpoints against `state == "uploaded"` assets and auto-dispatching `msd-process.yml -f job_id=...` (up to 20 continuations), falling back to `paused_timeout` if self-dispatch fails.
+- **Default compression presets:** `visually_lossless` (CRF 20, `medium`), `balanced` (CRF 25, `medium`), `lossless` (`lossless=1`, `medium`), with user-selectable `ultrafast`/`fast`/`medium`/`slow`.
+- **Legacy branches retained:** `migration/actions-android-client` (main repo), `migration/private-release-smoke` (storage repo), and `ci-logs` were left untouched for reference; `main` supersedes the migration branches.
+
+### Commits
+- `motionssalt/motionsalt-download-runner`:
+  - `2c3ef91` — Removed obsolete `.github/workflows/msd-remote-download.yml` and `.github/scripts/msd_gh_downloader.py` (root cause of `Unexpected inputs provided: ["torrent_selection"]`), updated `README.md`.
+- `motionssalt/MotionSalt-Downscaler` (`main`):
+  - `ee1aafd` — Completed `actions/pipeline.py`, `.github/workflows/msd-process.yml`, and expanded `backend/tests/test_actions_pipeline.py`.
+  - `97fd059` — Migrated Android app to GitHub Actions only; deleted `app/colabhost/`, legacy Colab code, and `app/app/src/main/assets/github/`.
+  - `f08e156` — Removed `notebooks/`, `host-frontend/`, `github-runner/`, 44 legacy `backend/msd/*.py` modules, legacy backend tests/vectors, obsolete workflows (`gofile-live.yml`, `platform-probe.yml`, `tunnel-bench.yml`, `android-instrumented.yml`), and Colab/tunnel scripts; updated `backend/msd/version.py` (`2.0.0`), `backend/requirements*.txt`, `backend/tests/conftest.py`, `backend/tests/test_media_and_subtitles.py`, and `.github/workflows/backend-tests.yml`. Confirmed zero remaining `colab` references in active code (`actions`, `backend`, `.github/workflows`, `scripts`, `app`).
+  - `7ed9d46` — Fixed 4 cross-module Kotlin smart casts (`ActionsRepository.kt`, `HomeScreen.kt`), restored `val info` fixture in `TorrentParserTest.kt`, simplified `select_files` condition, and replaced the stale `docs/DEVICE_ACCEPTANCE.md` reference in `android-build-release.yml` release notes (following initial `97fd059` test failure `49841018652`).
+  - Docs commit — Updated `README.md`, `docs/ACTIONS_SETUP.md`, `docs/ARCHITECTURE.md`, `docs/REMAINING.md`, `CHANGELOG.md`, `BUILD_STATE.json`, and `docs/FINDINGS.md`.
+
+### Verification evidence (real GitHub Actions runs)
+- **Backend CI (post-pipeline):** Run [49838785148](https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49838785148) — `completed/success`.
+- **Backend CI (post-Colab-removal):** Run [49841722491](https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49841722491) — `completed/success` (`29 passed in 6.53s`).
+- **Live public-to-private `msd-process` run:** Run [49838888210](https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49838888210) (`live-proc-20261216155432`) — `completed/success`. Downloaded synthetic 4 s MP4 (`513,571 B`), encoded HEVC 320×240 `libx265` (`144,621 B`, 71.8% saved), generated Faster-Whisper SRT (`"Hello. Welcome to Motion Salt Video Down Scalor Tech."`), built `outputs.zip` (`file1-1.mkv`, `file1-1.srt`), uploaded all 3 to private release `job-live-proc-20261216155432`, verified authenticated download across 302 redirect (PAT stripped), exact SHA-256 digests, `ffprobe`, and ZIP contents.
+- **Live `.torrent` inspect run:** Run [49838894837](https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49838894837) (`live-insp-20261216155432`) — `completed/success`. Parsed 3-file private `.torrent`, uploaded `meta-1.torrent`, emitted file list to private release notes only.
+- **Public log leak audit:** Downloaded full log zips for `49838888210` and `49838894837` and searched for all private canary strings (`canary_never_leak_9911`, `canary_torrent_pack`, `ep01_canary`, `ep02_canary`, `ci-fixture-`, `Live Verification Fixture`, `github_pat_`) — **0 leaks**.
+- **Idempotent replay run:** Run [49839703397](https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49839703397) — `completed/success`; logged `job already complete`. All temporary fixture releases, tags, and `jobs/live-*` files deleted from both repos afterward.
+- **First-launch API preflight check:** Confirmed all 5 HTTP requests executed by `GitHubClient.verifyAndSetup` return `HTTP 200` (`login=motionssalt`, `motionsalt-download-runner` `private=true`, `MotionSalt-Downscaler` `default_branch=main`, `msd-process.yml` `state=active`, `MSD_STORE_TOKEN` present).
+- **Android CI & signed APK release:** Run [49841722591](https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49841722591) — `completed/success`. `:core:test` (30 tests) and `:app:testDebugUnitTest` (5 tests) passed. `apk` built and verified `universal`, `arm64-v8a`, `armeabi-v7a`, and `x86_64` APKs (`versionCode=39`, `versionName=1.0.39`, SHA-256 `b9039a9d63cd19bc83b6f16862b3d359412a77206b12c217a9cb646de0ee4fe8`), published as [app-v1.0.39](https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.39).
+- **PAT leak scan:** Scanned both repos; zero real PATs present (only two synthetic `github_pat_FAKE_...` test literals in `GitHubSecurityAndStoreTest.kt`).
+
+### Remaining limitations
+- Standard hosted runners are CPU-only; live `hevc_nvenc` GPU encoding is unverified in CI.
+- GitHub Release assets are strictly limited to `< 2 GiB` each (including `outputs.zip`).
+- Real 5h20m timeout rollover, third-party P2P swarm downloads, live Google Drive large-file downloads, and physical Android phone UI/SAF/notification checks were not executed in CI (covered by unit tests and synthetic live runs).
+- Heavy ongoing personal-media usage on GitHub-hosted runners should observe GitHub Actions Terms of Service or move to an isolated self-hosted runner via `MSD_RUNNER_LABEL`.

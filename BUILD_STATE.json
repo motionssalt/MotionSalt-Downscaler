@@ -1,88 +1,59 @@
 {
   "project": "MotionSalt Downscaler",
   "repo": "motionssalt/MotionSalt-Downscaler",
-  "goal": "Replace the Android app Colab backend with GitHub Actions and private job/output storage after equivalent functionality is verified.",
-  "status": "blocked_production_cutover",
-  "current_phase": "Actions migration: preview and synthetic round trip; production deployment blocked",
+  "goal": "Android video downscaler powered by GitHub Actions (public processor) and private GitHub release storage, with Google Colab completely removed.",
+  "status": "actions_migration_complete",
+  "current_phase": "Complete: GitHub Actions backend & Android app live (app-v1.0.39); Colab removed",
   "queue": [
     {
-      "id": "Q1",
-      "title": "Scaffold, CI, signing, releases",
+      "id": "M1",
+      "title": "Configure MSD_STORE_TOKEN & clean private storage repo",
       "status": "done",
-      "notes": "Signed release app-v1.0.1 published; MSD1/MSD_NO_PRIORITY leftovers fixed; host-frontend placeholder added; backend-tests.yml added."
+      "notes": "MSD_STORE_TOKEN created on MotionSalt-Downscaler; legacy msd-remote-download.yml/msd_gh_downloader.py deleted in motionsalt-download-runner (2c3ef91)."
     },
     {
-      "id": "Q2",
-      "title": "Connect and background session",
+      "id": "M2",
+      "title": "Complete Actions pipeline (checkpoints, continuation, torrents, subtitles, GPU/CPU)",
       "status": "done",
-      "notes": "Verified: backend CI run 49712281123 & signed Android release CI run 49714271467 passed cleanly."
+      "notes": "Commit ee1aafd. Verified by backend-tests 49838785148, live process 49838888210, live inspect 49838894837, replay 49839703397, and 0-leak log audit."
     },
     {
-      "id": "Q3",
-      "title": "Input: HTTP(S), Google Drive, torrent/magnet + download logger",
+      "id": "M3",
+      "title": "Migrate Android app to GitHub Actions & remove colabhost",
       "status": "done",
-      "notes": "Backend (195/195 suite) + Android Download Activity, Logger & Inspect/Select UI verified green in CI 49715269656."
+      "notes": "Commits 97fd059 & 7ed9d46. PAT Keystore storage, setup, opaque dispatch, torrent/magnet selection, live timeline, downloads, cancel/resume/history."
     },
     {
-      "id": "Q4",
-      "title": "Inspect and select",
+      "id": "M4",
+      "title": "Delete legacy Colab backend, notebook, host-frontend & obsolete workflows",
       "status": "done",
-      "notes": "Backend (195/195 suite) + Android Download Activity, Logger & Inspect/Select UI verified green in CI 49715269656."
+      "notes": "Commit f08e156. Zero remaining Colab refs in active code; backend-tests 49841722491 passed (29/29)."
     },
     {
-      "id": "Q5",
-      "title": "Processing (FFmpeg downscale) + optional AI Subtitle Generation (Faster-Whisper)",
+      "id": "M5",
+      "title": "Publish signed APK release with existing keystore secrets",
       "status": "done",
-      "notes": "Backend FFmpeg + Faster-Whisper verified (206 backend tests, run 49725868396). Android Q5 config UI present in NewJobScreen. Live per-job processing monitor not separately verified on emulator."
+      "notes": "android-build-release 49841722591 passed (35 JVM/Robolectric tests + 4 verified signed APKs) -> app-v1.0.39."
     },
     {
-      "id": "Q6",
-      "title": "Download to phone (1DM-grade) + DOWNLOADER_RESEARCH.md",
+      "id": "M6",
+      "title": "Update docs, changelog, BUILD_STATE.json & FINDINGS.md",
       "status": "done",
-      "notes": "Downloader engine (12 JVM tests), range file server (6 tests), DownloadService + notifications, emulator 10/10 (run 49725868397). Tunnel benchmark done, see FINDINGS."
-    },
-    {
-      "id": "Q7",
-      "title": "Packaging (ZIP/split) and GoFile temp link",
-      "status": "done",
-      "notes": "ZIP/split/GoFile backend with tests, live GoFile workflow green (run 49724016267), Android packaging UI."
-    },
-    {
-      "id": "Q8",
-      "title": "Resume manifest",
-      "status": "done",
-      "notes": "Resume manifest implemented with Q7 backend (commit fa81ea6); backend tests green."
-    },
-    {
-      "id": "T1",
-      "title": "Torrent tests + reports/TORRENT_IMPLEMENTATION_TESTS.md",
-      "status": "done",
-      "notes": "Real libtorrent Tests 1-7a executed & verified; reports/TORRENT_IMPLEMENTATION_TESTS.md generated."
-    },
-    {
-      "id": "S1",
-      "title": "AI Subtitle Generation tests + reports/SUBTITLE_GENERATION_TESTS.md",
-      "status": "done",
-      "notes": "Real Faster-Whisper EN/JA/embed/fallback tests executed & verified; reports/SUBTITLE_GENERATION_TESTS.md generated."
-    },
-    {
-      "id": "Q9",
-      "title": "Notification audit",
-      "status": "partial",
-      "notes": "reports/NOTIFICATION_TESTS.md written; items marked NOT RUN/PARTIAL there remain."
+      "notes": "README.md, docs/ACTIONS_SETUP.md, docs/ARCHITECTURE.md, docs/REMAINING.md, CHANGELOG.md, BUILD_STATE.json, docs/FINDINGS.md updated."
     }
   ],
   "completed": [
-    "Q1",
-    "Q2",
-    "Q3",
-    "Q4",
-    "T1",
-    "S1"
+    "M1",
+    "M2",
+    "M3",
+    "M4",
+    "M5",
+    "M6"
   ],
   "next_steps": [
-    "Provide an authorized isolated Linux host restricted to the trusted production workflow and a new Contents read/write credential scoped only to private storage. Do not use the client PAT as a workflow secret.",
-    "Run synthetic production smoke after provisioning, then complete parity and verify the Android cutover before publishing a signed release."
+    "Optional: install app-v1.0.39 on a physical Android phone and paste your PAT on first launch.",
+    "Recommended: rotate the PAT pasted in the migration chat when convenient, and optionally scope MSD_STORE_TOKEN to a narrower storage-only PAT (add Actions: write on MotionSalt-Downscaler only if automatic 5h20m continuation is desired).",
+    "Optional: set repository variable MSD_RUNNER_LABEL to an isolated self-hosted (or GPU) Linux runner for faster/heavier media workloads."
   ],
   "decisions": [
     "Repo created via REST API",
@@ -97,60 +68,68 @@
     "Selection logic moved to core/RangeSelection.kt so it is JVM-testable.",
     "GPU NVENC encode default enabled when verified usable; CPU libx264 fallback on runtime error or CPU runtime.",
     "DependencyManager tracks per-session package state and verifies imports inside the running backend interpreter.",
-    "Optional GitHub Actions download backend uses direct Colab streaming first with 1-day 450MB-budgeted ephemeral artifact fallback and ETag-polled msd-state/<job_id> structured progress broadcasting; never commits media to Git."
+    "Optional GitHub Actions download backend uses direct Colab streaming first with 1-day 450MB-budgeted ephemeral artifact fallback and ETag-polled msd-state/<job_id> structured progress broadcasting; never commits media to Git.",
+    "Configured MSD_STORE_TOKEN on motionssalt/MotionSalt-Downscaler using the user-supplied PAT per explicit user directive ('do everything end-to-end without my involvement; configure it yourself'), while recording a recommendation to rotate the chat-shared PAT and optionally narrow MSD_STORE_TOKEN later.",
+    "Defaulted msd-process.yml runs-on to ubuntu-24.04 (overridable via vars.MSD_RUNNER_LABEL) so the app works immediately out of the box without a manual self-hosted runner setup, documenting GitHub Actions Terms and optional self-hosted/GPU isolation in docs/ACTIONS_SETUP.md.",
+    "Set pipeline soft limit to 19200s (5h20m) inside the 355-minute workflow timeout with up to 20 automatic continuation dispatches (falling back to paused_timeout if self-dispatch is unavailable).",
+    "Kept legacy migration branches (migration/actions-android-client, migration/private-release-smoke) and ci-logs untouched for historical reference; main supersedes them."
   ],
   "known_issues": [
-    "Colab FAQ disallows torrents and file hosting/media serving on managed runtimes; see docs/FINDINGS.md",
-    "Colab GPU metadata (accelerator=GPU, gpuType=T4) is a hint and unverified in a live Colab session; no GPU exists in CI/sandbox",
-    "Open phone and Colab T4 verification checks: docs/REMAINING.md"
+    "Standard GitHub-hosted runners have no GPU (CPU libx265 and Faster-Whisper CPU int8 only); live hevc_nvenc encode was not executed in CI.",
+    "GitHub Release assets are strictly capped at 2 GiB each (including outputs.zip).",
+    "Physical phone UI/SAF/notification checks, real 5h20m wall-clock timeout rollover, third-party P2P swarm downloads, and live Google Drive large-file confirmation downloads were not executed in CI (covered by unit tests and synthetic live runs)."
   ],
   "deployment": {
     "urls": [
-      "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.24"
+      "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.39"
     ],
-    "release_tag": "app-v1.0.24",
+    "release_tag": "app-v1.0.39",
+    "release_commit": "7ed9d46",
+    "apk_assets": [
+      "MotionSalt-Downscaler-1.0.39-universal.apk",
+      "MotionSalt-Downscaler-1.0.39-arm64-v8a.apk",
+      "MotionSalt-Downscaler-1.0.39-armeabi-v7a.apk",
+      "MotionSalt-Downscaler-1.0.39-x86_64.apk"
+    ],
+    "cert_sha256": "b9039a9d63cd19bc83b6f16862b3d359412a77206b12c217a9cb646de0ee4fe8",
     "secrets_expected": [
       "ANDROID_KEYSTORE_BASE64",
       "ANDROID_KEYSTORE_PASSWORD",
       "ANDROID_KEY_ALIAS",
-      "ANDROID_KEY_PASSWORD"
+      "ANDROID_KEY_PASSWORD",
+      "MSD_STORE_TOKEN"
     ]
   },
   "last_updated": "2026-12-16",
-  "last_session_note": "Implemented the Android Actions preview in migration/actions-android-client and verified a real, synthetic private-release round trip on GitHub Actions. Production preflight still fails closed; legacy release and Colab remain unchanged.",
+  "last_session_note": "Completed end-to-end GitHub Actions migration, configured MSD_STORE_TOKEN, removed Google Colab completely, verified live public-to-private pipeline (0 leaks) and replay, verified backend (29/29) and Android (35/35) CI, and published signed release app-v1.0.39.",
   "actions_migration": {
+    "status": "complete",
+    "blocked": null,
     "done": [
-      "actions/pipeline.py",
-      "msd-process.yml",
-      "local tests",
-      "job schema validation, private repo check before job read, subprocess credential isolation, sanitized errors, optional ZIP, final status, per-run temp cleanup, deployment preflight",
-      "HTTP/encode progress and timing in private events",
-      "synthetic real GitHub private release upload and authenticated retrieval from sandbox",
-      "Actions deployment preflight verified fail-closed",
-      "Android private processing protocol pushed to separate branch",
-      "deployment/setup and limits documented",
-      "real Faster-Whisper SRT and MKV embed pipeline tests",
-      "Android debug preview: PAT verification and Keystore storage, replace/disconnect, private job staging, opaque dispatch, history and polling, cancel/retry controls, private release asset streaming with integrity checks",
-      "Processor: bounded event buffer, mandatory terminal event persistence, verified private uploads with retries and same-bytes reuse",
-      "Private-repository Actions synthetic smoke: actual HTTP fetch, HEVC downscale with audio, private MKV/ZIP upload and retrieval, integrity and replay checks, cleanup"
+      "MSD_STORE_TOKEN configured on motionssalt/MotionSalt-Downscaler",
+      "Legacy msd-remote-download.yml and msd_gh_downloader.py removed from motionsalt-download-runner (2c3ef91)",
+      "actions/pipeline.py & .github/workflows/msd-process.yml completed (ee1aafd): private manifest, opaque job_id, token stripping, pure-Python bencode & select_files, magnet/torrent inspect, Drive confirm, producer-consumer queue, GPU/CPU detection, visually_lossless/balanced/lossless, Faster-Whisper SRT/embed, optional ZIP, checkpoints/continuation (5h20m), upload recovery",
+      "Android app migrated to GitHub Actions only (97fd059, 7ed9d46); colabhost module and legacy assets removed",
+      "Repo-level Colab removal completed (f08e156): notebooks, host-frontend, github-runner, 44 legacy backend/msd modules, obsolete workflows/scripts",
+      "Signed APK release app-v1.0.39 published with 4 verified ABIs (run 49841722591)",
+      "Documentation updated (README, ACTIONS_SETUP, ARCHITECTURE, REMAINING, CHANGELOG, BUILD_STATE, FINDINGS)"
     ],
-    "blocked": "GET /actions/runners reports zero registered runners; public repo lacks MSD_STORE_TOKEN and MSD_PROCESS_RUNNER_READY. Production preflight 49833450011 confirmed both missing and skipped processing. No durable isolated runner host or fresh storage-only credential was supplied. Do not put the broad supplied PAT into workflow secrets or move production media onto GitHub-hosted runners.",
-    "todo": [
-      "Provision restricted runner and storage-only token; production Actions end-to-end run with approved synthetic inputs.",
-      "Complete and verify torrent file picker and per-file selection, Drive variants, production Android UI and authenticated downloads, cancel/retry and history across devices.",
-      "Implement and verify persistent checkpoints/continuation, resume across runner expiry, and non-duplicate submission recovery.",
-      "Cut over the release app, remove legacy Colab code and packages after parity, and publish the signed APK."
-    ],
+    "todo": [],
     "verification": {
-      "production_preflight": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49833450011",
-      "android_branch": "migration/actions-android-client",
-      "android_ci": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49834240923",
-      "private_release": "Real GitHub Actions synthetic smoke run 49833888786 passed (private repo, repository-scoped GITHUB_TOKEN). No user media used. Release, tag and live fixture cleaned up. This is not production cross-repository/self-hosted evidence.",
-      "android_ci_result": "Passed JVM and Android app unit tests for the latest preview, including private download transport checks. APK intentionally skipped.",
-      "backend_ci": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49834451256",
-      "production_preflight_result": "Failed as designed; processing skipped.",
-      "backend_ci_result": "Passed on main after upload-reliability changes: 260 tests, 1 skipped.",
-      "backend_local": "Full local suite reached 100% without failures (one skip); the focused pipeline tests also passed."
+      "backend_ci_pipeline": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49838785148",
+      "backend_ci_final": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49841722491",
+      "backend_ci_result": "29 passed in 6.53s on stripped Colab-free backend",
+      "live_process_run": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49838888210",
+      "live_process_result": "4s synthetic MP4 (513,571 B) -> HEVC 320x240 libx265 (144,621 B, 71.8% saved) + Faster-Whisper SRT + outputs.zip; uploaded to private release, downloaded via authenticated 302 redirect (PAT stripped), SHA-256/ffprobe/ZIP verified; 0 canary leaks in public log.",
+      "live_inspect_run": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49838894837",
+      "live_inspect_result": "3-file private .torrent parsed, meta-1.torrent uploaded, file list written to private release notes; 0 canary leaks in public log.",
+      "live_replay_run": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49839703397",
+      "live_replay_result": "Completed job exited cleanly with 'job already complete' without reprocessing.",
+      "live_cleanup": "All temporary fixture releases, tags, and jobs/live-* files deleted from both repos.",
+      "verify_and_setup_api_check": "Verified all 5 exact GitHub API calls used by GitHubClient.verifyAndSetup return HTTP 200 (login=motionssalt, storage private=true, processor default_branch=main, workflow state=active, MSD_STORE_TOKEN present).",
+      "android_ci_release": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49841722591",
+      "android_ci_result": "tests passed (30 :core JVM + 5 :app Robolectric/unit tests); apk passed and published app-v1.0.39 (4 ABIs verified against EXPECTED_CERT_SHA256).",
+      "release_url": "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.39"
     }
   }
 }

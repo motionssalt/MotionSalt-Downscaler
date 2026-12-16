@@ -2,6 +2,34 @@
 
 Status words: VERIFIED = executed in CI or locally with a result recorded here. IMPLEMENTED = code present, not executed end to end. NOT RUN = no test exists or it could not run. Nothing here was marked fixed on the strength of a code change alone.
 
+## 2026-12-16 — `app-v1.0.39`: Complete GitHub Actions migration & Google Colab removal
+
+### Summary
+- Completed the full migration of MotionSalt Downscaler to **GitHub Actions** (public processor `motionssalt/MotionSalt-Downscaler`) paired with **private** output storage (`motionssalt/motionsalt-download-runner`). **Google Colab is completely removed.**
+- Configured repository secret `MSD_STORE_TOKEN` on `motionssalt/MotionSalt-Downscaler` and cleaned up obsolete legacy workflow `msd-remote-download.yml` / `msd_gh_downloader.py` in `motionsalt-download-runner` (commit `2c3ef91`, resolving `Unexpected inputs provided: ["torrent_selection"]`).
+- Published signed release **`app-v1.0.39`** (commit `7ed9d46`, `versionCode 39`, universal + `arm64-v8a` + `armeabi-v7a` + `x86_64`) using the existing release keystore.
+
+### Pipeline & workflows (`ee1aafd`)
+- `actions/pipeline.py`: startup `GH_TOKEN` stripping and `_safe_media_env()` isolation; pure-Python bencode `.torrent` parser and `select_files` support; `action: "inspect"` for remote magnet/torrent metadata inspection (`meta-1.torrent`); Google Drive large-file confirmation parser; producer-consumer download/encode queue (`maxsize=1`); GPU (`nvidia-smi` + `hevc_nvenc` probe) detection with CPU `libx265` fallback; `visually_lossless` (default CRF 20), `balanced` (CRF 25), and `lossless` (`lossless=1`); Faster-Whisper AI subtitles (`srt` or MKV `embed`, `all`/`missing_only`); immediate per-file upload + optional `outputs.zip`; checkpointing, resume, and automatic continuation dispatch at 5h20m (`MSD_SOFT_LIMIT_SECONDS=19200`, up to 20 continuations) with `paused_timeout` fallback; stale-upload cleanup and SHA-256 asset reuse; private release notes published via stdin with 115 KB trim guard.
+- `.github/workflows/msd-process.yml`: accepts only opaque `job_id`, defaults to `ubuntu-24.04` (overridable via `vars.MSD_RUNNER_LABEL`), frees scratch space when `< 25 GB` free, installs `ffmpeg`/`aria2c`/`urllib3` (and `faster-whisper` conditionally only when subtitles are requested), and cleans `${RUNNER_TEMP}/msd-*` in `if: always()`.
+
+### Android app (`97fd059`, `7ed9d46`)
+- Removed `app/colabhost/` Gradle module, all Colab pairing/tunnel/service code, and bundled legacy `app/app/src/main/assets/github/` scripts.
+- Added first-launch PAT connect screen (show/hide, verify, replace, disconnect, Android Keystore AES-256-GCM storage excluded from backups), automatic private storage verification/creation, workflow and `MSD_STORE_TOKEN` checks.
+- Added opaque `job_id` dispatch with private `jobs/<job_id>.json` and `.torrent` staging, on-device `.torrent` parser & file picker, magnet metadata inspection, lossless size warning, compression/resolution/container/audio/AI-subtitle/ZIP options, duplicate-job prevention, cancel, resume/retry (skipping completed verified files), cross-device history sync, offline reconnect with backoff polling, live per-file timeline, and download-while-processing (single, multi-select, or ZIP) with PAT stripped on 302 redirects and SHA-256/size verification into `Movies`/`Download/MotionSalt Downscaler` or a custom SAF folder.
+
+### Repo cleanup & docs (`f08e156`, docs commit)
+- Deleted `notebooks/`, `host-frontend/`, `github-runner/`, 44 legacy `backend/msd/*.py` modules, legacy backend tests/vectors, obsolete workflows (`gofile-live.yml`, `platform-probe.yml`, `tunnel-bench.yml`, `android-instrumented.yml`), and Colab/tunnel scripts. Bumped `backend/msd/version.py` to `2.0.0` and trimmed `backend/requirements*.txt`.
+- Updated `README.md`, `docs/ACTIONS_SETUP.md`, `docs/ARCHITECTURE.md`, `docs/REMAINING.md`, `BUILD_STATE.json`, and `docs/FINDINGS.md`.
+
+### Verification (`VERIFIED` in GitHub Actions)
+- `backend-tests` run `49838785148` (post-pipeline) and `49841722491` (post-Colab-removal): **29 passed in 6.53s**.
+- Live `msd-process` run `49838888210`: end-to-end HTTP fetch, HEVC `libx265` downscale (71.8% saved), Faster-Whisper SRT generation, `outputs.zip`, private release upload, authenticated 302 download with PAT stripped, exact SHA-256 and `ffprobe` verification.
+- Live `msd-process` inspect run `49838894837`: 3-file private `.torrent` parsed, `meta-1.torrent` uploaded, file list written to private release notes.
+- Public log leak audit on runs `49838888210` and `49838894837`: **0 canary leaks**.
+- Idempotent replay run `49839703397`: exited cleanly with `job already complete`. All temporary live fixtures cleaned up from both repos.
+- `android-build-release` run `49841722591`: `:core:test` (30 tests) + `:app:testDebugUnitTest` (5 tests) passed; 4 signed APKs verified against `signing/EXPECTED_CERT_SHA256` and published as `app-v1.0.39`.
+
 ## 2026-12-16 — Actions-only processor migration (partial, not an app release)
 
 - Added an isolated Android Actions preview and verified a real synthetic private release round trip. The processor now verifies uploaded bytes, retries transient release failures, and requires the terminal status write. No Colab removal or APK release.
