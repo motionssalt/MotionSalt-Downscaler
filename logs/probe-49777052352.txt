@@ -1,0 +1,12 @@
+## runner
+cpus: 4
+Mem:           15983         940       14607          41         758       15043
+  85G      145G
+file bytes: 140064536 (https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.tar.xz)
+connections=1: 184.5 MB/s (0.7 s for 134 MB)
+connections=2: 342.9 MB/s (0.4 s for 134 MB)
+connections=4: 492.7 MB/s (0.3 s for 134 MB)
+connections=8: 648.9 MB/s (0.2 s for 134 MB)
+## repeat 1 and 8 once more
+connections=1: 182.1 MB/s
+connections=8: 670.7 MB/s
