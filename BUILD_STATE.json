@@ -81,8 +81,7 @@
     "S1"
   ],
   "next_steps": [
-    "Victor: phone and real-Colab checks in docs/REMAINING.md",
-    "Optional: close NOT RUN notification tests in CI"
+    "Victor: install app-v1.0.24 and run phone + real Colab T4 verification checklist in docs/REMAINING.md"
   ],
   "decisions": [
     "Repo created via REST API",
@@ -94,18 +93,20 @@
     "Tunnel benchmark: 1 connection was fastest in CI (median 94 vs 72-87 MB/s); default connections left configurable, see FINDINGS.",
     "specialUse foreground type chosen; onTimeout stops cleanly. Reasoning in reports/NOTIFICATION_TESTS.md.",
     "Audit round: kept Colab as backend; GitHub-hosted runners only for build/test/probes because their terms limit use to the repo's own software project (docs/PLATFORM_EVALUATION.md).",
-    "Selection logic moved to core/RangeSelection.kt so it is JVM-testable."
+    "Selection logic moved to core/RangeSelection.kt so it is JVM-testable.",
+    "GPU NVENC encode default enabled when verified usable; CPU libx264 fallback on runtime error or CPU runtime.",
+    "DependencyManager tracks per-session package state and verifies imports inside the running backend interpreter."
   ],
   "known_issues": [
     "Colab FAQ disallows torrents and file hosting/media serving on managed runtimes; see docs/FINDINGS.md",
-    "Open items and phone/Colab-only checks: docs/REMAINING.md",
-    "ISSUE-1/ISSUE-2 (Colab browser loading bar, reload on maximise): fixed in app-v1.0.22, needs phone confirmation (docs/ISSUES.md)"
+    "Colab GPU metadata (accelerator=GPU, gpuType=T4) is a hint and unverified in a live Colab session; no GPU exists in CI/sandbox",
+    "Open phone and Colab T4 verification checks: docs/REMAINING.md"
   ],
   "deployment": {
     "urls": [
-      "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.22"
+      "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.24"
     ],
-    "release_tag": "app-v1.0.22",
+    "release_tag": "app-v1.0.24",
     "secrets_expected": [
       "ANDROID_KEYSTORE_BASE64",
       "ANDROID_KEYSTORE_PASSWORD",
@@ -113,6 +114,6 @@
       "ANDROID_KEY_PASSWORD"
     ]
   },
-  "last_updated": "2026-12-16T11:05:05Z",
-  "last_session_note": "Release app-v1.0.21 published; remaining work documented in docs/REMAINING.md."
+  "last_updated": "2026-12-16T11:35:00Z",
+  "last_session_note": "Reproduced and fixed false libtorrent-missing error (deps.py/setup.py/torrent.py/selftest.py), added Colab GPU metadata + real GPU/NVENC detection & libx264 fallback (hardware.py/processor.py), added GET /api/v1/setup/diagnostics and Android RuntimeReadiness/Diagnostics/recovery UI. CI green on 03f8943 (backend 233 passed / 1 GPU test NOT RUN; JVM + emulator 10/10 passed; release app-v1.0.24)."
 }

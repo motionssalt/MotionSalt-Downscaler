@@ -58,3 +58,38 @@ Status words: VERIFIED = executed in CI or locally with a result recorded here. 
 
 ## Post-release issues (2026-12-16, after app-v1.0.21)
 - ISSUE-1 (Colab browser loading bar stuck) and ISSUE-2 (Colab reloads on maximise): root causes and fixes in `docs/ISSUES.md`. Status: fixed in app-v1.0.22 (e195ffb), CI green; on-device confirmation pending.
+
+## 2026-12-16 Fix round — False libtorrent error, GPU/NVENC detection, Readiness & Diagnostics (`app-v1.0.24`)
+
+### Root causes
+- **False `libtorrent_missing`**: `backend/msd/torrent.py` bound `lt` once at import time before Setup installed `libtorrent`, and Setup verified in a child subprocess without refreshing the running interpreter (`docs/FINDINGS.md`, `ISSUE-3`).
+- **Notebook GPU default & NVENC verification**: `notebooks/MotionSalt_Downscaler_App.ipynb` lacked `"accelerator": "GPU"` in root metadata; NVENC availability was not verified with an actual test encode or paired with runtime `libx264` fallback (`ISSUE-4`).
+
+### Modified components
+- **Notebook (`notebooks/MotionSalt_Downscaler_App.ipynb`)**:
+  - Root metadata: added `"accelerator": "GPU"` alongside `"colab": {"provenance": [], "gpuType": "T4"}` (hint only; Python cannot force T4 allocation).
+  - Single code cell: updated GPU query to `nvidia-smi --query-gpu=name,memory.total`, shows allocated GPU model/VRAM or clear `Runtime > Change runtime type > T4 GPU > Save` instruction on CPU; added `python-multipart>=0.0.9` and `av>=11,<17` to the cell's package list. Kept free of torrent terminology (`test_notebook.py`).
+- **Backend (`backend/msd/`)**:
+  - `deps.py` (new): `DependencyManager` (`not_run`, `installing`, `failed`, `installed`, `needs_verification`), `refresh_import_system()`, idempotent `ensure()` via `sys.executable -m pip`, `.msd-deps.json` restart marker.
+  - `hardware.py` (new): `nvidia-smi` parsing for any GPU + VRAM, `nvenc_test()` real `256x256` `h264_nvenc` encode check, `ffmpeg_info()`, `cuda_info()` (CTranslate2 + PyTorch if already loaded), `diagnostics()`.
+  - `setup.py`: 7-step initialization order (`python`, `gpu_check`, `ffmpeg`, `dependencies`, `verify`, `download_engine`, `processing_engine`), `ready` gated on `done` + all dependencies `installed`, `/setup/start` no longer short-circuits when `ready` is `False`, GPU capabilities propagated (`gpu_mem_total_mb`, `gpu_mem_free_mb`, `nvenc_reason`, `cuda`, `gpu_hint`).
+  - `torrent.py`: dynamic `_load_lt()` via `deps.load("libtorrent")`; accurate `dependency_installing` vs `libtorrent_missing` errors.
+  - `selftest.py`: uses `deps.load()` for package checks.
+  - `processor.py`: NVENC encode when verified usable + CPU `libx264` runtime fallback on failure (`encoder_fallback_reason`); decoding/filters/audio/subtitles remain on CPU.
+  - `routes_setup.py`, `server.py`, `domain.py`: added `GET /api/v1/setup/diagnostics`, `ready`/`dependency_state` in `/health`, wired `DependencyManager`.
+- **Android app (`app/`)**:
+  - `core/RuntimeStatus.kt` (new), `core/Models.kt`, `core/ProcessPlan.kt`: `RuntimeReadiness` state machine (`Disconnected`, `NotRun`, `Installing`, `Failed`, `Ready`, `NeedsVerification`) + recovery actions, `RuntimeDiagnostics` formatter, `SetupCapabilities` GPU VRAM/reason/CUDA/hint fields, `ProcessPlan.useNvenc` default `true` (`gpu_encode`).
+  - `data/SessionRepository.kt`, `ui/HomeScreen.kt`, `ui/SetupScreen.kt`, `ui/NewJobScreen.kt`: live `RuntimeReadiness` state & recovery buttons on both `HomeScreen` and `SetupScreen`, auto-loaded `Runtime Diagnostics` card with live disconnect handling, VRAM & NVENC status in `SetupScreen` and `NewJobScreen`, reset stale `setup`/`runtimeDiagnostics` when switching sessions.
+- **Dependencies**:
+  - Notebook cell package list synced with `python-multipart>=0.0.9` and `av>=11,<17` (matching `backend/requirements.txt`). `libtorrent>=2.0` and `faster-whisper>=1.0` + `av>=11,<17` managed idempotently by `DependencyManager`.
+
+### Test results
+- **VERIFIED (`backend-tests` run `49785796503`)**: 233 passed, 1 skipped (`test_real_gpu_nvenc_encodes`). Covers `test_deps.py` (7), `test_fresh_env.py` (real venv Setup + pip install `libtorrent` + simulated restart `needs_verification` + missing-dependency failure), `test_hardware.py` (5 passed, 1 skipped), `test_setup.py` (4), `test_notebook.py` (2).
+- **VERIFIED (`android-build-release` run `49785796499`)**: Gradle build + `:core` JVM tests (including `RuntimeStatusTest` against real backend JSON vectors) passed; signed `app-v1.0.24` APKs published.
+- **VERIFIED (`android-instrumented` run `49785796577`)**: 10/10 emulator tests passed.
+- **NOT RUN**: `test_real_gpu_nvenc_encodes`, real Colab T4 session, and real Android phone verification (no GPU/Colab/phone in sandbox or CI runners).
+
+### Remaining Colab limitations
+- Colab FAQ restricts torrenting and media/file serving on managed runtimes; torrent mode stays behind explicit policy acknowledgement.
+- Colab free-tier GPU allocation is subject to Google quota/availability; `"accelerator": "GPU"` + `"gpuType": "T4"` is a hint and cannot guarantee a GPU.
+- Idle/backgrounded free Colab runtimes may still be reclaimed by Google.
