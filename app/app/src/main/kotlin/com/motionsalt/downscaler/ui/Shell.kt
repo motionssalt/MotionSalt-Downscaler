@@ -41,13 +41,14 @@ fun AppRoot(
     if (session.phase == Phase.Connected) NotificationPrompt()
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Keep WebView attached at non-zero size when session active & minimized so timers never throttle
-        if (colab.hasWebView && !colab.isBrowserVisible) {
-            Box(modifier = Modifier.size(1.dp)) {
-                ColabHostWebViewHost(colab)
+        // The WebView lives in one permanent full-size slot (see ColabHostBrowserOverlay); the app UI is drawn above it when minimized.
+        if (colab.hasWebView) {
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                ColabHostBrowserOverlay(colab)
             }
         }
 
+        if (!colab.isBrowserVisible) Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Box(modifier = Modifier.fillMaxSize()) {
         if (session.phase != Phase.Connected && tab == Tab.Downloads) {
             // Downloads stay controllable while disconnected: paused and waiting files must never be hidden.
             Surface(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -99,11 +100,7 @@ fun AppRoot(
             }
         }
 
-        if (colab.isBrowserVisible) {
-            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                ColabHostBrowserOverlay(colab)
-            }
-        }
+        } }
 
         if (colab.showAccountsSheet) {
             ColabAccountsSheet(colab)

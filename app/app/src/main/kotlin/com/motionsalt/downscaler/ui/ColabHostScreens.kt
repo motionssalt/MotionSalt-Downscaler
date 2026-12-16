@@ -72,12 +72,14 @@ fun ColabHostWebViewHost(state: ColabHostState) {
 
 @Composable
 fun ColabHostBrowserOverlay(state: ColabHostState) {
+    // One permanent slot: the WebView is never detached or resized when the browser is minimized or maximised,
+    // so the Colab page is not reloaded. Only the toolbar and the safe-area padding change.
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+            .then(if (state.isBrowserVisible) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier),
     ) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        if (state.isBrowserVisible) Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Column {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
@@ -121,7 +123,7 @@ fun ColabHostBrowserOverlay(state: ColabHostState) {
                         }
                     }
                 }
-                if (state.isLoading) {
+                if (state.isLoading && state.progress in 1..99) {
                     LinearProgressIndicator(progress = { (state.progress / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                 }
             }
@@ -131,7 +133,7 @@ fun ColabHostBrowserOverlay(state: ColabHostState) {
         }
     }
 
-    BackHandler {
+    BackHandler(enabled = state.isBrowserVisible) {
         if (state.mode == ColabHostMode.SignIn) ColabHostManager.cancelSignIn()
         else ColabHostManager.minimizeBrowser()
     }

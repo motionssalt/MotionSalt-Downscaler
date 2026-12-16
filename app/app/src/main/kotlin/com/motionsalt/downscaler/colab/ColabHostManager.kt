@@ -17,10 +17,15 @@ import com.motionsalt.core.Protocol
 import com.motionsalt.downscaler.SessionService
 import com.motionsalt.downscaler.data.Phase
 import com.motionsalt.downscaler.data.SessionRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 enum class ColabHostMode { Idle, SignIn, Colab }
 
@@ -57,6 +62,8 @@ object ColabHostManager {
     private var initialized = false
     private var pendingDraftAccount: ColabAccount? = null
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var snapshotJob: Job? = null
     private val _state = MutableStateFlow(ColabHostState())
     val state: StateFlow<ColabHostState> = _state.asStateFlow()
 
@@ -89,6 +96,7 @@ object ColabHostManager {
             ),
         )
         initialized = true
+        observeController()
         val accounts = store.listAccounts()
         val selected = SessionRepository.prefs.selectedColabAccountId?.takeIf { id -> accounts.any { it.id == id } } ?: accounts.firstOrNull()?.id
         _state.update {
@@ -357,6 +365,25 @@ object ColabHostManager {
                 runtimeDisconnectedReason = if (clearAlerts) null else s.runtimeDisconnectedReason,
                 autoPairedSessionId = if (clearAlerts) null else s.autoPairedSessionId,
             )
+        }
+    }
+
+    /** Mirrors every page-load change (progress, loading, title, URL) into the UI state for as long as the app runs. */
+    private fun observeController() {
+        snapshotJob?.cancel()
+        snapshotJob = scope.launch {
+            controller.snapshot.collect { snap ->
+                _state.update { s ->
+                    s.copy(
+                        hasWebView = controller.webView != null,
+                        currentUrl = snap.currentUrl,
+                        pageTitle = snap.pageTitle,
+                        progress = snap.progress,
+                        isLoading = snap.isLoading,
+                        hasPopup = snap.hasPopup,
+                    )
+                }
+            }
         }
     }
 
