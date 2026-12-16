@@ -1,0 +1,33 @@
+name: backend-tests
+
+on:
+  push:
+    branches: [main]
+    paths: ['backend/**', 'notebooks/**', 'docs/API.md', '.github/workflows/backend-tests.yml', 'scripts/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ffmpeg
+        run: command -v ffmpeg && command -v ffprobe || (sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq && sudo apt-get install -y -qq ffmpeg)
+      - name: Install deps
+        run: pip install -r backend/requirements-dev.txt
+      - name: Run tests
+        working-directory: backend
+        run: set -o pipefail; python -m pytest -v --maxfail=5 2>&1 | tee "$RUNNER_TEMP/pytest.log"
+      - name: Publish test log to ci-logs
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/ci_publish_log.sh "backend-tests-${GITHUB_RUN_ID}" "$RUNNER_TEMP/pytest.log" || true

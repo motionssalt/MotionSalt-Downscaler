@@ -63,7 +63,7 @@ def _prefix(nice):
 
 
 def enabled():
-    return os.environ.get("MSU_NO_PRIORITY", "") not in ("1", "true", "yes")
+    return os.environ.get("MSD_NO_PRIORITY", "") not in ("1", "true", "yes")
 
 
 def low_priority(command, nice=NICE):

@@ -60,7 +60,7 @@ elif scenario == "api_url_only":
 elif scenario == "leaks":
     secret = os.environ.get("FAKE_CF_SECRET", "SECRETTOKEN123")
     out(f"DBG authorization: Bearer {secret}")
-    out(f"DBG token is {secret} and code MSU1.eyJ2IjoxfQabcdef")
+    out(f"DBG token is {secret} and code MSD1.eyJ2IjoxfQabcdef")
     out(BANNER)
     time.sleep(120)
 elif scenario == "bad_format":

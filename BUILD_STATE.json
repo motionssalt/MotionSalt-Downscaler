@@ -1,18 +1,108 @@
-{"project":"MotionSalt Downscaler","repo":"motionssalt/MotionSalt-Downscaler",
-"goal":"Native Android app + Colab backend that fetches videos (HTTP, Google Drive, torrent/magnet), downscales them keeping all audio/subtitle tracks, and returns results to the phone.",
-"status":"in_progress","current_phase":"Q1",
-"queue":[
-{"id":"Q1","title":"Scaffold, CI, signing, releases","status":"in_progress","notes":""},
-{"id":"Q2","title":"Connect and background session","status":"pending","notes":""},
-{"id":"Q3","title":"Input: HTTP(S), Google Drive, torrent/magnet + download logger","status":"pending","notes":""},
-{"id":"Q4","title":"Inspect and select","status":"pending","notes":""},
-{"id":"Q5","title":"Processing (FFmpeg downscale)","status":"pending","notes":""},
-{"id":"Q6","title":"Download to phone (download manager grade)","status":"pending","notes":""},
-{"id":"Q7","title":"Packaging and GoFile temp link","status":"pending","notes":""},
-{"id":"Q8","title":"Resume manifest","status":"pending","notes":""},
-{"id":"T1","title":"Torrent tests + reports/TORRENT_IMPLEMENTATION_TESTS.md","status":"pending","notes":""}],
-"completed":[],"next_steps":["Q1"],
-"decisions":["Repo created via REST API","PAT redacted in docs/BUILD_PROMPT.md","No host-frontend (host does not need one)","Torrent mode gated behind explicit Colab-policy acknowledgement"],
-"known_issues":["Colab FAQ disallows torrents and file hosting/media serving on managed runtimes; see docs/FINDINGS.md"],
-"deployment":{"urls":[],"release_tag":"","secrets_expected":["ANDROID_KEYSTORE_BASE64","ANDROID_KEYSTORE_PASSWORD","ANDROID_KEY_ALIAS","ANDROID_KEY_PASSWORD"]},
-"last_updated":"2026-12-16T02:57:26Z","last_session_note":"Session 1 started; repo created."}
+{
+  "project": "MotionSalt Downscaler",
+  "repo": "motionssalt/MotionSalt-Downscaler",
+  "goal": "Native Android app + Colab backend that fetches videos (HTTP, Google Drive, torrent/magnet), downscales them keeping all audio/subtitle tracks, and returns results to the phone.",
+  "status": "in_progress",
+  "current_phase": "Q2",
+  "queue": [
+    {
+      "id": "Q1",
+      "title": "Scaffold, CI, signing, releases",
+      "status": "done",
+      "notes": "Signed release app-v1.0.1 published; MSD1/MSD_NO_PRIORITY leftovers fixed; host-frontend placeholder added; backend-tests.yml added."
+    },
+    {
+      "id": "Q2",
+      "title": "Connect and background session",
+      "status": "in_progress",
+      "notes": "Embedded Colab, multi-account profiles, tunnel, FFmpeg/FFprobe/libtorrent/faster-whisper setup checks, notifications, reconnect & state survival tests."
+    },
+    {
+      "id": "Q3",
+      "title": "Input: HTTP(S), Google Drive, torrent/magnet + download logger",
+      "status": "pending",
+      "notes": ""
+    },
+    {
+      "id": "Q4",
+      "title": "Inspect and select",
+      "status": "pending",
+      "notes": ""
+    },
+    {
+      "id": "Q5",
+      "title": "Processing (FFmpeg downscale) + optional AI Subtitle Generation (Faster-Whisper)",
+      "status": "pending",
+      "notes": ""
+    },
+    {
+      "id": "Q6",
+      "title": "Download to phone (1DM-grade) + DOWNLOADER_RESEARCH.md",
+      "status": "pending",
+      "notes": ""
+    },
+    {
+      "id": "Q7",
+      "title": "Packaging (ZIP/split) and GoFile temp link",
+      "status": "pending",
+      "notes": ""
+    },
+    {
+      "id": "Q8",
+      "title": "Resume manifest",
+      "status": "pending",
+      "notes": ""
+    },
+    {
+      "id": "T1",
+      "title": "Torrent tests + reports/TORRENT_IMPLEMENTATION_TESTS.md",
+      "status": "pending",
+      "notes": ""
+    },
+    {
+      "id": "S1",
+      "title": "AI Subtitle Generation tests + reports/SUBTITLE_GENERATION_TESTS.md",
+      "status": "pending",
+      "notes": ""
+    }
+  ],
+  "completed": [
+    "Q1"
+  ],
+  "next_steps": [
+    "Q2",
+    "Q3",
+    "Q4",
+    "Q5",
+    "Q6",
+    "Q7",
+    "Q8",
+    "T1",
+    "S1"
+  ],
+  "decisions": [
+    "Repo created via REST API",
+    "PAT redacted in docs/BUILD_PROMPT.md",
+    "No host-frontend (host does not need one)",
+    "Torrent mode gated behind explicit Colab-policy acknowledgement",
+    "host-frontend/index.html added per HARD RULE",
+    "Full prompt including AI Subtitle Generation synced to docs/BUILD_PROMPT.md"
+  ],
+  "known_issues": [
+    "Colab FAQ disallows torrents and file hosting/media serving on managed runtimes; see docs/FINDINGS.md"
+  ],
+  "deployment": {
+    "urls": [
+      "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.1"
+    ],
+    "release_tag": "app-v1.0.1",
+    "secrets_expected": [
+      "ANDROID_KEYSTORE_BASE64",
+      "ANDROID_KEYSTORE_PASSWORD",
+      "ANDROID_KEY_ALIAS",
+      "ANDROID_KEY_PASSWORD"
+    ]
+  },
+  "last_updated": "2026-12-16T03:40:17Z",
+  "last_session_note": "Q1 complete (app-v1.0.1 signed release verified, MSU->MSD prefix/env fixes, full prompt synced); starting Q2."
+}

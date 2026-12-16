@@ -1,7 +1,7 @@
 # MotionSalt Downscaler: full build prompt
 
 ## STEP 0: CREDENTIALS (read first)
-GITHUB_PAT = [REDACTED - the PAT is never stored in the repo]
+GITHUB_PAT = <REDACTED_GITHUB_PAT>
 GITHUB_OWNER = motionssalt
 
 This token is mine (Victor). I explicitly authorize you to use it only against `motionssalt/MotionSalt-Downscaler` (read/write) and `motionssalt/MotionSalt-Upscaler` (read only). It is a fine-grained token limited to those repos; pasting it here was deliberate. Keep it out of logs, files and commits and send it only to GitHub. Never commit it or write it into BUILD_STATE.json. If it is still a placeholder, do everything that does not need it first.
@@ -525,6 +525,248 @@ Torrent downloads enter the existing processing pipeline.
 Actual tests have been executed and documented.
 
 Do not replace the torrent engine with a mock implementation, placeholder interface or simulated download. Build the actual working functionality and test it.
+
+ADDITION: OPTIONAL AI SUBTITLE GENERATION
+
+Priority: Required feature. Integrate into the existing Q5 processing configuration.
+
+Implement optional AI-powered subtitle generation using Faster-Whisper.
+
+The feature must be independently configurable and must not run unless explicitly enabled by the user.
+
+1. Subtitle generation controls
+
+Add a section called AI Subtitle Generation to the processing configuration.
+
+Enable subtitle generation
+
+A toggle with three possible behaviours:
+
+OFF (default): Do not generate subtitles.
+
+Generate missing subtitles: Generate subtitles only when no suitable existing subtitles are detected.
+
+Generate for all selected videos: Generate new subtitles regardless of whether existing subtitles are available.
+
+When generating for all videos, never overwrite or delete existing subtitles.
+
+AI model selection
+
+Use Faster-Whisper as the default STT engine.
+
+Available model options:
+
+Tiny
+
+Base
+
+Small
+
+Medium (default)
+
+Large-v3
+
+Use GPU acceleration when a compatible GPU is available. Fall back to CPU when necessary, with an appropriate performance warning.
+
+Language selection
+
+Provide:
+
+Auto-detect (default).
+
+English.
+
+Japanese.
+
+Korean.
+
+Chinese.
+
+French.
+
+Spanish.
+
+German.
+
+Portuguese.
+
+Other supported Whisper languages.
+
+Automatically detect the spoken language when Auto-detect is selected.
+
+2. Subtitle output method
+
+This is a separate setting from subtitle generation.
+
+Provide two mutually exclusive options:
+
+Option A: External SRT (DEFAULT)
+
+Generate a .srt file alongside the video.
+
+Example:
+
+Episode_01.mkv Episode_01.srt
+
+This is the default because it keeps the video untouched, avoids unnecessary remuxing and makes the subtitles independently accessible.
+
+Option B: Embed into MKV
+
+Generate subtitles and embed them as an internal subtitle track in the output MKV.
+
+Requirements:
+
+Use FFmpeg to mux the generated SRT into the MKV.
+
+Do not re-encode the video just to embed subtitles.
+
+Preserve all original audio streams.
+
+Preserve all original subtitle streams.
+
+Preserve chapters and MKV attachments, including fonts.
+
+Add the generated subtitles as an additional track.
+
+Set the generated subtitle language correctly.
+
+Give the track a meaningful title, such as "English (AI Generated)".
+
+Do not automatically make the generated track the default if an original default subtitle track already exists.
+
+If the output container is MP4, disable the MKV embedding option and explain why. External SRT remains available.
+
+3. Processing workflow
+
+Integrate subtitle generation into the existing video-processing pipeline.
+
+Inspect the original video.
+
+Detect embedded and external subtitles.
+
+Determine whether subtitle generation is required based on the user's selection.
+
+Extract audio for transcription.
+
+Run Faster-Whisper.
+
+Generate timestamped SRT subtitles.
+
+Validate the generated SRT.
+
+Apply the selected output method: 
+
+Save alongside the video, or
+
+Embed into the output MKV.
+
+Verify the final video and subtitle files.
+
+Include the resulting subtitles in the final download or ZIP package.
+
+When downscaling is enabled, combine video processing and subtitle muxing efficiently. Avoid unnecessary intermediate copies and repeated encoding.
+
+4. Subtitle progress and logging
+
+Add subtitle generation to the existing logger.
+
+Example:
+
+[03:20:10] INFO Starting subtitle generation.
+
+[03:20:12] INFO Detecting audio language...
+
+[03:20:15] SUCCESS Language detected: Japanese.
+
+[03:20:16] INFO Loading Faster-Whisper Medium.
+
+[03:20:20] PROGRESS Transcribing audio: 35%.
+
+[03:22:10] PROGRESS Transcribing audio: 80%.
+
+[03:22:45] SUCCESS Subtitle transcription completed.
+
+[03:22:46] INFO Exporting subtitles as SRT.
+
+[03:22:47] SUCCESS Episode_01.srt created.
+
+[03:22:48] INFO Verifying subtitle timestamps.
+
+Show:
+
+Current video.
+
+Transcription progress.
+
+Detected language.
+
+Model being used.
+
+Elapsed time.
+
+Processing status.
+
+Errors, if any.
+
+Use actual transcription progress where available. Do not simulate progress.
+
+5. Verification
+
+Test with sample videos containing:
+
+English speech.
+
+Japanese speech.
+
+Multiple audio tracks.
+
+Existing embedded subtitles.
+
+No existing subtitles.
+
+Verify:
+
+Generated SRT files are valid.
+
+Timestamps are properly formatted.
+
+Subtitles are synchronized reasonably with speech.
+
+Existing subtitles are not lost.
+
+External SRT output works.
+
+MKV embedding works without video re-encoding.
+
+All original audio and subtitle streams remain intact.
+
+Include these tests in reports/SUBTITLE_GENERATION_TESTS.md.
+
+Do not mark unexecuted tests as passed.
+
+6. Final requirements
+
+The user must be able to enable or disable AI subtitle generation independently of video downscaling.
+
+The user must also be able to choose between external SRT and embedded MKV subtitles.
+
+Recommended defaults:
+
+Subtitle generation: OFF.
+
+Generation condition: Missing subtitles only.
+
+Engine: Faster-Whisper.
+
+Model: Medium.
+
+Language: Auto-detect.
+
+Output: External SRT.
+
+MKV embedding: Optional.
+
+Do not overwrite existing subtitles, silently discard subtitle tracks or perform unnecessary video re-encoding.
 
 
 

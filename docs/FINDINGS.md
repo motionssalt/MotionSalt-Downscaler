@@ -23,3 +23,10 @@ Impact on this project (honest reading):
 
 ## 2026-12-16T03:03:44Z  Incident: a real PAT literal was put into a test file (caught before it left the machine)
 GitHub push protection rejected my first backend commit: backend/tests/test_dlog.py contained the real token as a test string. The commit had not been pushed; I replaced it with a synthetic fake token, amended the local commit and verified the real token is absent from the tree and from `git log -p`. Rule going forward: tests use only synthetic secrets (`github_pat_FAKE...`). Nothing was exposed (push was declined by the server).
+
+## 2026-12-16T03:40:17Z  Session 2: environment check & Q1 completion
+- Current sandbox: Debian 12, Python 3.11.2, ffmpeg 6.1 / ffprobe, 4.0 GB RAM, 189 GB disk. PyPI reachable (`libtorrent 2.1.3.0` and `faster_whisper 1.2.1` installed into `/tmp/ms_venv`); `apt-get` times out in sandbox, Android SDK not in sandbox (uses GitHub Actions `android-build-release.yml`).
+- Verified release `app-v1.0.1` is published with signed universal + per-ABI APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`).
+- Fixed 4 leftover `MSU` references in `backend/msd/` (`connection.py` `MSD1.`, `priority.py` `MSD_NO_PRIORITY`, `tunnel_diag.py` `MSD1.[redacted]`, `pairing_card.py` `msdTimer`) plus `tests/vectors/connection_codes.json` and `tests/fake_cloudflared.py`.
+- `test_auth`, `test_connection`, `test_dlog`, `test_events`, `test_subtitles`, `test_tunnel`, `test_vitals` all pass locally. `test_colab::test_unwritable_content_dir...` and `test_heartbeat`/`test_keepalive`/`test_memguard` await Q2 `setup.py` + `routes_misc.py` (`/api/v1/shutdown`).
+- Added `host-frontend/index.html`, synced full prompt (including AI Subtitle Generation) to `docs/BUILD_PROMPT.md` (PAT redacted), added `.github/workflows/backend-tests.yml`.

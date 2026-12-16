@@ -1,4 +1,4 @@
-"""Connection code: ``MSU1.`` + base64url(JSON {"v":1,"url","token","id"}).
+"""Connection code: ``MSD1.`` + base64url(JSON {"v":1,"url","token","id"}).
 
 Pure module, shared by tests; the Android app implements the same parser against
 backend/tests/vectors/connection_codes.json.
@@ -8,7 +8,7 @@ import json
 import re
 import urllib.parse
 
-PREFIX = "MSU1."
+PREFIX = "MSD1."
 SCHEME = "motionsalt-downscaler"
 
 
@@ -41,7 +41,7 @@ def intent_link(code: str) -> str:
             f"package=com.motionsalt.downscaler;end")
 
 
-_CODE_RE = re.compile(r"MSU1\.[A-Za-z0-9_\-]+")
+_CODE_RE = re.compile(r"MSD1\.[A-Za-z0-9_\-]+")
 
 
 def extract_code(text: str) -> str:
@@ -56,7 +56,7 @@ def extract_code(text: str) -> str:
         m = _CODE_RE.search(candidate)
         if m:
             return m.group(0)
-    raise ConnectionCodeError("no MSU1 connection code found")
+    raise ConnectionCodeError("no MSD1 connection code found")
 
 
 def decode_code(text: str) -> dict:
