@@ -1,0 +1,91 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 253 items
+
+tests/test_actions_pipeline.py ..                                        [  0%]
+tests/test_auth.py ...........                                           [  5%]
+tests/test_colab.py ..............                                       [ 10%]
+tests/test_connection.py .............................                   [ 22%]
+tests/test_deps.py .......                                               [ 24%]
+tests/test_dlog.py ...........                                           [ 29%]
+tests/test_events.py .......                                             [ 32%]
+tests/test_files_q6.py ......                                            [ 34%]
+tests/test_fresh_env.py .                                                [ 34%]
+tests/test_github_backend.py ...........                                 [ 39%]
+tests/test_github_bridge.py ..                                           [ 39%]
+tests/test_github_torrent_selection.py ..                                [ 40%]
+tests/test_hardware.py .....s.                                           [ 43%]
+tests/test_heartbeat.py .......                                          [ 46%]
+tests/test_inputs_http.py ....                                           [ 47%]
+tests/test_keepalive.py ..............                                   [ 53%]
+tests/test_memguard.py .............                                     [ 58%]
+tests/test_misc.py ..                                                    [ 59%]
+tests/test_notebook.py ..                                                [ 60%]
+tests/test_package_q7_q8.py .....                                        [ 62%]
+tests/test_processor_q5.py .......                                       [ 64%]
+tests/test_resilience.py ......                                          [ 67%]
+tests/test_setup.py ....                                                 [ 68%]
+tests/test_streaming_pipeline.py ...                                     [ 69%]
+tests/test_subtitles.py .............                                    [ 75%]
+tests/test_subtitles_ai.py .....                                         [ 77%]
+tests/test_torrent_real.py ..                                            [ 77%]
+tests/test_torrent_streaming.py .                                        [ 78%]
+tests/test_tunnel.py .............................................       [ 96%]
+tests/test_vitals.py ..........                                          [100%]
+
+================== 252 passed, 1 skipped in 116.71s (0:01:56) ==================
+=== BENCHMARK_BACKENDS ===
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 56140)
+Traceback (most recent call last):
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/socketserver.py", line 766, in __init__
+    self.handle()
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/http/server.py", line 440, in handle
+    self.handle_one_request()
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/http/server.py", line 428, in handle_one_request
+    method()
+  File "/home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend/../scripts/benchmark_backends.py", line 74, in do_GET
+    self.wfile.write(data[mid:])
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/socketserver.py", line 845, in write
+    self._sock.sendall(b)
+ConnectionResetError: [Errno 104] Connection reset by peer
+----------------------------------------
+{
+  "test_files": {
+    "clip_01.mp4": 109651,
+    "clip_02.mp4": 109651
+  },
+  "total_input_bytes": 219302,
+  "environment": "loopback_ci_benchmark (real network WAN Colab vs GitHub Runner CDN NOT measured here)",
+  "workflows": {
+    "colab_direct_streaming": {
+      "init_duration_s": 0.0,
+      "download_duration_s": 0.086,
+      "download_speed_bps": 173911.2,
+      "transfer_duration_s": 0.0,
+      "processing_start_time_s": 0.086,
+      "total_duration_s": 1.261,
+      "job_state": "completed",
+      "batch_state": "ready"
+    },
+    "github_actions_producer_consumer": {
+      "init_duration_s": 0.01,
+      "download_duration_s": 0.84,
+      "download_speed_bps": 261073.8,
+      "transfer_duration_s": 0.9,
+      "transfer_speed_bps": 243668.9,
+      "processing_start_time_s": 0.188,
+      "total_duration_s": 1.313,
+      "job_state": "completed",
+      "workflow_state": "transfer_completed"
+    }
+  }
+}
