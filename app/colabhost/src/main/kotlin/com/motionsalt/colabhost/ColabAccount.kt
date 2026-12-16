@@ -179,7 +179,7 @@ class ColabAccountStore(
     }
 
     companion object {
-        const val PREFS_NAME = "msu_colab_accounts"
+        const val PREFS_NAME = "msd_colab_accounts"
         private const val KEY_ACCOUNTS = "accounts_v1"
 
         fun profileNameFor(id: String): String = "msd_profile_${id.filter { it.isLetterOrDigit() }.take(24)}"

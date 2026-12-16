@@ -268,11 +268,11 @@ sealed interface ColabPageSignal {
 object ColabCardAndStatusDetector {
     private val CODE_REGEX = Regex("MSD1\\.[A-Za-z0-9_-]{8,}")
     private val CONNECTED_SECTION_REGEX = Regex(
-        """<section\b[^>]*class\s*=\s*["'][^"']*msu-card[^"']*["'][^>]*data-state\s*=\s*["']connected["'][^>]*>([\s\S]*?)</section>""",
+        """<section\b[^>]*class\s*=\s*["'][^"']*msd-card[^"']*["'][^>]*data-state\s*=\s*["']connected["'][^>]*>([\s\S]*?)</section>""",
         RegexOption.IGNORE_CASE,
     )
     private val STOPPED_SECTION_REGEX = Regex(
-        """<section\b[^>]*class\s*=\s*["'][^"']*msu-card[^"']*["'][^>]*data-state\s*=\s*["']stopped["'][^>]*>""",
+        """<section\b[^>]*class\s*=\s*["'][^"']*msd-card[^"']*["'][^>]*data-state\s*=\s*["']stopped["'][^>]*>""",
         RegexOption.IGNORE_CASE,
     )
 

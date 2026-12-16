@@ -15,7 +15,7 @@ import com.motionsalt.core.ColabPageSignal
  * Detects only the MotionSalt connection card and known Colab GPU/disconnect status banners.
  */
 object ColabPageObserver {
-    private const val LISTENER_NAME = "msuColabHost"
+    private const val LISTENER_NAME = "msdColabHost"
 
     private val DEFAULT_ORIGIN_RULES = setOf(
         "https://colab.research.google.com",
@@ -28,8 +28,8 @@ object ColabPageObserver {
     // No keylogging, no form scraping, no credential reading.
     private val OBSERVER_JS = """
         (function() {
-          if (window.__msuObserverInstalled) return;
-          window.__msuObserverInstalled = true;
+          if (window.__msdObserverInstalled) return;
+          window.__msdObserverInstalled = true;
           var lastPairing = "";
           var lastStopped = false;
           var lastStatus = "";

@@ -18,9 +18,9 @@ class ColabHostCoreTest {
     @Test
     fun allowListRestrictsUnknownHosts() {
         val allow = ColabHostAllowList()
-        val colab = allow.decide("https://colab.research.google.com/drive/123", isMainFrame = true, hasUserGesture = false, mode = ColabAllowMode.COLAB)
+        val colab = allow.evaluate("https://colab.research.google.com/drive/123", isMainFrame = true, hasUserGesture = false, mode = ColabAllowMode.COLAB)
         assertTrue(colab is NavDecision.Allow)
-        val evil = allow.decide("https://evil.example.com/phish", isMainFrame = true, hasUserGesture = true, mode = ColabAllowMode.COLAB)
-        assertTrue(evil is NavDecision.ExternalChoice || evil is NavDecision.Block)
+        val evil = allow.evaluate("https://evil.example.com/phish", isMainFrame = true, hasUserGesture = true, mode = ColabAllowMode.COLAB)
+        assertTrue(evil is NavDecision.OpenExternal || evil is NavDecision.Block)
     }
 }
