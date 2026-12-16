@@ -66,6 +66,7 @@ def test_download_encode_upload(tmp_path, monkeypatch):
             tmp_path / "work",
             pipeline.Events("t", lambda e: events.append(e[-1])),
             upload,
+            asset_downloader=lambda name, dest: shutil.copy(tmp_path / name, dest),
         )
     finally:
         server.shutdown()
