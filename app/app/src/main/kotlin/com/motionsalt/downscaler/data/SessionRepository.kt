@@ -91,6 +91,7 @@ data class SessionState(
     val diagnostics: String? = null,
     val stopConfirmVisible: Boolean = false,
     val stopInProgress: Boolean = false,
+    val packaging: com.motionsalt.core.PackTask? = null,
 ) {
     val activeJob: Job? get() = jobs?.firstOrNull { it.active }
 
@@ -99,7 +100,7 @@ data class SessionState(
         failures = failures,
         health = health,
         setup = setup,
-        job = activeJob,
+        job = activeJob ?: packaging?.asJob(),
         latestLine = latestLine,
         secondsSinceUpdate = if (lastOkMs == 0L) 0L else ((nowMs - lastOkMs) / 1000L).coerceAtLeast(0L),
         finishedJobId = finishedJobId,
@@ -427,7 +428,13 @@ object SessionRepository {
         }
     }
 
+    fun setPackaging(task: com.motionsalt.core.PackTask?) = _state.update { it.copy(packaging = task) }
+
     fun cancelActiveJob() {
+        if (_state.value.activeJob == null && _state.value.packaging != null) {
+            com.motionsalt.downscaler.dl.Packaging.cancel()
+            return
+        }
         val pair = _state.value.pairing ?: return
         val active = _state.value.activeJob ?: return
         scope.launch {

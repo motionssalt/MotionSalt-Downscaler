@@ -59,7 +59,7 @@ class SessionService : Service() {
                     shutDown()
                     return@collectLatest
                 }
-                val active = (st.activeJob?.active == true) || st.health?.setupState == "running" || host.isSessionActive
+                val active = (st.activeJob?.active == true) || st.packaging != null || st.health?.setupState == "running" || host.isSessionActive
                 wakeIf(active)
                 val now = System.currentTimeMillis()
                 if (now - lastAlertScan >= 1000L) {

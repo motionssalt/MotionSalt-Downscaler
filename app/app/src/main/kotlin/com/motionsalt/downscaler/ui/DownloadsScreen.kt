@@ -18,13 +18,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.motionsalt.core.dl.DlNotifications
 import com.motionsalt.core.dl.DlState
-import com.motionsalt.downscaler.Api
 import com.motionsalt.downscaler.data.SessionRepository
 import com.motionsalt.downscaler.data.SessionState
 import com.motionsalt.downscaler.dl.Destinations
 import com.motionsalt.downscaler.dl.DownloadService
 import com.motionsalt.downscaler.dl.Downloads
-import java.util.UUID
+import com.motionsalt.downscaler.dl.Packaging
 import kotlinx.coroutines.launch
 
 @Composable
@@ -37,6 +36,8 @@ fun DownloadsScreen(session: SessionState) {
     var folder by remember { mutableStateOf(Destinations.tree(context)) }
     var error by remember { mutableStateOf<String?>(null) }
     var askNotifications by remember { mutableStateOf(false) }
+    var partMb by remember { mutableStateOf(SessionRepository.prefs.partSizeMb) }
+    LaunchedEffect(Unit) { Packaging.watch(context) }
     var notificationsOn by remember { mutableStateOf(context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) }
 
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -51,18 +52,8 @@ fun DownloadsScreen(session: SessionState) {
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) askNotifications = true
         scope.launch {
-            runCatching {
-                val files = Api.call(pair, "/files/$jobId").getJSONArray("files")
-                val batch = UUID.randomUUID().toString().take(8)
-                Downloads.enqueue(context, (0 until files.length()).map { i ->
-                    val f = files.getJSONObject(i)
-                    Downloads.newRecord(
-                        batch, f.getString("filename"), f.getString("rel_path"), jobId, null,
-                        f.getLong("size_bytes"), f.optString("sha256").takeIf { it.length == 64 },
-                    )
-                })
-                if (files.length() == 0) error = "This job has no output files."
-            }.onFailure { error = "Could not list the files. Check the Colab connection and try again." }
+            runCatching { if (Packaging.enqueueFiles(context, jobId) == 0) error = "This job has no output files." }
+                .onFailure { error = "Could not list the files. Check the Colab connection and try again." }
         }
     }
 
@@ -95,11 +86,15 @@ fun DownloadsScreen(session: SessionState) {
                 }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            PackagingStatus(partMb) { partMb = it; SessionRepository.prefs.partSizeMb = it }
         }
         items(session.jobs.orEmpty().filter { !it.active }, key = { "job-" + it.id }) { job ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(job.title, Modifier.weight(1f))
-                Button({ fetch(job.id) }) { Text("Download results") }
+            Column {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(job.title, Modifier.weight(1f))
+                    Button({ fetch(job.id) }) { Text("Download results") }
+                }
+                PackageButtons(job, partMb)
             }
         }
         items(records.reversed(), key = { it.id }) { r ->
