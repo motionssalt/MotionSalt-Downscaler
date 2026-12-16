@@ -1,0 +1,36 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 232 items
+
+tests/test_auth.py ...........                                           [  4%]
+tests/test_colab.py .............                                        [ 10%]
+tests/test_connection.py .............................                   [ 22%]
+tests/test_deps.py .......                                               [ 25%]
+tests/test_dlog.py ...........                                           [ 30%]
+tests/test_events.py .......                                             [ 33%]
+tests/test_files_q6.py ......                                            [ 36%]
+tests/test_fresh_env.py .                                                [ 36%]
+tests/test_hardware.py .....s.                                           [ 39%]
+tests/test_heartbeat.py .......                                          [ 42%]
+tests/test_inputs_http.py ....                                           [ 44%]
+tests/test_keepalive.py ..............                                   [ 50%]
+tests/test_memguard.py .............                                     [ 56%]
+tests/test_misc.py ..                                                    [ 56%]
+tests/test_notebook.py ..                                                [ 57%]
+tests/test_package_q7_q8.py .....                                        [ 59%]
+tests/test_processor_q5.py .......                                       [ 62%]
+tests/test_resilience.py ......                                          [ 65%]
+tests/test_setup.py ..                                                   [ 66%]
+tests/test_streaming_pipeline.py ...                                     [ 67%]
+tests/test_subtitles.py .............                                    [ 73%]
+tests/test_subtitles_ai.py .....                                         [ 75%]
+tests/test_torrent_real.py ..                                            [ 76%]
+tests/test_torrent_streaming.py .                                        [ 76%]
+tests/test_tunnel.py ............................................        [ 95%]
+tests/test_vitals.py ..........                                          [100%]
+
+================== 231 passed, 1 skipped in 96.42s (0:01:36) ===================
