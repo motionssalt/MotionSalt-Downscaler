@@ -87,3 +87,78 @@ def test_sweeper():
     st = [{"job_id":"a","status":"running","lease_expiry":10},{"job_id":"b","status":"running","lease_expiry":10**12},
           {"job_id":"c","status":"done","lease_expiry":0},{"job_id":"d","status":"needs_attention","lease_expiry":0}]
     assert S.sweeper_candidates(st, now=100) == ["a"]
+
+
+def test_ledger_and_rebuild_with_split():
+    st = {}
+    S.record_ledger_entry(st, "j1", "file1-1", ["file1-1.mkv.part001", "file1-1.mkv.manifest.json"], 500, "abc", manifest_asset="file1-1.mkv.manifest.json")
+    S.record_ledger_entry(st, "j1", "file1-1", ["file1-1.mkv.part001", "file1-1.mkv.manifest.json"], 500, "def", manifest_asset="file1-1.mkv.manifest.json")
+    assert len(st["ledger"]) == 1 and st["ledger"][0]["sha256"] == "def"
+    assets = [
+        {"name": "file1-1.mkv.part001", "state": "uploaded", "size": 500},
+        {"name": "file1-1.mkv.manifest.json", "state": "uploaded", "size": 120},
+        {"name": "file2-1.mkv", "state": "uploaded", "size": 200, "digest": "sha256:111"},
+    ]
+    ver, miss = S.verify_ledger_against_release(st["ledger"], assets)
+    assert len(ver) == 1 and miss == []
+    rebuilt = S.rebuild_state_from_release("j1", assets)
+    assert rebuilt["tasks"]["file1-1"]["status"] == "done"
+    assert rebuilt["tasks"]["file2-1"]["status"] == "done"
+    assert len(rebuilt["ledger"]) == 2
+
+
+def test_orphan_split_parts():
+    incomplete = [
+        {"id": 1, "name": "big.mkv.part001", "state": "uploaded"},
+        {"id": 2, "name": "other.mkv.part001", "state": "uploaded"},
+        {"id": 3, "name": "other.mkv.manifest.json", "state": "uploaded"},
+    ]
+    assert [a["id"] for a in S.orphan_split_parts(incomplete, "big.mkv")] == [1]
+    assert S.orphan_split_parts(incomplete, "other.mkv") == []
+
+
+def test_gh_contents_store_cas_and_fallback():
+    import base64
+    files = {}
+    shas = {}
+    seq = [0]
+
+    def fake_gh(args, inp=None):
+        if args[0] == "api" and args[1] != "--method":
+            path = args[1].split("/contents/", 1)[1]
+            if path not in files:
+                raise RuntimeError("404")
+            return json.dumps({"sha": shas[path], "content": base64.b64encode(files[path]).decode()})
+        if "--method" in args and "PUT" in args:
+            path = args[3].split("/contents/", 1)[1]
+            body = json.loads(inp.decode())
+            if path in files and body.get("sha") != shas[path]:
+                raise RuntimeError("409 conflict")
+            seq[0] += 1
+            files[path] = base64.b64decode(body["content"])
+            shas[path] = f"sha-{seq[0]}"
+            return "{}"
+        raise AssertionError(args)
+
+    store = S.GhContentsStore(fake_gh, "o/r", "job-1")
+    st1 = store.write({"job_id": "job-1", "status": "running", "tasks": {}}, None)
+    assert st1["version"] == 1
+    st2 = store.write({**st1, "progress": 1}, 1)
+    assert st2["version"] == 2
+    assert "state/job-1.prev.json" in files
+    # Corrupt main checkpoint -> falls back to .prev.json
+    files["state/job-1.json"] = b"{corrupt"
+    assert store.read()["version"] == 1
+    # Corrupt both -> raises FileNotFoundError
+    files["state/job-1.prev.json"] = b"{also-corrupt"
+    with pytest.raises(FileNotFoundError):
+        store.read()
+
+
+def test_release_lease(tmp_path):
+    s = store(tmp_path)
+    S.take_lease(s, "r1", 100, now=10)
+    with pytest.raises(S.CASConflict):
+        S.release_lease(s, "r2", status="done")
+    done = S.release_lease(s, "r1", status="done")
+    assert done["status"] == "done" and done["lease_owner"] is None and done["lease_expiry"] == 0

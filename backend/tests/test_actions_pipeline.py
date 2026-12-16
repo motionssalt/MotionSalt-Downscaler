@@ -210,7 +210,7 @@ def test_checkpoint_resume_and_deadline_continuation(tmp_path, monkeypatch):
             completed={"file1-1"},
             completed_sources={"source1"},
             existing_assets={"file1-1.mkv"},
-            asset_downloader=lambda name, dest: shutil.copy(prior_dir / name, dest),
+            asset_downloader=lambda name, dest: shutil.copy((prior_dir / name) if (prior_dir / name).exists() else (tmp_path / name), dest),
             state=state,
         )
         assert failed == []
@@ -253,7 +253,12 @@ def test_upload_asset_reuses_verified_and_cleans_stale(tmp_path, monkeypatch):
             release_state["assets"] = []
             return ""
         if cmd[:3] == ["gh", "release", "upload"]:
-            release_state["assets"] = [{"id": 100, "name": "file1-1.mkv", "state": "uploaded", "size": 11, "digest": digest}]
+            up_name = Path(cmd[4]).name
+            release_state["assets"] = [{"id": 100, "name": up_name, "state": "uploaded", "size": 11, "digest": digest}]
+            return ""
+        if "--method" in cmd and "PATCH" in cmd:
+            new_name = [x[5:] for x in cmd if x.startswith("name=")][0]
+            release_state["assets"][0]["name"] = new_name
             return ""
         raise AssertionError(f"unexpected cmd: {cmd}")
 
@@ -352,3 +357,49 @@ def test_timeline_is_bounded_and_terminal_persistence_required():
     events("file1", "failed")
     with pytest.raises(RuntimeError):
         events("job", "failed")
+
+
+def test_compact_mode_and_disk_guard_and_mid_step_deadline(tmp_path, monkeypatch):
+    src = tmp_path / "sample.mp4"
+    _make_sample_mp4(src, duration=1.0, size="320x240")
+    cmd = pipeline.encode_cmd(src, tmp_path / "out.mkv", "compact", 480, 720)
+    assert "28" in cmd
+
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(tmp_path))
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setenv("MSD_ALLOW_PRIVATE", "1")
+        url = f"http://127.0.0.1:{server.server_port}/sample.mp4"
+        try:
+            # Disk guard refusal records failure without uploading
+            class TinyDisk:
+                free = 1024
+                used = 100
+                total = 2000
+            monkeypatch.setattr(pipeline.shutil, "disk_usage", lambda _: TinyDisk)
+            ev1, up1 = [], []
+            failed1 = pipeline.process(
+                {"sources": [url]}, tmp_path / "w_disk",
+                pipeline.Events("dg", lambda e: ev1.append(e[-1])),
+                lambda f: up1.append(f.name),
+            )
+            assert failed1 == ["file1-1"] and up1 == []
+            assert any(e.get("error") == "insufficient_disk_space" for e in ev1)
+
+            # Mid-encode DeadlineReached cleanly pauses (not failed) and drops partial output
+            monkeypatch.undo()
+            monkeypatch.setenv("MSD_ALLOW_PRIVATE", "1")
+            def raise_deadline(*a, **kw):
+                raise pipeline.DeadlineReached("time up")
+            monkeypatch.setattr(pipeline, "encode_with_progress", raise_deadline)
+            ev2, up2, st2 = [], [], {}
+            failed2 = pipeline.process(
+                {"sources": [url]}, tmp_path / "w_dl",
+                pipeline.Events("dl", lambda e: ev2.append(e[-1])),
+                lambda f: up2.append(f.name),
+                state=st2,
+            )
+            assert failed2 == [] and up2 == [] and st2["timed_out"] is True
+            assert not any(e.get("stage") == "failed" for e in ev2)
+        finally:
+            server.shutdown()

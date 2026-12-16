@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: "msd-${{ inputs.job_id }}"
+  group: "msd-${{ inputs.job_id }}-g${{ inputs.generation || '0' }}"
   cancel-in-progress: false
 
 jobs:
@@ -32,6 +32,8 @@ jobs:
       - name: Validate dispatch and private storage
         env:
           JOB_ID: ${{ inputs.job_id }}
+          GEN: ${{ inputs.generation }}
+          HANDOVER_ID: ${{ inputs.handover_id }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ secrets.MSD_STORE_TOKEN }}
           STORE_REPO: ${{ github.repository_owner }}/motionsalt-download-runner
@@ -41,6 +43,12 @@ jobs:
             echo '::error::Dispatch must target the default branch.'; exit 1; }
           [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || {
             echo '::error::Invalid job identifier.'; exit 1; }
+          if [[ -n "$GEN" && ! "$GEN" =~ ^[0-9]{1,6}$ ]]; then
+            echo '::error::Invalid handover generation.'; exit 1;
+          fi
+          if [[ -n "$HANDOVER_ID" && ! "$HANDOVER_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
+            echo '::error::Invalid handover identifier.'; exit 1;
+          fi
           [[ -n "$GH_TOKEN" ]] || {
             echo '::error::MSD_STORE_TOKEN is not configured.'; exit 1; }
           [[ "$(gh api "repos/$STORE_REPO" --jq .private 2>/dev/null || true)" == "true" ]] || {
@@ -110,6 +118,7 @@ jobs:
           PROCESS_REF: ${{ github.event.repository.default_branch }}
           MSD_SOFT_LIMIT_SECONDS: ${{ vars.MSD_SOFT_LIMIT_SECONDS || '18000' }}
           MSD_HANDOVER_ID: ${{ inputs.handover_id }}
+          MSD_HANDOVER_GEN: ${{ inputs.generation || '0' }}
           JOB_ID: ${{ inputs.job_id }}
         run: python actions/pipeline.py "$JOB_ID"
 

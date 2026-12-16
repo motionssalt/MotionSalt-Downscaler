@@ -37,8 +37,13 @@ from msd.media import direct_response, drive_link, looks_like_html
 MODES = {
     "visually_lossless": ("20", "medium"),
     "balanced": ("25", "medium"),
+    "compact": ("28", "medium"),
     "lossless": (None, "medium"),
 }
+
+
+class DeadlineReached(Exception):
+    """Raised when the run's soft time budget is reached during a long step."""
 PRESETS = {"ultrafast", "fast", "medium", "slow"}
 AUDIO_MODES = {"copy", "aac", "opus"}
 SUB_KEEP_MODES = {"all", "none"}
@@ -301,6 +306,14 @@ def validate_job(job, *, job_id: str | None = None):
         raise ValueError("invalid packaging mode")
     if job.get("allow_gpu") is not None and type(job.get("allow_gpu")) is not bool:
         raise ValueError("invalid allow_gpu")
+    if job.get("storage_mode") not in (None, "release", "download_only"):
+        raise ValueError("invalid storage_mode")
+    sl = job.get("split_limit_bytes")
+    if sl is not None and (type(sl) is not int or not 1024 <= sl <= storage.ASSET_LIMIT):
+        raise ValueError("invalid split_limit_bytes")
+    soft = job.get("soft_limit_seconds")
+    if soft is not None and (type(soft) is not int or not 1 <= soft <= 21600):
+        raise ValueError("invalid soft_limit_seconds")
     return job
 
 
@@ -492,7 +505,7 @@ def _extract_cookies(headers) -> str | None:
     return "; ".join(pairs) if pairs else None
 
 
-def download(url, dest: Path, progress=None) -> str | None:
+def download(url, dest: Path, progress=None, *, deadline: float | None = None) -> str | None:
     """Download HTTP(S) or Google Drive file (handling Drive virus-scan HTML). Returns display name or None."""
     resolved, is_drive = drive_link(url)
     part = dest.with_suffix(dest.suffix + ".part")
@@ -527,6 +540,9 @@ def download(url, dest: Path, progress=None) -> str | None:
                 if first_chunk:
                     received += f.write(first_chunk)
                 for chunk in stream:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        part.unlink(missing_ok=True)
+                        raise DeadlineReached("soft deadline reached during download")
                     received += f.write(chunk)
                     now = time.monotonic()
                     if progress and (now - last >= PROGRESS_INTERVAL_S or (size and received == size)):
@@ -578,7 +594,7 @@ def _parse_aria_eta(raw: str) -> int | None:
     return total if matched else None
 
 
-def _run_aria2_with_progress(cmd: list[str], progress=None, *, timeout=None):
+def _run_aria2_with_progress(cmd: list[str], progress=None, *, timeout=None, deadline: float | None = None):
     """Run aria2c capturing only numeric progress; never expose filenames, trackers, or peers."""
     env = _safe_media_env()
     last = 0.0
@@ -586,6 +602,10 @@ def _run_aria2_with_progress(cmd: list[str], progress=None, *, timeout=None):
                           env=env, text=True, errors="replace") as child:
         started = time.monotonic()
         for line in child.stdout:
+            if deadline is not None and time.monotonic() >= deadline:
+                child.kill()
+                child.wait()
+                raise DeadlineReached("soft deadline reached during torrent download")
             if timeout and (time.monotonic() - started) > timeout:
                 child.kill()
                 child.wait()
@@ -637,7 +657,7 @@ def _fetch_private_torrent_from_release(repo: str, tag: str, asset_name: str, de
     downloaded.replace(dest)
 
 
-def fetch(source, work: Path, i: int, progress=None, *, torrent_loader=None) -> list[tuple[Path, str | None]]:
+def fetch(source, work: Path, i: int, progress=None, *, torrent_loader=None, deadline: float | None = None) -> list[tuple[Path, str | None]]:
     """Fetch a normalized or raw source. Returns list of (local_path, private_display_name)."""
     src_obj = normalize_source(source) if isinstance(source, str) else source
     select_files = src_obj.get("select_files")
@@ -671,7 +691,7 @@ def fetch(source, work: Path, i: int, progress=None, *, torrent_loader=None) -> 
         if select_files:
             cmd.append("--select-file=" + ",".join(str(x) for x in select_files))
         cmd += ["--", target]
-        _run_aria2_with_progress(cmd, progress=progress)
+        _run_aria2_with_progress(cmd, progress=progress, deadline=deadline)
         out_root = out.resolve()
         paths = sorted(
             p for p in out.rglob("*")
@@ -682,7 +702,7 @@ def fetch(source, work: Path, i: int, progress=None, *, torrent_loader=None) -> 
         return [(p, _sanitize_display_name(p.name)) for p in paths]
 
     dest = work / f"video{i}.bin"
-    detected_name = download(url, dest, progress)
+    detected_name = download(url, dest, progress, deadline=deadline)
     return [(dest, custom_name or detected_name)]
 
 
@@ -720,7 +740,7 @@ def inspect_torrent_source(src_obj: dict, work: Path, i: int, *, torrent_loader=
 # Encoding & Pipeline orchestration
 # ---------------------------------------------------------------------------
 
-def encode_with_progress(cmd, duration, emit):
+def encode_with_progress(cmd, duration, emit, *, deadline: float | None = None):
     cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
     env = _safe_media_env()
     started = last = time.monotonic()
@@ -728,6 +748,14 @@ def encode_with_progress(cmd, duration, emit):
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                           env=env, text=True) as child:
         for line in child.stdout:
+            if deadline is not None and time.monotonic() >= deadline:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except Exception:
+                    child.kill()
+                    child.wait()
+                raise DeadlineReached("soft deadline reached during encode")
             key, separator, value = line.strip().partition("=")
             if not separator:
                 continue
@@ -759,6 +787,44 @@ def _output_display_name(raw_name: str | None, fallback: str, container: str) ->
     return _sanitize_display_name(f"{stem}.{container}")
 
 
+def _cas_state(store, fn):
+    if store is None:
+        return None
+    for _ in range(4):
+        try:
+            st = store.read()
+            updated = fn(st)
+            if updated is None:
+                return st
+            return store.write(updated, st.get("version"))
+        except storage.CASConflict:
+            continue
+    return None
+
+
+def _safe_transition(store, task_id: str, new_status: str, runner_id: str):
+    if store is None or not runner_id:
+        return
+    for _ in range(3):
+        try:
+            return storage.transition(store, task_id, new_status, runner_id)
+        except storage.CASConflict as e:
+            if "illegal" in str(e) or "claimed by another" in str(e):
+                return
+            continue
+
+
+def _log_df(work: Path, label: str):
+    try:
+        du = shutil.disk_usage(work)
+        free_mb = du.free // (1024 * 1024)
+        used_mb = du.used // (1024 * 1024)
+        total_mb = du.total // (1024 * 1024)
+        print(f"{label}: df free={free_mb}MiB used={used_mb}MiB total={total_mb}MiB", flush=True)
+    except Exception:
+        pass
+
+
 def process(
     job,
     work: Path,
@@ -773,9 +839,13 @@ def process(
     existing_assets: set[str] | None = None,
     state: dict | None = None,
     job_id: str | None = None,
+    store=None,
+    runner_id: str | None = None,
+    split_limit: int | None = None,
+    ledger: list | None = None,
 ):
     """One downloader thread feeds the encoder; the small queue bounds disk use.
-
+    Completed outputs are deleted immediately after verified upload and never accumulate on disk.
     Supports resuming from `completed` file keys and pausing gracefully before `deadline`.
     """
     validate_job(job, job_id=job_id)
@@ -784,12 +854,14 @@ def process(
     done_sources = set(completed_sources or ())
     uploaded_names = set(existing_assets or ())
     sources = [normalize_source(s, job_id=job_id) for s in job["sources"]]
-
+    eff_split_limit = split_limit or job.get("split_limit_bytes") or storage.ASSET_LIMIT
+    storage_mode = job.get("storage_mode") or "release"
     if state is not None:
         state.setdefault("timed_out", False)
         state.setdefault("completed_count", len(done_files))
         state.setdefault("skipped_files", [])
         state.setdefault("remaining_sources", 0)
+        state.setdefault("uploaded_single_assets", [])
 
     def past_deadline() -> bool:
         return deadline is not None and time.monotonic() >= deadline
@@ -802,8 +874,9 @@ def process(
             try:
                 emit(key, "inspecting")
                 parsed, meta_path = inspect_torrent_source(src_obj, work, i, torrent_loader=torrent_loader)
-                if upload:
+                if upload and storage_mode != "download_only":
                     upload(meta_path)
+                meta_path.unlink(missing_ok=True)
                 emit(
                     key,
                     "inspected",
@@ -833,7 +906,7 @@ def process(
                 name = f"file{i + 1}"
                 if stop_event.is_set() or past_deadline():
                     timed_out_flag[0] = True
-                    remaining_sources_flag[0] = len(sources) - i
+                    remaining_sources_flag[0] = max(remaining_sources_flag[0], len(sources) - i)
                     break
                 if skey in done_sources or (f"{name}-1" in done_files and not (
                     "torrent_path" in src_obj or "torrent_release_tag" in src_obj
@@ -851,6 +924,7 @@ def process(
                         i,
                         lambda **p: emit(name, "downloading", **p),
                         torrent_loader=torrent_loader,
+                        deadline=deadline,
                     )
                     if not items:
                         raise ValueError("source has no supported video files")
@@ -867,6 +941,11 @@ def process(
                         ready.put((fkey, skey, path, disp))
                     if source_finished[skey] >= source_counts[skey]:
                         done_sources.add(skey)
+                except DeadlineReached:
+                    timed_out_flag[0] = True
+                    stop_event.set()
+                    remaining_sources_flag[0] = max(remaining_sources_flag[0], len(sources) - i)
+                    break
                 except Exception:
                     with failed_lock:
                         failed.append(name)
@@ -877,7 +956,6 @@ def process(
     prod_thread = threading.Thread(target=producer, daemon=True)
     prod_thread.start()
 
-    package_files: list[Path] = []
     container = job.get("container", "mkv")
     mode = job.get("mode", "visually_lossless")
     preset = job.get("preset")
@@ -892,8 +970,28 @@ def process(
             stop_event.set()
             src.unlink(missing_ok=True)
             continue
+
+        if store is not None and runner_id:
+            try:
+                storage.claim_task(store, name, runner_id)
+            except storage.CASConflict:
+                # Either already complete or actively claimed by another live runner.
+                src.unlink(missing_ok=True)
+                continue
+
         out_files_to_clean: list[Path] = []
         try:
+            src_size = src.stat().st_size
+            # Disk guard: source + output estimate + one streaming split part (if needed) + 512 MiB reserve
+            ok_disk, free_bytes = disk_guard(work, src_size, src_size, split_limit=eff_split_limit)
+            if not ok_disk:
+                _safe_transition(store, name, "failed", runner_id or "")
+                with failed_lock:
+                    failed.append(name)
+                emit(name, "failed", error="insufficient_disk_space", free_bytes=free_bytes)
+                print(f"{name}: disk_guard refused (free={free_bytes} src={src_size})", flush=True)
+                continue
+
             emit(name, "probing", **({"display_name": disp} if disp else {}))
             probe = json.loads(run([
                 "ffprobe", "-v", "error", *MEDIA_INPUT,
@@ -919,6 +1017,26 @@ def process(
             except (TypeError, ValueError):
                 duration = None
 
+            if storage_mode == "download_only":
+                before = src_size
+                done_files.add(name)
+                _safe_transition(store, name, "done", runner_id or "")
+                emit(
+                    name,
+                    "done",
+                    display_name=disp or out_disp,
+                    original_bytes=before,
+                    final_bytes=before,
+                    reduction_pct=0.0,
+                    duration=duration,
+                    mode=mode,
+                    source_key=skey,
+                    storage_mode="download_only",
+                )
+                if state is not None:
+                    state["completed_count"] = len(done_files)
+                continue
+
             encoder = detect_encoder(allow_gpu=allow_gpu)
             emit(name, "encoding", mode=mode, encoder=encoder, display_name=out_disp)
             try:
@@ -927,7 +1045,7 @@ def process(
                     encoder=encoder, preset=preset, audio_mode=audio_mode,
                     subtitle_keep=subtitle_keep, container=container,
                 )
-                encode_with_progress(cmd, duration, lambda **p: emit(name, "encoding", **p))
+                encode_with_progress(cmd, duration, lambda **p: emit(name, "encoding", **p), deadline=deadline)
             except RuntimeError:
                 if encoder == "hevc_nvenc":
                     encoder = "libx265"
@@ -938,7 +1056,7 @@ def process(
                         encoder=encoder, preset=preset, audio_mode=audio_mode,
                         subtitle_keep=subtitle_keep, container=container,
                     )
-                    encode_with_progress(cmd, duration, lambda **p: emit(name, "encoding", **p))
+                    encode_with_progress(cmd, duration, lambda **p: emit(name, "encoding", **p), deadline=deadline)
                 else:
                     raise
 
@@ -987,19 +1105,50 @@ def process(
                 "-i", str(out), "-map", "0:v?", "-map", "0:a?", "-f", "null", "-",
             ])
             before, after = src.stat().st_size, out.stat().st_size
+            # Source file is no longer needed; drop it before splitting/uploading to maximize free disk.
+            src.unlink(missing_ok=True)
+            ok_up, free_up = disk_guard(work, 0, after, split_limit=eff_split_limit)
+            if not ok_up:
+                raise RuntimeError(f"insufficient disk space for upload ({free_up} bytes free)")
+
             reduction = round(100 * (1 - after / before), 1) if before > 0 else 0.0
             emit(name, "uploading", final_bytes=after, display_name=out_disp)
+            _safe_transition(store, name, "uploading", runner_id or "")
+
+            upload_meta: dict | None = None
             for f in files:
-                upload(f)
-                uploaded_names.add(f.name)
-                if job.get("package") == "zip":
-                    package_files.append(f)
+                res = upload(f)
+                if f == out and isinstance(res, dict):
+                    upload_meta = res
+                if isinstance(res, dict):
+                    for an in res.get("assets", []):
+                        uploaded_names.add(an)
+                    if not res.get("split"):
+                        if state is not None:
+                            state["uploaded_single_assets"].append(f.name)
                 else:
-                    f.unlink(missing_ok=True)
+                    uploaded_names.add(f.name)
+                    if state is not None:
+                        state["uploaded_single_assets"].append(f.name)
+                # Strict incremental cleanup: delete local output immediately after verified upload.
+                f.unlink(missing_ok=True)
+
+            _safe_transition(store, name, "uploaded", runner_id or "")
+            _safe_transition(store, name, "verified", runner_id or "")
+            _safe_transition(store, name, "done", runner_id or "")
+
             done_files.add(name)
             source_finished[skey] = source_finished.get(skey, 0) + 1
             if source_finished[skey] >= source_counts.get(skey, 1):
                 done_sources.add(skey)
+
+            if store is not None and ledger is not None:
+                def _persist_progress(st):
+                    st["progress"] = len(done_files)
+                    st["ledger"] = list(ledger)
+                    return st
+                _cas_state(store, _persist_progress)
+
             extra = {
                 "asset_name": out.name,
                 "display_name": out_disp,
@@ -1011,68 +1160,85 @@ def process(
                 "mode": mode,
                 "source_key": skey,
             }
+            if upload_meta:
+                if upload_meta.get("sha256"):
+                    extra["sha256"] = upload_meta["sha256"]
+                if upload_meta.get("split"):
+                    extra["split"] = True
+                    extra["manifest_asset"] = upload_meta.get("manifest_asset")
+                    extra["part_assets"] = upload_meta.get("part_assets", [])
             if srt_asset_name:
                 extra["srt_asset"] = srt_asset_name
             emit(name, "done", **extra)
             if state is not None:
                 state["completed_count"] = len(done_files)
-        except Exception:
+        except DeadlineReached:
+            timed_out_flag[0] = True
+            stop_event.set()
+            _safe_transition(store, name, "pending", runner_id or "")
+            for f in out_files_to_clean:
+                f.unlink(missing_ok=True)
+        except Exception as exc:
+            _safe_transition(store, name, "failed", runner_id or "")
             with failed_lock:
                 failed.append(name)
-            emit(name, "failed", error="processing_or_publish_failed")
+            err_code = "insufficient_disk_space" if "insufficient" in str(exc).lower() else "processing_or_publish_failed"
+            emit(name, "failed", error=err_code)
             for f in out_files_to_clean:
-                if f not in package_files:
-                    f.unlink(missing_ok=True)
+                f.unlink(missing_ok=True)
         finally:
             src.unlink(missing_ok=True)
+            _log_df(work, name)
 
     prod_thread.join(timeout=30)
-
     if timed_out_flag[0]:
-        for f in package_files:
-            f.unlink(missing_ok=True)
         if state is not None:
             state["timed_out"] = True
             state["remaining_sources"] = remaining_sources_flag[0]
             state["completed_count"] = len(done_files)
         return failed
 
-    # Build optional ZIP archive only once all files are done (and not already uploaded on resume).
-    if job.get("package") == "zip" and "outputs.zip" not in uploaded_names:
-        # On resume, fetch any previously uploaded output assets if asset_downloader is provided.
-        if asset_downloader is not None and done_files:
-            local_names = {f.name for f in package_files}
-            for aname in sorted(uploaded_names):
-                if aname == "outputs.zip" or aname.endswith(".torrent") or aname in local_names:
-                    continue
-                target = work / aname
-                try:
-                    asset_downloader(aname, target)
-                    if target.is_file():
-                        package_files.append(target)
-                except Exception:
-                    pass
-        if package_files:
+    # Build optional ZIP archive by fetching verified single-file assets on demand (only when < 2 GiB).
+    if storage_mode != "download_only" and job.get("package") == "zip" and "outputs.zip" not in uploaded_names:
+        has_split = any(n.endswith(".manifest.json") for n in uploaded_names)
+        if has_split:
+            emit("package", "skipped", error="package_exceeds_release_limit")
+        elif asset_downloader is not None and done_files:
+            package_files: list[Path] = []
             try:
-                archive = work / "outputs.zip"
-                if sum(f.stat().st_size for f in package_files) >= LIMIT:
-                    raise ValueError("package exceeds release limit")
-                emit("package", "packaging")
-                with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as z:
-                    for f in package_files:
-                        z.write(f, f.name)
-                if archive.stat().st_size >= LIMIT:
-                    raise ValueError("package exceeds release limit")
-                upload(archive)
-                emit("package", "done", asset_name="outputs.zip", final_bytes=archive.stat().st_size)
-                archive.unlink(missing_ok=True)
+                for aname in sorted(uploaded_names):
+                    if aname in ("outputs.zip",) or aname.endswith(".torrent") or aname.endswith(".manifest.json") or ".part" in aname:
+                        continue
+                    target = work / aname
+                    try:
+                        asset_downloader(aname, target)
+                        if target.is_file():
+                            package_files.append(target)
+                    except Exception:
+                        pass
+                if package_files:
+                    total_bytes = sum(f.stat().st_size for f in package_files)
+                    ok_zip, _ = disk_guard(work, total_bytes, total_bytes, split_limit=eff_split_limit)
+                    if total_bytes >= LIMIT or not ok_zip:
+                        raise ValueError("package exceeds release limit or disk space")
+                    archive = work / "outputs.zip"
+                    emit("package", "packaging")
+                    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as z:
+                        for f in package_files:
+                            z.write(f, f.name)
+                    if archive.stat().st_size >= LIMIT:
+                        raise ValueError("package exceeds release limit")
+                    upload(archive)
+                    emit("package", "done", asset_name="outputs.zip", final_bytes=archive.stat().st_size)
+                    archive.unlink(missing_ok=True)
             except Exception:
                 failed.append("package")
                 emit("package", "failed", error="package_or_publish_failed")
             finally:
                 for f in package_files:
                     f.unlink(missing_ok=True)
-
+                (work / "outputs.zip").unlink(missing_ok=True)
+                _log_df(work, "package")
     return failed
 
 
@@ -1112,7 +1278,16 @@ def _remote_sha256(repo: str, tag: str, entry: dict, scratch: Path) -> str:
         got.unlink(missing_ok=True)
 
 
-def upload_asset(repo: str, tag: str, asset: Path, ledger: list | None = None, scratch: Path | None = None):
+def upload_asset(
+    repo: str,
+    tag: str,
+    asset: Path,
+    ledger: list | None = None,
+    scratch: Path | None = None,
+    *,
+    job_id: str = "",
+    source_file_id: str = "",
+):
     """Upload under a temporary name, verify (exists, uploaded, size, SHA-256), then rename to the final
     name. Never overwrites a final asset: if it exists with a matching hash it is skipped, a mismatch fails.
     Returns the verified asset entry. Local deletion by the caller is only allowed after this returns."""
@@ -1153,18 +1328,52 @@ def upload_asset(repo: str, tag: str, asset: Path, ledger: list | None = None, s
 
     entry = retry(do_upload)
     if ledger is not None:
-        ledger.append({"asset": final, "size": size, "sha256": local_sha, "status": "verified"})
+        fid = source_file_id or Path(final).stem
+        tmp_state = {"ledger": ledger}
+        storage.record_ledger_entry(tmp_state, job_id, fid, [final], size, local_sha, status="verified")
+        ledger[:] = tmp_state["ledger"]
     return entry
 
 
-def upload_output(repo: str, tag: str, f: Path, ledger: list | None = None, part_size: int | None = None):
+def upload_output(
+    repo: str,
+    tag: str,
+    f: Path,
+    ledger: list | None = None,
+    part_size: int | None = None,
+    *,
+    split_limit: int | None = None,
+    job_id: str = "",
+    source_file_id: str = "",
+):
     """Upload one finished output; split into verified parts plus a manifest only above the asset limit."""
-    if not storage.needs_split(f.stat().st_size):
-        return upload_asset(repo, tag, f, ledger)
+    orig_size = f.stat().st_size
+    orig_sha = storage.sha256_file(f)
+    eff_limit = split_limit or storage.ASSET_LIMIT
+    fid = source_file_id or f.stem
+
+    if not storage.needs_split(orig_size, limit=eff_limit, margin=0 if split_limit else storage.SAFETY_MARGIN):
+        upload_asset(repo, tag, f, ledger, job_id=job_id, source_file_id=fid)
+        return {"split": False, "asset_name": f.name, "assets": [f.name], "sha256": orig_sha, "size": orig_size}
+
+    # Clean up any orphan unmanifested `.partNNN` assets from an interrupted previous split upload.
+    try:
+        meta = _release_meta(repo, tag)
+        for orphan in storage.orphan_split_parts(meta.get("assets", []), f.name):
+            if orphan.get("id"):
+                run(["gh", "api", "--method", "DELETE", f"repos/{repo}/releases/assets/{orphan['id']}"], timeout=30)
+    except Exception:
+        pass
+
+    eff_part_size = part_size or (
+        max(1024, eff_limit - min(storage.SAFETY_MARGIN, eff_limit // 4))
+        if split_limit else storage.DEFAULT_PART_SIZE
+    )
     parts_dir = f.parent / (f.name + ".parts")
     parts_dir.mkdir(exist_ok=True)
+    part_names: list[str] = []
     try:
-        gen = storage.split_iter(f, parts_dir, part_size or storage.DEFAULT_PART_SIZE)
+        gen = storage.split_iter(f, parts_dir, eff_part_size)
         manifest = None
         while True:
             try:
@@ -1172,24 +1381,47 @@ def upload_output(repo: str, tag: str, f: Path, ledger: list | None = None, part
             except StopIteration as stop:
                 manifest = stop.value
                 break
-            upload_asset(repo, tag, part, ledger)
+            upload_asset(repo, tag, part, None, job_id=job_id, source_file_id=fid)
+            part_names.append(part.name)
             part.unlink(missing_ok=True)  # only reached after verified upload
         mpath = parts_dir / (f.name + ".manifest.json")
         mpath.write_text(json.dumps(manifest, indent=1))
-        upload_asset(repo, tag, mpath, ledger)
+        upload_asset(repo, tag, mpath, None, job_id=job_id, source_file_id=fid)
+        all_assets = part_names + [mpath.name]
+        if ledger is not None:
+            tmp_state = {"ledger": ledger}
+            storage.record_ledger_entry(
+                tmp_state, job_id, fid, all_assets, orig_size, orig_sha,
+                status="verified", manifest_asset=mpath.name,
+            )
+            ledger[:] = tmp_state["ledger"]
+        return {
+            "split": True,
+            "asset_name": f.name,
+            "manifest_asset": mpath.name,
+            "part_assets": part_names,
+            "assets": all_assets,
+            "sha256": orig_sha,
+            "size": orig_size,
+        }
     finally:
         shutil.rmtree(parts_dir, ignore_errors=True)
 
 
-def disk_guard(work: Path, source_bytes: int, output_est: int) -> tuple[bool, int]:
+def disk_guard(work: Path, source_bytes: int, output_est: int, *, split_limit: int | None = None) -> tuple[bool, int]:
     free = shutil.disk_usage(work).free
-    split = storage.needs_split(output_est)
+    eff_limit = split_limit or storage.ASSET_LIMIT
+    split = storage.needs_split(output_est, limit=eff_limit, margin=0 if split_limit else storage.SAFETY_MARGIN)
     # split_iter writes one part at a time, so a split copy never exceeds one part
-    extra = min(output_est, storage.DEFAULT_PART_SIZE) if split else 0
+    extra = min(output_est, storage.DEFAULT_PART_SIZE if not split_limit else eff_limit) if split else 0
     return free >= source_bytes + output_est + extra + 512 * 1024**2, free
 
 
-def _extract_checkpoint(history: list[dict], release_assets: list[dict]) -> tuple[set[str], set[str], set[str], int]:
+def _extract_checkpoint(
+    history: list[dict],
+    release_assets: list[dict],
+    state_ledger: list[dict] | None = None,
+) -> tuple[set[str], set[str], set[str], int]:
     """Derive already-completed file keys and source keys verified against uploaded release assets."""
     uploaded_names = {
         a["name"] for a in release_assets
@@ -1210,12 +1442,27 @@ def _extract_checkpoint(history: list[dict], release_assets: list[dict]) -> tupl
     for f, ev in latest_by_file.items():
         if f in ("job", "package") or ev.get("stage") != "done":
             continue
+        srt_ok = (not ev.get("srt_asset")) or (ev["srt_asset"] in uploaded_names)
+        if ev.get("manifest_asset"):
+            parts_ok = all(p in uploaded_names for p in (ev.get("part_assets") or []))
+            if ev["manifest_asset"] in uploaded_names and parts_ok and srt_ok:
+                completed_files.add(f)
+                sk = ev.get("source_key")
+                if isinstance(sk, str):
+                    completed_sources.add(sk)
+            continue
         asset_name = ev.get("asset_name") or f"{f}.mkv"
-        if asset_name in uploaded_names:
+        if asset_name in uploaded_names and srt_ok:
             completed_files.add(f)
             sk = ev.get("source_key")
             if isinstance(sk, str):
                 completed_sources.add(sk)
+    if state_ledger:
+        verified, _ = storage.verify_ledger_against_release(state_ledger, release_assets)
+        for entry in verified:
+            fid = entry.get("source_file_id")
+            if isinstance(fid, str) and re.fullmatch(r"file\d+-\d+", fid):
+                completed_files.add(fid)
     return completed_files, completed_sources, uploaded_names, continuations
 
 
@@ -1227,7 +1474,7 @@ def _open_store(repo: str, job_id: str):
     return storage.GhContentsStore(_gh_cli, repo, job_id)
 
 
-def _init_state(store, job_id: str, runner_id: str, release_assets: list[dict]) -> dict:
+def _init_state(store, job_id: str, runner_id: str, release_assets: list[dict], job: dict | None = None) -> dict:
     """Read the checkpoint (latest, else previous, else rebuild from the release ledger) and take the lease."""
     try:
         st = store.read()
@@ -1237,23 +1484,59 @@ def _init_state(store, job_id: str, runner_id: str, release_assets: list[dict]) 
     now = time.time()
     if st.get("lease_owner") and st.get("lease_owner") != runner_id and not storage.lease_expired(st, now):
         return {"_busy": True}
-    st.update(lease_owner=runner_id, lease_expiry=now + 300, last_heartbeat=now,
-              run_id=os.environ.get("GITHUB_RUN_ID", ""), status="running")
+    tasks = dict(st.get("tasks") or {})
+    if job:
+        for i, _s in enumerate(job.get("sources") or []):
+            fkey = f"file{i + 1}-1"
+            tasks.setdefault(fkey, {"status": "pending"})
+        st["config_summary"] = {
+            "mode": job.get("mode", "visually_lossless"),
+            "preset": job.get("preset"),
+            "height": job.get("height"),
+            "container": job.get("container", "mkv"),
+            "package": job.get("package"),
+            "source_count": len(job.get("sources") or []),
+        }
+    st["tasks"] = tasks
+    st.update(
+        lease_owner=runner_id,
+        lease_expiry=now + 300,
+        last_heartbeat=now,
+        run_id=os.environ.get("GITHUB_RUN_ID", ""),
+        status="running",
+    )
     return st
 
 
-def _wait_for_new_run(proc_repo: str, handover_id: str, store, timeout_s: int = 300) -> bool:
-    """Handover is confirmed only when the next run has taken the lease (matching handover_id)."""
+def _wait_for_new_run(
+    proc_repo: str,
+    job_id: str,
+    handover_id: str,
+    store,
+    current_run_id: str = "",
+    timeout_s: int = 300,
+) -> bool:
+    """Handover is confirmed only when Actions API shows a new run in_progress AND it holds the lease."""
     end = time.monotonic() + timeout_s
-    delay = 10.0
+    delay = 8.0
     while time.monotonic() < end:
         time.sleep(delay)
-        delay = min(delay * 1.5, 40)
+        delay = min(delay * 1.5, 30)
         try:
             st = store.read()
         except Exception:
             continue
-        if st.get("handover_id") == handover_id and st.get("lease_owner") and st.get("taken_over_handover") == handover_id:
+        if st.get("taken_over_handover") != handover_id or not st.get("lease_owner"):
+            continue
+        new_rid = str(st.get("run_id") or "")
+        if proc_repo and new_rid and new_rid != str(current_run_id):
+            try:
+                run_obj = json.loads(run(["gh", "api", f"repos/{proc_repo}/actions/runs/{new_rid}"], timeout=30))
+                if run_obj.get("status") == "in_progress":
+                    return True
+            except Exception:
+                continue
+        elif not proc_repo:
             return True
     return False
 
@@ -1279,7 +1562,6 @@ def main(job_id: str):
         ], timeout=60)),
         job_id=job_id,
     )
-
     existing = subprocess.run(
         ["gh", "api", f"repos/{repo}/releases/tags/{tag}"],
         capture_output=True, text=True, env=_gh_env(), stdin=subprocess.DEVNULL, timeout=30,
@@ -1301,8 +1583,24 @@ def main(job_id: str):
             print("job already complete; nothing to do")
             return
 
-    completed_files, completed_sources, uploaded_names, continuations = _extract_checkpoint(history, release_assets)
-    # Only trust completed_sources for multi-file torrents once we check all files; keep source skipping safe.
+    runner_id = uuid.uuid4().hex
+    store = None
+    sstate: dict = {}
+    try:
+        store = _open_store(repo, job_id)
+        sstate = _init_state(store, job_id, runner_id, release_assets, job=job)
+        if sstate.get("_busy"):
+            print("another run holds a live lease; exiting")
+            return
+        if os.environ.get("MSD_HANDOVER_ID"):
+            sstate["taken_over_handover"] = os.environ["MSD_HANDOVER_ID"]
+        sstate = store.write(sstate, sstate.get("version"))
+    except Exception:
+        store = None
+
+    completed_files, completed_sources, uploaded_names, continuations = _extract_checkpoint(
+        history, release_assets, state_ledger=sstate.get("ledger") if isinstance(sstate, dict) else None
+    )
     safe_completed_sources: set[str] = set()
     for i, raw_src in enumerate(job["sources"]):
         s = normalize_source(raw_src, job_id=job_id)
@@ -1314,18 +1612,6 @@ def main(job_id: str):
             if expected.issubset(completed_files):
                 safe_completed_sources.add(f"source{i + 1}")
 
-    runner_id = uuid.uuid4().hex
-    try:
-        store = _open_store(repo, job_id)
-        sstate = _init_state(store, job_id, runner_id, release_assets)
-        if sstate.get("_busy"):
-            print("another run holds a live lease; exiting")
-            return
-        if os.environ.get("MSD_HANDOVER_ID"):
-            sstate["taken_over_handover"] = os.environ["MSD_HANDOVER_ID"]
-        sstate = store.write(sstate, sstate.get("version"))
-    except Exception:
-        store = None
     def publish(ev):
         trimmed = list(ev)
         payload = json.dumps(trimmed, separators=(",", ":")).encode("utf-8")
@@ -1336,8 +1622,10 @@ def main(job_id: str):
             )
             trimmed.pop(drop_idx)
             payload = json.dumps(trimmed, separators=(",", ":")).encode("utf-8")
+
         def edit():
             return run(["gh", "release", "edit", tag, "-R", repo, "--notes-file", "-"], timeout=30, stdin_bytes=payload)
+
         return retry(edit) if ev[-1]["file"] == "job" else edit()
 
     hb_stop = threading.Event()
@@ -1353,12 +1641,15 @@ def main(job_id: str):
                         store.write(st, st.get("version"))
             except Exception:
                 pass  # lost CAS: re-read next tick
-    threading.Thread(target=_hb, daemon=True).start()
+
+    hb_thread = threading.Thread(target=_hb, daemon=True)
+    hb_thread.start()
     emit = Events(job_id, publish, initial=history[-180:] if history else None)
-    soft_limit = int(os.environ.get("MSD_SOFT_LIMIT_SECONDS") or DEFAULT_SOFT_LIMIT_S)
+    soft_limit = int(job.get("soft_limit_seconds") or os.environ.get("MSD_SOFT_LIMIT_SECONDS") or DEFAULT_SOFT_LIMIT_S)
+    split_limit = job.get("split_limit_bytes") or (int(os.environ["MSD_SPLIT_LIMIT_BYTES"]) if os.environ.get("MSD_SPLIT_LIMIT_BYTES") else None)
     deadline = time.monotonic() + soft_limit if soft_limit > 0 else None
     run_state: dict = {}
-    ledger: list = []
+    ledger: list = list(sstate.get("ledger") or []) if isinstance(sstate, dict) else []
 
     def torrent_loader(src_obj: dict, dest: Path):
         if "torrent_path" in src_obj:
@@ -1370,12 +1661,13 @@ def main(job_id: str):
         run(["gh", "release", "download", tag, "-R", repo, "-p", aname, "-D", str(dest.parent), "--clobber"], timeout=1800)
 
     title = job.get("title")
+    gen_num = int((sstate.get("handover_generation") if isinstance(sstate, dict) else 0) or os.environ.get("MSD_HANDOVER_GEN") or continuations or 0)
     emit(
         "job",
         "running",
         resumed=bool(completed_files),
         resumed_files=len(completed_files),
-        continuation=continuations,
+        continuation=gen_num,
         **({"title": str(title)[:200]} if isinstance(title, str) and title.strip() else {}),
     )
     with tempfile.TemporaryDirectory(prefix="msd-", dir=os.environ.get("RUNNER_TEMP")) as temp:
@@ -1383,7 +1675,7 @@ def main(job_id: str):
             job,
             Path(temp),
             emit,
-            lambda f: upload_output(repo, tag, f, ledger),
+            lambda f: upload_output(repo, tag, f, ledger, split_limit=split_limit, job_id=job_id),
             completed=completed_files,
             completed_sources=safe_completed_sources,
             deadline=deadline,
@@ -1392,17 +1684,37 @@ def main(job_id: str):
             existing_assets=uploaded_names,
             state=run_state,
             job_id=job_id,
+            store=store,
+            runner_id=runner_id,
+            split_limit=split_limit,
+            ledger=ledger,
         )
+
+    hb_stop.set()
+    hb_thread.join(timeout=5)
 
     if run_state.get("timed_out"):
         proc_repo = os.environ.get("PROCESS_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
         proc_ref = os.environ.get("PROCESS_REF", "main")
+        current_run_id = os.environ.get("GITHUB_RUN_ID", "")
         handed = False
         try:
-            st = store.read() if store else {}
-            st["ledger"] = (st.get("ledger") or []) + ledger
-            st["progress"] = run_state.get("completed_count", 0)
-            store.write(st, st.get("version"))
+            # Step 4: verify completed outputs actually exist in the release before handover.
+            live_assets = _release_meta(repo, tag).get("assets", [])
+            verified_ledger, missing_ledger = storage.verify_ledger_against_release(ledger, live_assets)
+            if store is not None:
+                def _save_pre_handover(st):
+                    st["ledger"] = verified_ledger
+                    st["progress"] = run_state.get("completed_count", 0)
+                    tasks = dict(st.get("tasks") or {})
+                    for miss in missing_ledger:
+                        fid = miss.get("source_file_id")
+                        if fid and fid in tasks:
+                            tasks[fid] = {"status": "pending"}
+                    st["tasks"] = tasks
+                    return st
+                _cas_state(store, _save_pre_handover)
+
             hid = uuid.uuid4().hex
             for attempt in range(4):  # exponential backoff, bounded; checkpoint is never advanced past on failure
                 try:
@@ -1410,13 +1722,20 @@ def main(job_id: str):
                     if st.get("status") == "needs_attention":
                         emit("job", "needs_attention", reason=st.get("reason", "handover refused"))
                         return
-                    run(["gh", "workflow", "run", "msd-process.yml", "-R", proc_repo, "--ref", proc_ref,
-                         "-f", f"job_id={job_id}", "-f", f"generation={st['handover_generation']}",
-                         "-f", f"handover_id={hid}"], timeout=60)
-                    emit("job", "continuing", continuation=st["handover_generation"],
-                         completed_count=run_state.get("completed_count", 0),
-                         remaining_sources=run_state.get("remaining_sources", 0))
-                    if _wait_for_new_run(proc_repo, hid, store):
+                    run([
+                        "gh", "workflow", "run", "msd-process.yml", "-R", proc_repo, "--ref", proc_ref,
+                        "-f", f"job_id={job_id}",
+                        "-f", f"generation={st['handover_generation']}",
+                        "-f", f"handover_id={hid}",
+                    ], timeout=60)
+                    emit(
+                        "job",
+                        "continuing",
+                        continuation=st["handover_generation"],
+                        completed_count=run_state.get("completed_count", 0),
+                        remaining_sources=run_state.get("remaining_sources", 0),
+                    )
+                    if _wait_for_new_run(proc_repo, job_id, hid, store, current_run_id=current_run_id):
                         handed = True
                         break
                 except storage.CASConflict:
@@ -1427,11 +1746,23 @@ def main(job_id: str):
         if handed:
             print("handover confirmed; next run holds the lease")
             return
+        if store is not None:
+            _cas_state(store, lambda st: {**st, "status": "needs_attention", "reason": "handover_failed", "lease_owner": None, "lease_expiry": 0})
         emit("job", "needs_attention", reason="handover_failed", completed_count=run_state.get("completed_count", 0))
-        print("handover failed; checkpoint kept, sweeper will retry")
-        return
+        print("handover failed; checkpoint kept, sweeper/user attention required")
+        sys.exit(1)
 
-    emit("job", "failed" if failed else "done", failed_count=len(failed))
+    term_status = "failed" if failed else "done"
+    if store is not None:
+        def _finish_state(st):
+            st["ledger"] = list(ledger)
+            st["progress"] = run_state.get("completed_count", 0)
+            st["status"] = term_status
+            st["lease_owner"] = None
+            st["lease_expiry"] = 0
+            return st
+        _cas_state(store, _finish_state)
+    emit("job", term_status, failed_count=len(failed))
     print(f"finished; {len(failed)} failed")
     sys.exit(1 if failed else 0)
 

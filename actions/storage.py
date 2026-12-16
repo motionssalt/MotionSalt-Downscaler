@@ -1,13 +1,20 @@
 """Release storage helpers: splitting, manifests, ledger, leases/CAS, deletion guards, handover logic.
 Pure logic (no network) so it is fully unit-testable; pipeline.py wires it to the GitHub API."""
 from __future__ import annotations
-import hashlib, json, os, re, time
+
+import base64
+import hashlib
+import json
+import os
+import re
+import time
 from pathlib import Path
 
-ASSET_LIMIT = 2 * 1024**3          # GitHub documents 2 GiB per release asset (re-verify in FINDINGS)
+ASSET_LIMIT = 2 * 1024**3          # GitHub documents strictly < 2 GiB per release asset
 SAFETY_MARGIN = 64 * 1024**2
 DEFAULT_PART_SIZE = ASSET_LIMIT - SAFETY_MARGIN
 TAG_RE = re.compile(r"^job-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+PART_NAME_RE = re.compile(r"^(.+)\.part(\d{3,})$")
 CHUNK = 1024 * 1024
 
 
@@ -30,30 +37,44 @@ def split_iter(src: Path, outdir: Path, part_size: int = DEFAULT_PART_SIZE):
     if part_size <= 0:
         raise ValueError("part_size must be positive")
     outdir.mkdir(parents=True, exist_ok=True)
-    whole = hashlib.sha256(); total = 0; parts = []; n = 0
+    whole = hashlib.sha256()
+    total = 0
+    parts = []
+    n = 0
     with open(src, "rb") as f:
         while True:
             n += 1
             name = f"{src.name}.part{n:03d}"
-            h = hashlib.sha256(); written = 0
+            h = hashlib.sha256()
+            written = 0
             tmp = outdir / (name + ".tmp")
             with open(tmp, "wb") as o:
                 while written < part_size:
                     b = f.read(min(CHUNK, part_size - written))
                     if not b:
                         break
-                    o.write(b); h.update(b); whole.update(b); written += len(b)
+                    o.write(b)
+                    h.update(b)
+                    whole.update(b)
+                    written += len(b)
             if written == 0:
-                tmp.unlink(); break
+                tmp.unlink()
+                break
             os.replace(tmp, outdir / name)
             entry = {"name": name, "size": written, "sha256": h.hexdigest()}
-            parts.append(entry); total += written
+            parts.append(entry)
+            total += written
             yield outdir / name, entry
             if written < part_size:
                 break
-    return {"original_name": src.name, "original_size": total, "original_sha256": whole.hexdigest(),
-            "part_size": part_size, "parts": parts,
-            "instructions": f"cat {src.name}.part* > {src.name} then verify SHA-256 equals original_sha256"}
+    return {
+        "original_name": src.name,
+        "original_size": total,
+        "original_sha256": whole.hexdigest(),
+        "part_size": part_size,
+        "parts": parts,
+        "instructions": f"cat {src.name}.part* > {src.name} && sha256sum {src.name} # expect {whole.hexdigest()}",
+    }
 
 
 def split_file(src: Path, outdir: Path, part_size: int = DEFAULT_PART_SIZE) -> dict:
@@ -94,9 +115,11 @@ def reassemble(manifest: dict, partdir: Path, dest: Path, *, remove_parts: bool 
         for p in manifest["parts"]:
             with open(partdir / p["name"], "rb") as f:
                 for b in iter(lambda: f.read(CHUNK), b""):
-                    o.write(b); h.update(b)
+                    o.write(b)
+                    h.update(b)
     if h.hexdigest() != manifest["original_sha256"]:
-        tmp.unlink(); raise ValueError("reassembled hash mismatch")
+        tmp.unlink()
+        raise ValueError("reassembled hash mismatch")
     os.replace(tmp, dest)
     if remove_parts:
         for p in manifest["parts"]:
@@ -118,7 +141,77 @@ def disk_ok(free_bytes: int, source: int, output_est: int, split_copy: bool, res
     return free_bytes >= need
 
 
+# ---- ledger & split cleanup helpers ----
+
+def record_ledger_entry(
+    state: dict,
+    job_id: str,
+    source_file_id: str,
+    asset_names: list[str],
+    size: int,
+    sha256: str,
+    *,
+    status: str = "verified",
+    manifest_asset: str | None = None,
+) -> dict:
+    ledger = list(state.get("ledger") or [])
+    entry = {
+        "job_id": job_id,
+        "source_file_id": source_file_id,
+        "asset": asset_names[0] if len(asset_names) == 1 else (manifest_asset or asset_names[0]),
+        "assets": list(asset_names),
+        "size": size,
+        "sha256": sha256,
+        "manifest_asset": manifest_asset,
+        "status": status,
+    }
+    ledger = [e for e in ledger if e.get("source_file_id") != source_file_id]
+    ledger.append(entry)
+    state["ledger"] = ledger
+    return entry
+
+
+def verify_ledger_against_release(ledger: list[dict], release_assets: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Cross-check ledger entries against live GitHub Release assets."""
+    by_name = {a.get("name"): a for a in release_assets if a.get("state") == "uploaded" and a.get("name")}
+    verified: list[dict] = []
+    missing: list[dict] = []
+    for entry in ledger or []:
+        names = entry.get("assets") or ([entry["asset"]] if entry.get("asset") else [])
+        if entry.get("manifest_asset") and entry["manifest_asset"] not in names:
+            names = [*names, entry["manifest_asset"]]
+        if not names or not all(n in by_name for n in names):
+            missing.append(entry)
+            continue
+        if len(names) == 1 and not entry.get("manifest_asset"):
+            a = by_name[names[0]]
+            if entry.get("size") is not None and a.get("size") != entry.get("size"):
+                missing.append(entry)
+                continue
+            d = a.get("digest")
+            if isinstance(d, str) and d.startswith("sha256:") and entry.get("sha256"):
+                if d[7:].lower() != entry["sha256"].lower():
+                    missing.append(entry)
+                    continue
+        verified.append(entry)
+    return verified, missing
+
+
+def orphan_split_parts(release_assets: list[dict], base_name: str) -> list[dict]:
+    """Return `.partNNN` assets for `base_name` only when `<base_name>.manifest.json` is absent
+    (i.e. an interrupted mid-split upload that never committed its manifest)."""
+    uploaded_manifests = {
+        a.get("name") for a in release_assets
+        if a.get("state") == "uploaded" and str(a.get("name", "")).endswith(".manifest.json")
+    }
+    if f"{base_name}.manifest.json" in uploaded_manifests:
+        return []
+    prefix = f"{base_name}.part"
+    return [a for a in release_assets if str(a.get("name", "")).startswith(prefix)]
+
+
 # ---- deletion guard ----
+
 def may_delete_release(release: dict, job: dict | None, known_jobs: dict) -> bool:
     if not job or job.get("job_id") not in known_jobs:
         return False
@@ -129,19 +222,25 @@ def may_delete_release(release: dict, job: dict | None, known_jobs: dict) -> boo
 
 
 # ---- CAS state with leases ----
+
 class CASConflict(Exception):
     pass
 
 
 class StateStore:
     """File-backed stand-in for the state/<id>.json in git; `version` acts as the commit SHA/ETag."""
+
     def __init__(self, path: Path):
         self.path = path
 
     def read(self) -> dict:
         for p in (self.path, self.path.with_suffix(".prev")):
             try:
-                d = json.loads(p.read_text()); d["_src"] = p.name; return d
+                d = json.loads(p.read_text())
+                if not isinstance(d, dict) or "version" not in d:
+                    continue
+                d["_src"] = p.name
+                return d
             except Exception:
                 continue
         raise FileNotFoundError("no valid checkpoint")
@@ -171,7 +270,8 @@ def lease_expired(state: dict, now: float | None = None) -> bool:
 
 
 def take_lease(store: StateStore, runner_id: str, ttl: float = 300, now: float | None = None) -> dict:
-    now = time.time() if now is None else now; st = store.read()
+    now = time.time() if now is None else now
+    st = store.read()
     if st.get("lease_owner") not in (None, runner_id) and not lease_expired(st, now):
         raise CASConflict("lease held")
     st.update(lease_owner=runner_id, lease_expiry=now + ttl, heartbeat=now)
@@ -179,21 +279,49 @@ def take_lease(store: StateStore, runner_id: str, ttl: float = 300, now: float |
 
 
 def heartbeat(store: StateStore, runner_id: str, ttl: float = 300, now: float | None = None) -> dict:
-    now = time.time() if now is None else now; st = store.read()
+    now = time.time() if now is None else now
+    st = store.read()
     if st.get("lease_owner") != runner_id:
         raise CASConflict("lease lost")
     st.update(lease_expiry=now + ttl, heartbeat=now)
     return store.write(st, st["version"])
 
 
+def release_lease(
+    store: StateStore,
+    runner_id: str,
+    *,
+    status: str = "done",
+    reason: str | None = None,
+) -> dict:
+    st = store.read()
+    if st.get("lease_owner") not in (None, runner_id):
+        raise CASConflict("lease lost")
+    st["status"] = status
+    st["lease_owner"] = None
+    st["lease_expiry"] = 0
+    if reason is not None:
+        st["reason"] = reason
+    return store.write(st, st["version"])
+
+
 TASK_STATES = ("pending", "claimed", "uploading", "uploaded", "verified", "done", "failed")
-_ALLOWED = {"pending": {"claimed"}, "claimed": {"uploading", "pending", "failed", "done"},
-            "uploading": {"uploaded", "pending", "failed"}, "uploaded": {"verified", "pending"},
-            "verified": {"done"}, "done": set(), "failed": {"pending"}}
+_ALLOWED = {
+    "pending": {"claimed", "done"},
+    "claimed": {"uploading", "pending", "failed", "done"},
+    "uploading": {"uploaded", "pending", "failed"},
+    "uploaded": {"verified", "pending"},
+    "verified": {"done", "pending"},
+    "done": set(),
+    "failed": {"pending", "claimed"},
+}
 
 
 def transition(store: StateStore, task_id: str, new: str, runner_id: str, now: float | None = None) -> dict:
-    now = time.time() if now is None else now; st = store.read(); t = st["tasks"][task_id]
+    now = time.time() if now is None else now
+    st = store.read()
+    tasks = st.setdefault("tasks", {})
+    t = tasks.setdefault(task_id, {"status": "pending"})
     if new not in _ALLOWED[t["status"]]:
         raise CASConflict(f"illegal {t['status']}->{new}")
     if t["status"] == "claimed" and t.get("owner") != runner_id and now < t.get("lease_expiry", 0):
@@ -203,8 +331,11 @@ def transition(store: StateStore, task_id: str, new: str, runner_id: str, now: f
 
 
 def claim_task(store: StateStore, task_id: str, runner_id: str, now: float | None = None) -> dict:
-    now = time.time() if now is None else now; st = store.read(); t = st["tasks"][task_id]
-    if t["status"] == "claimed" and now < t.get("lease_expiry", 0) and t["owner"] != runner_id:
+    now = time.time() if now is None else now
+    st = store.read()
+    tasks = st.setdefault("tasks", {})
+    t = tasks.setdefault(task_id, {"status": "pending"})
+    if t["status"] == "claimed" and now < t.get("lease_expiry", 0) and t.get("owner") != runner_id:
         raise CASConflict("task claimed")
     if t["status"] in ("done", "verified"):
         raise CASConflict("already complete")
@@ -213,6 +344,7 @@ def claim_task(store: StateStore, task_id: str, runner_id: str, now: float | Non
 
 
 # ---- handover decisions ----
+
 def should_handover(start: float, now: float, budget_s: float = 5 * 3600) -> bool:
     return now - start >= budget_s
 
@@ -227,27 +359,35 @@ def handover_allowed(state: dict, max_generation: int = 20) -> tuple[bool, str]:
 
 
 def backoff(attempt: int, base: float = 15, cap: float = 900) -> float:
-    return min(cap, base * 2 ** attempt)
+    return min(cap, base * 2**attempt)
 
 
 def sweeper_candidates(states: list[dict], now: float | None = None) -> list[str]:
     now = time.time() if now is None else now
-    return [s["job_id"] for s in states
-            if s.get("status") not in ("done", "failed", "cancelled", "needs_attention") and lease_expired(s, now)]
+    return [
+        s["job_id"]
+        for s in states
+        if s.get("status") not in ("done", "failed", "cancelled", "needs_attention") and lease_expired(s, now)
+    ]
 
 
 def prepare_handover(store: StateStore, runner_id: str, handover_id: str) -> dict:
-    st = store.read(); ok, why = handover_allowed(st)
+    st = store.read()
+    ok, why = handover_allowed(st)
     if not ok:
-        st.update(status="needs_attention", reason=why); return store.write(st, st["version"])
-    st.update(handover_generation=st.get("handover_generation", 0) + 1, handover_id=handover_id,
-              progress_at_last_handover=st.get("progress", 0), lease_owner=None, lease_expiry=0)
+        st.update(status="needs_attention", reason=why, lease_owner=None, lease_expiry=0)
+        return store.write(st, st["version"])
+    st.update(
+        handover_generation=st.get("handover_generation", 0) + 1,
+        handover_id=handover_id,
+        progress_at_last_handover=st.get("progress", 0),
+        lease_owner=None,
+        lease_expiry=0,
+    )
     return store.write(st, st["version"])
 
 
 # ---- remote state (state/<job>.json in the private repo) with real compare-and-swap ----
-import base64
-
 
 class GhContentsStore(StateStore):
     """State file in a GitHub repo via the contents API. CAS = the blob sha sent with PUT
@@ -260,18 +400,23 @@ class GhContentsStore(StateStore):
         self.path_prev = f"state/{job_id}.prev.json"
         self._sha: dict[str, str] = {}
 
-    def _get(self, path: str):
+    def _get(self, path: str) -> dict:
         out = self.gh(["api", f"repos/{self.repo}/contents/{path}"])
         meta = json.loads(out)
         self._sha[path] = meta["sha"]
-        return json.loads(base64.b64decode(meta["content"]).decode())
+        d = json.loads(base64.b64decode(meta["content"]).decode())
+        if not isinstance(d, dict) or "version" not in d:
+            raise ValueError("invalid checkpoint payload")
+        return d
 
     def read(self) -> dict:
         last = None
         for path in (self.path_main, self.path_prev):
             try:
-                d = self._get(path); d["_src"] = path; return d
-            except Exception as e:  # missing or corrupt -> fall back to previous checkpoint
+                d = self._get(path)
+                d["_src"] = path
+                return d
+            except Exception as e:
                 last = e
         raise FileNotFoundError(f"no valid checkpoint: {type(last).__name__}")
 
@@ -280,8 +425,10 @@ class GhContentsStore(StateStore):
         if sha:
             body["sha"] = sha
         try:
-            self.gh(["api", "--method", "PUT", f"repos/{self.repo}/contents/{path}", "--input", "-"],
-                    json.dumps(body).encode())
+            self.gh(
+                ["api", "--method", "PUT", f"repos/{self.repo}/contents/{path}", "--input", "-"],
+                json.dumps(body).encode(),
+            )
         except RuntimeError as e:
             raise CASConflict(f"put failed: {e}")
 
@@ -294,11 +441,12 @@ class GhContentsStore(StateStore):
             raise CASConflict("version changed")
         new = {k: v for k, v in new.items() if k != "_src"}
         new["version"] = (expect_version or 0) + 1
-        if cur:  # keep the previous checkpoint (best effort; main write below is the CAS gate)
+        if cur:
             try:
                 prev_sha = None
                 try:
-                    self._get(self.path_prev); prev_sha = self._sha[self.path_prev]
+                    self._get(self.path_prev)
+                    prev_sha = self._sha[self.path_prev]
                 except Exception:
                     pass
                 self._put(self.path_prev, cur, prev_sha)
@@ -312,7 +460,62 @@ class GhContentsStore(StateStore):
 
 def rebuild_state_from_release(job_id: str, release_assets: list[dict]) -> dict:
     """Last-resort recovery: derive a ledger from uploaded release assets when both checkpoints are lost."""
-    ledger = [{"asset": a["name"], "size": a.get("size"), "sha256": (a.get("digest") or "").removeprefix("sha256:") or None,
-               "status": "verified"} for a in release_assets if a.get("state") == "uploaded"]
-    return {"job_id": job_id, "version": 0, "status": "running", "handover_generation": 0, "progress": len(ledger),
-            "ledger": ledger, "tasks": {}, "lease_owner": None, "lease_expiry": 0, "rebuilt": True}
+    uploaded = [a for a in release_assets if a.get("state") == "uploaded" and a.get("name")]
+    manifests = {a["name"]: a for a in uploaded if a["name"].endswith(".manifest.json")}
+    manifest_bases = {name[:-len(".manifest.json")] for name in manifests}
+    ledger = []
+    tasks = {}
+    for a in uploaded:
+        name = a["name"]
+        if name.endswith(".uploading") or name.endswith(".torrent"):
+            continue
+        m_part = PART_NAME_RE.match(name)
+        if m_part:
+            base = m_part.group(1)
+            if base in manifest_bases:
+                continue  # covered by its manifest entry below
+        if name.endswith(".manifest.json"):
+            base = name[:-len(".manifest.json")]
+            parts = sorted(
+                [p for p in uploaded if p["name"].startswith(f"{base}.part")],
+                key=lambda x: x["name"],
+            )
+            fkey = Path(base).stem
+            ledger.append({
+                "job_id": job_id,
+                "source_file_id": fkey,
+                "asset": name,
+                "assets": [p["name"] for p in parts] + [name],
+                "size": sum(p.get("size", 0) for p in parts),
+                "sha256": None,
+                "manifest_asset": name,
+                "status": "verified",
+            })
+            if re.fullmatch(r"file\d+-\d+", fkey):
+                tasks[fkey] = {"status": "done"}
+            continue
+        fkey = Path(name).stem
+        ledger.append({
+            "job_id": job_id,
+            "source_file_id": fkey,
+            "asset": name,
+            "assets": [name],
+            "size": a.get("size"),
+            "sha256": (a.get("digest") or "").removeprefix("sha256:") or None,
+            "manifest_asset": None,
+            "status": "verified",
+        })
+        if re.fullmatch(r"file\d+-\d+", fkey):
+            tasks[fkey] = {"status": "done"}
+    return {
+        "job_id": job_id,
+        "version": 0,
+        "status": "running",
+        "handover_generation": 0,
+        "progress": len(ledger),
+        "ledger": ledger,
+        "tasks": tasks,
+        "lease_owner": None,
+        "lease_expiry": 0,
+        "rebuilt": True,
+    }

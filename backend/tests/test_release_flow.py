@@ -81,3 +81,118 @@ def test_cleanup_guard_decoy_survives():
     assert not S.may_delete_release(decoy, j, jobs)
     assert not S.may_delete_release({"id": 9, "tag_name": good["tag_name"]}, j, jobs)  # wrong release id
     assert not S.may_delete_release(good, None, jobs)
+
+
+def test_orphan_parts_cleaned_before_resplit(tmp_path, rel, monkeypatch):
+    monkeypatch.setattr(S, "needs_split", lambda size, *a, **k: size > 250)
+    # Simulate crashed previous upload that left part001 without a manifest
+    rel.assets["big.mkv.part001"] = {"id": 999, "name": "big.mkv.part001", "state": "uploaded", "size": 100, "digest": "sha256:stale"}
+    f = tmp_path / "big.mkv"
+    f.write_bytes(os.urandom(600))
+    led = []
+    res = P.upload_output("o/r", "t", f, led, part_size=300, split_limit=250, job_id="j1", source_file_id="file1-1")
+    assert res["split"] is True
+    assert 999 not in [a["id"] for a in rel.assets.values()]
+    assert "big.mkv.manifest.json" in rel.assets
+    assert led[0]["job_id"] == "j1" and led[0]["source_file_id"] == "file1-1"
+
+
+def test_extract_checkpoint_handles_split_and_ledger():
+    history = [
+        {"file": "file1-1", "stage": "done", "asset_name": "file1-1.mkv",
+         "manifest_asset": "file1-1.mkv.manifest.json",
+         "part_assets": ["file1-1.mkv.part001", "file1-1.mkv.part002"], "source_key": "source1"},
+    ]
+    assets = [
+        {"name": "file1-1.mkv.part001", "state": "uploaded"},
+        {"name": "file1-1.mkv.part002", "state": "uploaded"},
+        {"name": "file1-1.mkv.manifest.json", "state": "uploaded"},
+    ]
+    done, srcs, names, _ = P._extract_checkpoint(history, assets)
+    assert "file1-1" in done and "source1" in srcs
+    # If one part is missing, file1-1 is NOT treated as done
+    done2, _, _, _ = P._extract_checkpoint(history, assets[1:])
+    assert "file1-1" not in done2
+
+
+def test_release_cleanup_removes_job_and_preserves_decoy():
+    import base64
+    jid = "12345678-1234-1234-1234-123456789abc"
+    decoy_jid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    releases = {5: {"id": 5, "tag_name": f"job-{jid}"}, 6: {"id": 6, "tag_name": f"job-{decoy_jid}"}}
+    tags = {f"job-{jid}", f"job-{decoy_jid}"}
+    files = {
+        f"jobs/{jid}.json": "s1",
+        f"jobs/{jid}/t0.torrent": "s2",
+        f"state/{jid}.json": "s3",
+        f"state/{jid}.prev.json": "s4",
+        f"jobs/{decoy_jid}.json": "s5",
+    }
+
+    def fake_gh(args, inp=None):
+        if args[0] == "api" and args[1] != "--method":
+            p = args[1]
+            if p.endswith(f"/releases/5"):
+                if 5 not in releases: raise RuntimeError("404")
+                return json.dumps(releases[5])
+            if p.endswith(f"/releases/tags/job-{jid}"):
+                if 5 not in releases: raise RuntimeError("404")
+                return json.dumps(releases[5])
+            if p.endswith(f"/git/refs/tags/job-{jid}"):
+                if f"job-{jid}" not in tags: raise RuntimeError("404")
+                return "{}"
+            if f"/contents/jobs/{jid}" == p[p.index("/contents/"):]:
+                return json.dumps([{"path": f"jobs/{jid}/t0.torrent", "sha": "s2"}])
+            if "/contents/" in p:
+                cp = p.split("/contents/", 1)[1]
+                if cp not in files: raise RuntimeError("404")
+                return json.dumps({"sha": files[cp]})
+        if "--method" in args and "DELETE" in args:
+            p = args[3]
+            if p.endswith("/releases/5"):
+                releases.pop(5, None); return ""
+            if p.endswith(f"/git/refs/tags/job-{jid}"):
+                tags.discard(f"job-{jid}"); return ""
+            if "/contents/" in p:
+                files.pop(p.split("/contents/", 1)[1], None); return ""
+        raise AssertionError(args)
+
+    res = RC.cleanup("o/r", jid, 5, {jid: {"job_id": jid, "release_id": 5}}, gh_fn=fake_gh)
+    assert res["deleted"] is True and res["release_gone"] and res["tag_gone"] and res["files_gone"]
+    assert 6 in releases and f"job-{decoy_jid}" in tags and f"jobs/{decoy_jid}.json" in files
+
+
+def test_sweeper_persists_backoff_and_generation():
+    import base64
+    import sweeper as SW
+    files = {
+        "jobs/j1.json": json.dumps({"sources": ["https://example.com/a.mp4"]}).encode(),
+        "state/j1.json": json.dumps({"job_id": "j1", "version": 1, "status": "running", "handover_generation": 2, "lease_expiry": 10}).encode(),
+    }
+    shas = {k: f"sha-{i}" for i, k in enumerate(files)}
+    dispatches = []
+
+    def fake_gh(args, inp=None):
+        if args[0] == "workflow":
+            dispatches.append(args); return ""
+        if args[0] == "api" and args[1] != "--method":
+            p = args[1]
+            if p.endswith("/contents/state"):
+                return json.dumps([{"name": "j1.json", "path": "state/j1.json"}])
+            cp = p.split("/contents/", 1)[1]
+            if cp not in files: raise RuntimeError("404")
+            return json.dumps({"sha": shas[cp], "content": base64.b64encode(files[cp]).decode()})
+        if "--method" in args and "PUT" in args:
+            cp = args[3].split("/contents/", 1)[1]
+            body = json.loads(inp.decode())
+            files[cp] = base64.b64decode(body["content"])
+            shas[cp] = shas.get(cp, "s") + "x"
+            return "{}"
+        raise AssertionError(args)
+
+    restarted1 = SW.sweep_once("o/store", "o/proc", gh_fn=fake_gh, now=1000.0)
+    assert restarted1 == ["j1"]
+    assert any("generation=2" in a for a in dispatches[0])
+    # Second sweep within 600s is suppressed by persisted sweeper_at
+    restarted2 = SW.sweep_once("o/store", "o/proc", gh_fn=fake_gh, now=1200.0)
+    assert restarted2 == []
