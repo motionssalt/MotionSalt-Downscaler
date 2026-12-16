@@ -124,13 +124,13 @@ def test_gh_contents_store_cas_and_fallback():
     seq = [0]
 
     def fake_gh(args, inp=None):
-        if args[0] == "api" and args[1] != "--method":
-            path = args[1].split("/contents/", 1)[1]
+        if args[0] == "api" and "--method" not in args:
+            path = args[-1].split("/contents/", 1)[1]
             if path not in files:
                 raise RuntimeError("404")
             return json.dumps({"sha": shas[path], "content": base64.b64encode(files[path]).decode()})
         if "--method" in args and "PUT" in args:
-            path = args[3].split("/contents/", 1)[1]
+            path = [a for a in args if "/contents/" in a][0].split("/contents/", 1)[1]
             body = json.loads(inp.decode())
             if path in files and body.get("sha") != shas[path]:
                 raise RuntimeError("409 conflict")
@@ -159,6 +159,9 @@ def test_gh_contents_store_cas_and_fallback():
         store.read()
     rebuilt_ok = store.write({"job_id": "job-1", "status": "running", "tasks": {}}, None)
     assert rebuilt_ok["version"] == 1
+    claimed = S.claim_task(store, "file2-1", "r1")
+    assert claimed["version"] == 2 and claimed["tasks"]["file2-1"]["status"] == "claimed"
+    assert json.loads(files["state/job-1.prev.json"])["version"] == 1
 
 
 def test_release_lease(tmp_path):

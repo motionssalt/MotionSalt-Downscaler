@@ -13,6 +13,7 @@ from pathlib import Path
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -897,7 +898,19 @@ def process(
     source_counts: dict[str, int] = {}
     source_finished: dict[str, int] = {}
     timed_out_flag = [False]
+    cancelled_flag = [False]
     remaining_sources_flag = [0]
+
+    def _on_sig(_signum, _frame):
+        cancelled_flag[0] = True
+        stop_event.set()
+
+    if threading.current_thread() is threading.main_thread():
+        for _sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                signal.signal(_sig, _on_sig)
+            except Exception:
+                pass
 
     def producer():
         try:
@@ -950,6 +963,9 @@ def process(
                     with failed_lock:
                         failed.append(name)
                     emit(name, "failed", error="source_fetch_failed")
+        except BaseException:
+            cancelled_flag[0] = True
+            stop_event.set()
         finally:
             ready.put(None)
 
@@ -971,11 +987,24 @@ def process(
             src.unlink(missing_ok=True)
             continue
 
+        if cancelled_flag[0]:
+            src.unlink(missing_ok=True)
+            break
         if store is not None and runner_id:
-            try:
-                storage.claim_task(store, name, runner_id)
-            except storage.CASConflict:
-                # Either already complete or actively claimed by another live runner.
+            claimed_ok = False
+            for _ca in range(3):
+                try:
+                    storage.claim_task(store, name, runner_id)
+                    claimed_ok = True
+                    break
+                except storage.CASConflict as ce:
+                    msg = str(ce)
+                    if "already complete" in msg or "task claimed" in msg:
+                        print(f"{name}: skip claim ({msg})", flush=True)
+                        break
+                    print(f"{name}: retry claim CAS ({msg})", flush=True)
+                    time.sleep(1.0 * (_ca + 1))
+            if not claimed_ok:
                 src.unlink(missing_ok=True)
                 continue
 
@@ -1191,6 +1220,11 @@ def process(
             _log_df(work, name)
 
     prod_thread.join(timeout=30)
+    if cancelled_flag[0]:
+        if state is not None:
+            state["cancelled"] = True
+            state["completed_count"] = len(done_files)
+        return failed
     if timed_out_flag[0]:
         if state is not None:
             state["timed_out"] = True
@@ -1799,7 +1833,7 @@ def main(job_id: str):
         print("handover failed; checkpoint kept, sweeper/user attention required")
         sys.exit(1)
 
-    term_status = "failed" if failed else "done"
+    term_status = "cancelled" if run_state.get("cancelled") else ("failed" if failed else "done")
     if store is not None:
         def _finish_state(st):
             st["ledger"] = list(ledger)
@@ -1811,7 +1845,7 @@ def main(job_id: str):
         _cas_state(store, _finish_state)
     emit("job", term_status, failed_count=len(failed))
     print(f"finished; {len(failed)} failed")
-    sys.exit(1 if failed else 0)
+    sys.exit(1 if (failed or run_state.get("cancelled")) else 0)
 
 
 if __name__ == "__main__":

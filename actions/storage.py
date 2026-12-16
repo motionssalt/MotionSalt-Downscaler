@@ -401,7 +401,7 @@ class GhContentsStore(StateStore):
         self._sha: dict[str, str] = {}
 
     def _get(self, path: str) -> dict:
-        out = self.gh(["api", f"repos/{self.repo}/contents/{path}"])
+        out = self.gh(["api", "-H", "Cache-Control: no-cache", f"repos/{self.repo}/contents/{path}"])
         meta = json.loads(out)
         self._sha[path] = meta["sha"]
         d = json.loads(base64.b64decode(meta["content"]).decode())
@@ -459,12 +459,11 @@ class GhContentsStore(StateStore):
         new["version"] = (expect_version or 0) + 1
         if cur:
             try:
-                prev_sha = None
                 try:
                     self._get(self.path_prev)
-                    prev_sha = self._sha[self.path_prev]
                 except Exception:
                     pass
+                prev_sha = self._sha.get(self.path_prev)
                 self._put(self.path_prev, cur, prev_sha)
             except CASConflict:
                 pass
