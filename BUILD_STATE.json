@@ -98,13 +98,14 @@
   ],
   "known_issues": [
     "Colab FAQ disallows torrents and file hosting/media serving on managed runtimes; see docs/FINDINGS.md",
-    "Open items and phone/Colab-only checks: docs/REMAINING.md"
+    "Open items and phone/Colab-only checks: docs/REMAINING.md",
+    "ISSUE-1/ISSUE-2 (Colab browser loading bar, reload on maximise): fixed in app-v1.0.22, needs phone confirmation (docs/ISSUES.md)"
   ],
   "deployment": {
     "urls": [
-      "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.21"
+      "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.22"
     ],
-    "release_tag": "app-v1.0.21",
+    "release_tag": "app-v1.0.22",
     "secrets_expected": [
       "ANDROID_KEYSTORE_BASE64",
       "ANDROID_KEYSTORE_PASSWORD",
@@ -112,6 +113,6 @@
       "ANDROID_KEY_PASSWORD"
     ]
   },
-  "last_updated": "2026-12-16T10:51:44Z",
+  "last_updated": "2026-12-16T11:05:05Z",
   "last_session_note": "Release app-v1.0.21 published; remaining work documented in docs/REMAINING.md."
 }

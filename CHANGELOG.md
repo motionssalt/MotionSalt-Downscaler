@@ -57,4 +57,4 @@ Status words: VERIFIED = executed in CI or locally with a result recorded here. 
 - Signed release `app-v1.0.21` (commit af66054) is published with all four APKs. An earlier note in this round said no new release existed; that was wrong, releases are published automatically by CI on app changes. What is left is in `docs/REMAINING.md`.
 
 ## Post-release issues (2026-12-16, after app-v1.0.21)
-- ISSUE-1 (Colab browser loading bar stuck) and ISSUE-2 (Colab reloads on maximise): root causes and fixes in `docs/ISSUES.md`. Status: fix committed, CI result and on-device confirmation recorded there once available.
+- ISSUE-1 (Colab browser loading bar stuck) and ISSUE-2 (Colab reloads on maximise): root causes and fixes in `docs/ISSUES.md`. Status: fixed in app-v1.0.22 (e195ffb), CI green; on-device confirmation pending.
