@@ -1,0 +1,33 @@
+api=34 status=1
+  <testsuite name="com.motionsalt.downscaler.DownloadNotificationTest" tests="10" failures="1" errors="0" skipped="0" time="85.517" timestamp="2026-12-16T13:20:22" hostname="localhost">
+    <testcase name="a_permissionDeniedStillDownloads" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="8.223" />
+    <testcase name="b_progressThenCompletion" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="9.729" />
+    <testcase name="c_pauseAndResumeFromNotificationActions" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="9.858" />
+    <testcase name="d_networkLossThenRecovery" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="12.027" />
+    <testcase name="e_serviceStoppedThenRestored" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="9.579" />
+    <testcase name="f_failureOffersRetry" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="10.478" />
+    <testcase name="g_cancelRemovesProgressAndPartialFile" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="2.259" />
+    <testcase name="h_keepsDownloadingWithAppInBackground" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="7.652">
+      <failure>java.io.FileNotFoundException: /storage/emulated/0/Android/data/com.motionsalt.downscaler/files/downloads/background.bin: open failed: ENOENT (No such file or directory)
+Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+    <testcase name="i_channelsAreSeparateAndQuietForProgress" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="0.068" />
+    <testcase name="j_batchGetsOneSummary" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="15.644" />
+total 228
+-rw-r--r-- 1 runner runner 37069 Dec 16 13:20 msd-batch.png
+-rw-r--r-- 1 runner runner 39803 Dec 16 13:20 msd-complete.png
+-rw-r--r-- 1 runner runner 36880 Dec 16 13:20 msd-failed.png
+-rw-r--r-- 1 runner runner 35987 Dec 16 13:20 msd-offline.png
+-rw-r--r-- 1 runner runner 35529 Dec 16 13:20 msd-paused.png
+-rw-r--r-- 1 runner runner 36595 Dec 16 13:20 msd-progress.png
+> Task :app:connectedDebugAndroidTest FAILED
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__reactivecircus_android-emulator-runner-1797427058342.json
+
+[Incubating] Problems report is available at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/build/reports/problems/problems-report.html
+--
+* What went wrong:
+Execution failed for task ':app:connectedDebugAndroidTest' (registered by plugin 'com.android.internal.application').
+> There were failing tests. See the report at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/build/reports/androidTests/connected/debug/index.html
+
+--
+BUILD FAILED in 2m 49s
+92 actionable tasks: 92 executed
