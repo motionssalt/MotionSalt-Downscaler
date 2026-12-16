@@ -1356,12 +1356,37 @@ def upload_output(
         upload_asset(repo, tag, f, ledger, job_id=job_id, source_file_id=fid)
         return {"split": False, "asset_name": f.name, "assets": [f.name], "sha256": orig_sha, "size": orig_size}
 
-    # Clean up any orphan unmanifested `.partNNN` assets from an interrupted previous split upload.
+    # Clean up orphan unmanifested `.partNNN` assets or stale incomplete split sets (e.g. a deleted part).
     try:
         meta = _release_meta(repo, tag)
-        for orphan in storage.orphan_split_parts(meta.get("assets", []), f.name):
-            if orphan.get("id"):
-                run(["gh", "api", "--method", "DELETE", f"repos/{repo}/releases/assets/{orphan['id']}"], timeout=30)
+        rel_assets = meta.get("assets", [])
+        to_delete = list(storage.orphan_split_parts(rel_assets, f.name))
+        man_entry = _find_asset(meta, f"{f.name}.manifest.json")
+        if man_entry:
+            # Check if existing split set is incomplete or belongs to a different output hash
+            man_scratch = f.parent / ".man_check"
+            man_scratch.mkdir(exist_ok=True)
+            stale = False
+            try:
+                run(["gh", "release", "download", tag, "-R", repo, "-p", man_entry["name"], "-D", str(man_scratch), "--clobber"], timeout=120)
+                man_doc = json.loads((man_scratch / man_entry["name"]).read_text())
+                uploaded_set = {a.get("name") for a in rel_assets if a.get("state") == "uploaded"}
+                parts_present = all(p.get("name") in uploaded_set for p in man_doc.get("parts", []))
+                if (not parts_present) or (man_doc.get("original_sha256") != orig_sha):
+                    stale = True
+            except Exception:
+                stale = True
+            finally:
+                shutil.rmtree(man_scratch, ignore_errors=True)
+            if stale:
+                to_delete.append(man_entry)
+                to_delete.extend(a for a in rel_assets if str(a.get("name", "")).startswith(f"{f.name}.part"))
+        seen_ids = set()
+        for orphan in to_delete:
+            oid = orphan.get("id")
+            if oid and oid not in seen_ids:
+                seen_ids.add(oid)
+                run(["gh", "api", "--method", "DELETE", f"repos/{repo}/releases/assets/{oid}"], timeout=30)
     except Exception:
         pass
 
@@ -1592,15 +1617,30 @@ def main(job_id: str):
         if sstate.get("_busy"):
             print("another run holds a live lease; exiting")
             return
-        if os.environ.get("MSD_HANDOVER_ID"):
-            sstate["taken_over_handover"] = os.environ["MSD_HANDOVER_ID"]
-        sstate = store.write(sstate, sstate.get("version"))
     except Exception:
         store = None
 
     completed_files, completed_sources, uploaded_names, continuations = _extract_checkpoint(
         history, release_assets, state_ledger=sstate.get("ledger") if isinstance(sstate, dict) else None
     )
+    if store is not None and isinstance(sstate, dict):
+        try:
+            verified_ledger, missing_ledger = storage.verify_ledger_against_release(sstate.get("ledger") or [], release_assets)
+            sstate["ledger"] = verified_ledger
+            tasks = dict(sstate.get("tasks") or {})
+            for fk, tv in list(tasks.items()):
+                if tv.get("status") in ("done", "verified") and fk not in completed_files:
+                    tasks[fk] = {"status": "pending"}
+            for miss in missing_ledger:
+                fid = miss.get("source_file_id")
+                if fid and fid in tasks:
+                    tasks[fid] = {"status": "pending"}
+            sstate["tasks"] = tasks
+            if os.environ.get("MSD_HANDOVER_ID"):
+                sstate["taken_over_handover"] = os.environ["MSD_HANDOVER_ID"]
+            sstate = store.write(sstate, sstate.get("version"))
+        except Exception:
+            store = None
     safe_completed_sources: set[str] = set()
     for i, raw_src in enumerate(job["sources"]):
         s = normalize_source(raw_src, job_id=job_id)

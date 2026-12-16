@@ -196,3 +196,30 @@ def test_sweeper_persists_backoff_and_generation():
     # Second sweep within 600s is suppressed by persisted sweeper_at
     restarted2 = SW.sweep_once("o/store", "o/proc", gh_fn=fake_gh, now=1200.0)
     assert restarted2 == []
+def test_extract_checkpoint_and_ledger_detect_deleted_split_part():
+    assets_missing_part = [
+        {"id": 2, "name": "file1-1.mkv.part002", "size": 68133, "state": "uploaded"},
+        {"id": 3, "name": "file1-1.mkv.manifest.json", "size": 624, "state": "uploaded"},
+    ]
+    history = [
+        {
+            "file": "file1-1",
+            "stage": "done",
+            "source_key": "source1",
+            "manifest_asset": "file1-1.mkv.manifest.json",
+            "part_assets": ["file1-1.mkv.part001", "file1-1.mkv.part002"],
+        }
+    ]
+    ledger = [{
+        "job_id": "j1",
+        "source_file_id": "file1-1",
+        "assets": ["file1-1.mkv.part001", "file1-1.mkv.part002", "file1-1.mkv.manifest.json"],
+        "status": "verified",
+    }]
+    completed_files, completed_sources, _, _ = pipeline._extract_checkpoint(
+        history, assets_missing_part, state_ledger=ledger
+    )
+    assert "file1-1" not in completed_files
+    assert "source1" not in completed_sources
+    ver, miss = S.verify_ledger_against_release(ledger, assets_missing_part)
+    assert ver == [] and len(miss) == 1

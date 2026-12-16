@@ -533,5 +533,5 @@ def rebuild_state_from_release(job_id: str, release_assets: list[dict]) -> dict:
         "tasks": tasks,
         "lease_owner": None,
         "lease_expiry": 0,
-        "rebuilt": True,
+        "rebuilt": bool(ledger),
     }
