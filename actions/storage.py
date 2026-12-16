@@ -23,8 +23,10 @@ def needs_split(size: int, limit: int = ASSET_LIMIT, margin: int = SAFETY_MARGIN
     return size > limit - margin
 
 
-def split_file(src: Path, outdir: Path, part_size: int = DEFAULT_PART_SIZE) -> dict:
-    """Streaming split into name.partNNN with hashing; returns the manifest dict."""
+def split_iter(src: Path, outdir: Path, part_size: int = DEFAULT_PART_SIZE):
+    """Generator: yields (part_path, entry) one part at a time so callers can upload and delete each
+    part before the next is written (disk holds source + one part, never a full split copy).
+    The generator's return value (StopIteration.value) is the manifest."""
     if part_size <= 0:
         raise ValueError("part_size must be positive")
     outdir.mkdir(parents=True, exist_ok=True)
@@ -44,13 +46,24 @@ def split_file(src: Path, outdir: Path, part_size: int = DEFAULT_PART_SIZE) -> d
             if written == 0:
                 tmp.unlink(); break
             os.replace(tmp, outdir / name)
-            parts.append({"name": name, "size": written, "sha256": h.hexdigest()})
-            total += written
+            entry = {"name": name, "size": written, "sha256": h.hexdigest()}
+            parts.append(entry); total += written
+            yield outdir / name, entry
             if written < part_size:
                 break
     return {"original_name": src.name, "original_size": total, "original_sha256": whole.hexdigest(),
             "part_size": part_size, "parts": parts,
             "instructions": f"cat {src.name}.part* > {src.name} then verify SHA-256 equals original_sha256"}
+
+
+def split_file(src: Path, outdir: Path, part_size: int = DEFAULT_PART_SIZE) -> dict:
+    """Eager split (all parts on disk); returns the manifest dict."""
+    gen = split_iter(src, outdir, part_size)
+    while True:
+        try:
+            next(gen)
+        except StopIteration as stop:
+            return stop.value
 
 
 def validate_manifest(m: dict) -> None:
@@ -230,3 +243,76 @@ def prepare_handover(store: StateStore, runner_id: str, handover_id: str) -> dic
     st.update(handover_generation=st.get("handover_generation", 0) + 1, handover_id=handover_id,
               progress_at_last_handover=st.get("progress", 0), lease_owner=None, lease_expiry=0)
     return store.write(st, st["version"])
+
+
+# ---- remote state (state/<job>.json in the private repo) with real compare-and-swap ----
+import base64
+
+
+class GhContentsStore(StateStore):
+    """State file in a GitHub repo via the contents API. CAS = the blob sha sent with PUT
+    (a stale sha returns 409/422 -> CASConflict). `gh(args, input_bytes)` is injected so this
+    is testable offline. Keeps state/<id>.prev.json as the previous checkpoint."""
+
+    def __init__(self, gh, repo: str, job_id: str):
+        self.gh, self.repo, self.job_id = gh, repo, job_id
+        self.path_main = f"state/{job_id}.json"
+        self.path_prev = f"state/{job_id}.prev.json"
+        self._sha: dict[str, str] = {}
+
+    def _get(self, path: str):
+        out = self.gh(["api", f"repos/{self.repo}/contents/{path}"])
+        meta = json.loads(out)
+        self._sha[path] = meta["sha"]
+        return json.loads(base64.b64decode(meta["content"]).decode())
+
+    def read(self) -> dict:
+        last = None
+        for path in (self.path_main, self.path_prev):
+            try:
+                d = self._get(path); d["_src"] = path; return d
+            except Exception as e:  # missing or corrupt -> fall back to previous checkpoint
+                last = e
+        raise FileNotFoundError(f"no valid checkpoint: {type(last).__name__}")
+
+    def _put(self, path: str, doc: dict, sha: str | None):
+        body = {"message": "state", "content": base64.b64encode(json.dumps(doc).encode()).decode()}
+        if sha:
+            body["sha"] = sha
+        try:
+            self.gh(["api", "--method", "PUT", f"repos/{self.repo}/contents/{path}", "--input", "-"],
+                    json.dumps(body).encode())
+        except RuntimeError as e:
+            raise CASConflict(f"put failed: {e}")
+
+    def write(self, new: dict, expect_version: int | None) -> dict:
+        try:
+            cur = self._get(self.path_main)
+        except Exception:
+            cur = None
+        if (cur["version"] if cur else None) != expect_version:
+            raise CASConflict("version changed")
+        new = {k: v for k, v in new.items() if k != "_src"}
+        new["version"] = (expect_version or 0) + 1
+        if cur:  # keep the previous checkpoint (best effort; main write below is the CAS gate)
+            try:
+                prev_sha = None
+                try:
+                    self._get(self.path_prev); prev_sha = self._sha[self.path_prev]
+                except Exception:
+                    pass
+                self._put(self.path_prev, cur, prev_sha)
+            except CASConflict:
+                pass
+        self._put(self.path_main, new, self._sha.get(self.path_main))
+        if self._get(self.path_main)["version"] != new["version"]:
+            raise CASConflict("verify failed")
+        return new
+
+
+def rebuild_state_from_release(job_id: str, release_assets: list[dict]) -> dict:
+    """Last-resort recovery: derive a ledger from uploaded release assets when both checkpoints are lost."""
+    ledger = [{"asset": a["name"], "size": a.get("size"), "sha256": (a.get("digest") or "").removeprefix("sha256:") or None,
+               "status": "verified"} for a in release_assets if a.get("state") == "uploaded"]
+    return {"job_id": job_id, "version": 0, "status": "running", "handover_generation": 0, "progress": len(ledger),
+            "ledger": ledger, "tasks": {}, "lease_owner": None, "lease_expiry": 0, "rebuilt": True}
