@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../app"
 status=0
 timeout 25m gradle --no-daemon --console=plain :app:connectedDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/instr.log" || status=$?
 mkdir -p "$RUNNER_TEMP/shots"
-for n in progress complete paused offline failed; do adb pull "/sdcard/Download/msd-$n.png" "$RUNNER_TEMP/shots/" || true; done
+for n in progress complete paused offline failed batch; do adb pull "/sdcard/Download/msd-$n.png" "$RUNNER_TEMP/shots/" || true; done
 {
   echo "api=$(adb shell getprop ro.build.version.sdk) status=$status"
   for f in app/build/outputs/androidTest-results/connected/debug/*.xml; do cat "$f"; done 2>/dev/null | grep -E '<testsuite |<testcase |<failure|AssertionError|Exception' | head -80

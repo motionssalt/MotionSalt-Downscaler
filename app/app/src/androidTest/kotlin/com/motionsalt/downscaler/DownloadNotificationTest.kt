@@ -226,4 +226,37 @@ class DownloadNotificationTest {
         waitFor("progress removed") { posted("Downloading") == null }
         assertFalse(File(dest).exists())
     }
+
+    @Test fun h_keepsDownloadingWithAppInBackground() {
+        grant()
+        val id = start("background.bin")
+        waitFor("some bytes") { record(id).doneBytes > 500_000 }
+        UiDevice.getInstance(instrumentation).pressHome()
+        val before = record(id).doneBytes
+        waitFor("progress in background") { record(id).doneBytes > before + 1_000_000 }
+        assertNotNull(posted("Downloading"))
+        waitFor("completion") { record(id).state == DlState.COMPLETE }
+        assertIdentical(id)
+    }
+
+    @Test fun i_channelsAreSeparateAndQuietForProgress() {
+        DownloadService.ensureChannels(context)
+        val importance = manager.notificationChannels.associate { it.id to it.importance }
+        assertEquals(NotificationManager.IMPORTANCE_LOW, importance["downloads"])
+        assertEquals(NotificationManager.IMPORTANCE_LOW, importance["session_progress"])
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, importance["session_events"])
+    }
+
+    @Test fun j_batchGetsOneSummary() {
+        grant()
+        context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(1500)
+        val records = listOf("one.bin", "two.bin").map {
+            Downloads.newRecord("batch-two", it, it, null, server.url, data.size.toLong(), sha)
+        }
+        Downloads.enqueue(context, records)
+        waitFor("summary") { posted("2 of 2 downloaded") != null }
+        records.forEach { assertIdentical(it.id) }
+        shot("batch")
+    }
 }
