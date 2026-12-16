@@ -1,0 +1,18 @@
+api=34 status=0
+  <testsuite name="com.motionsalt.downscaler.DownloadNotificationTest" tests="7" failures="0" errors="0" skipped="0" time="63.315" timestamp="2026-12-16T05:21:59" hostname="localhost">
+    <testcase name="a_permissionDeniedStillDownloads" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="8.390" />
+    <testcase name="b_progressThenCompletion" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="9.888" />
+    <testcase name="c_pauseAndResumeFromNotificationActions" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="10.115" />
+    <testcase name="d_networkLossThenRecovery" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="12.148" />
+    <testcase name="e_serviceStoppedThenRestored" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="9.767" />
+    <testcase name="f_failureOffersRetry" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="10.731" />
+    <testcase name="g_cancelRemovesProgressAndPartialFile" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="2.276" />
+total 192
+-rw-r--r-- 1 runner runner 39976 Dec 16 05:22 msd-complete.png
+-rw-r--r-- 1 runner runner 36981 Dec 16 05:22 msd-failed.png
+-rw-r--r-- 1 runner runner 36158 Dec 16 05:22 msd-offline.png
+-rw-r--r-- 1 runner runner 35698 Dec 16 05:22 msd-paused.png
+-rw-r--r-- 1 runner runner 38583 Dec 16 05:22 msd-progress.png
+BUILD SUCCESSFUL in 2m 41s
+92 actionable tasks: 92 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.7.1/userguide/configuration_cache_enabling.html
