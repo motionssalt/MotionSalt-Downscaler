@@ -454,3 +454,16 @@ def test_truncated_download_fails_integrity_check(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+def test_magnet_uri_rejected_cleanly_by_runner(tmp_path):
+    res = gh_dl.run_job(
+        job_id="gh_mag_reject",
+        urls=["magnet:?xt=urn:btih:E7BFAF0BB7145FBB68CE36BBB8A881CFE2993248&dn=Sample"],
+        out_dir=tmp_path / "out_mag",
+        transfer_mode="artifact",
+        enable_git_state=False,
+    )
+    assert res["workflow_state"] == "failed"
+    err = res.get("error") or ""
+    assert "Magnet links must be inspected first" in err
+    assert "No connection adapters" not in err

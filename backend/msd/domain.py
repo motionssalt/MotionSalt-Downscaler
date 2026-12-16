@@ -2,6 +2,7 @@
 import os
 
 from .deps import DependencyManager
+from .github_bridge import GitHubActionsBridge
 from .jobs import JobManager
 from .selftest import SelfTestManager
 from .setup import SetupManager
@@ -17,6 +18,7 @@ def attach(ctx):
         "gofile": True,
         "range_download": True,
         "github_transfers": True,
+        "github_bridge": True,
     }
     ctx.limits = {
         "max_concurrent_downloads": 8,
@@ -29,5 +31,6 @@ def attach(ctx):
     ctx.sources = SourceManager(ctx)
     ctx.jobs = JobManager(ctx)
     ctx.transfers = TransferManager(ctx)
+    ctx.github = GitHubActionsBridge(ctx)
     ctx.engine = None
-    ctx.managers.extend([ctx.setup, ctx.torrents, ctx.sources, ctx.jobs, ctx.transfers])
+    ctx.managers.extend([ctx.setup, ctx.torrents, ctx.sources, ctx.jobs, ctx.transfers, ctx.github])

@@ -4,6 +4,13 @@ Status words: VERIFIED = executed in CI or locally with a result recorded here. 
 
 ## 2026-12-16 — Optional GitHub Actions Download Backend, Individual/ZIP File Downloads & Real-Time Progress Broadcasting
 
+### Fix: Colab-direct GitHub Actions bridge & magnet link inspection (2026-12-16)
+- **Root cause of screenshot failure (`gh_282a9055ce`)**: pasting a `magnet:?` URI into the **Links / Drive** box while GitHub Actions was selected sent the magnet URI directly to `requests.Session().get()` inside `msd_gh_downloader.py`, crashing with `No connection adapters were found for 'magnet:?...'`. In addition, the Magnet and `.torrent` tabs blocked users when GitHub Actions was selected, and `DownloadsScreen.kt` omitted `Failed N` counts and showed `Colab Processing: FAILED` even when no file reached Colab.
+- **Direct Colab <-> GitHub Actions bridge** (`backend/msd/github_bridge.py`, `backend/msd/routes_github.py`): when GitHub is connected in Settings and Colab is paired, Android hands the PAT over the authenticated HTTPS tunnel to Colab's **in-memory** bridge (registered in `ctx.bus.add_secret`, never written to disk, wiped on Disconnect/close). Colab directly dispatches workflows, polls `msd-state/{job_id}` via ETags, captures 302 Azure Blob SAS URLs with `allow_redirects=False` (never leaking the PAT), pulls & SHA-256-verifies artifacts directly into Colab, deletes ephemeral artifacts/branches, and cancels runs directly.
+- **Magnet / `.torrent` flow restored**: `NewJobScreen.kt` now auto-detects pasted `magnet:?` links in the Links box and routes them directly into metadata inspection so videos list immediately for selection. The Magnet and `.torrent` tabs remain usable even when GitHub Actions is selected (with clear messaging that Colab inspects metadata and handles P2P/torrent traffic while GitHub Actions handles direct HTTP/Drive links).
+- **Runner & UI hardening**: `msd_gh_downloader.py` explicitly rejects `magnet:` and `.torrent` URIs before `requests.get()`; `DownloadsScreen.kt` now displays `Failed N` counts and an honest `"Colab Handoff: Not started"` state when a remote download fails before reaching Colab.
+- **Verified in CI**: new tests in `backend/tests/test_github_bridge.py`, `test_magnet_uri_rejected_cleanly_by_runner`, and `GitHubIntegrationTest`.
+
 ### New GitHub settings & PAT security
 - Added an optional **GitHub Integration** section in Settings (`SettingsScreen.kt`): PAT input with show/hide toggle, Connect & Verify button, connection status badge, configurable repository name (default `motionssalt-downloads`), repository status, and Disconnect button.
 - Optional by design: users without a PAT continue using Google Colab for both downloading and processing.

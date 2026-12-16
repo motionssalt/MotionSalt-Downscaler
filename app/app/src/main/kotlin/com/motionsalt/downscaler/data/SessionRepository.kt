@@ -232,6 +232,7 @@ object SessionRepository {
                         lastOkMs = System.currentTimeMillis(),
                     )
                 }
+                GitHubDownloadManager.syncConfigToColab(activePair)
                 startLogCollector(activePair)
                 pollLoop(activePair)
             } catch (e: CancellationException) {

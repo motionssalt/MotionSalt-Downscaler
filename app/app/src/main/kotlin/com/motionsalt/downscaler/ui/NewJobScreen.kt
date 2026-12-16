@@ -30,6 +30,7 @@ import com.motionsalt.core.InputBatch
 import com.motionsalt.core.NotificationModel
 import com.motionsalt.core.DownloadBackend
 import com.motionsalt.core.ProcessPlan
+import com.motionsalt.core.isMagnetUri
 import com.motionsalt.core.resolveBackendAvailability
 import com.motionsalt.core.TorrentItem
 import com.motionsalt.core.formatBytes
@@ -209,31 +210,55 @@ fun NewJobScreen(
                         valueRange = 1f..16f,
                         steps = 14,
                     )
-                    val useGitHub = selectedBackend == DownloadBackend.GitHubActions
+                    val parsedLines = linksText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                    val hasMagnetLine = parsedLines.any { isMagnetUri(it) }
+                    val onlySingleMagnet = parsedLines.size == 1 && isMagnetUri(parsedLines.first())
+                    if (hasMagnetLine) {
+                        Text(
+                            if (onlySingleMagnet) {
+                                "Magnet link detected — tapping below will inspect its metadata immediately so you can select which videos to download."
+                            } else {
+                                "Magnet links cannot be mixed with direct HTTP links here. Paste the magnet in the Magnet tab to list and select videos."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    val useGitHub = selectedBackend == DownloadBackend.GitHubActions && !hasMagnetLine
                     Button(
                         onClick = {
-                            val urls = linksText.lines().map { it.trim() }.filter { it.isNotEmpty() }
                             SessionRepository.prefs.downloadConnections = connections
-                            if (useGitHub) {
+                            if (onlySingleMagnet) {
+                                val tmo = timeoutText.toDoubleOrNull()?.coerceIn(5.0, 300.0) ?: 60.0
+                                requireTorrentAck {
+                                    SessionRepository.submitMagnet(parsedLines.first(), tmo)
+                                }
+                            } else if (useGitHub) {
                                 GitHubDownloadManager.submitRemoteJob(
-                                    urls = urls,
+                                    urls = parsedLines,
                                     plan = plan.snapshot(),
                                     connections = connections,
                                     onDispatched = onJobStarted,
                                 )
                             } else {
-                                SessionRepository.submitLinks(urls, connections, plan.snapshot().takeIf { it.autoProcess })
+                                SessionRepository.submitLinks(parsedLines, connections, plan.snapshot().takeIf { it.autoProcess })
                             }
                         },
-                        enabled = !session.inputBusy && !ghBusy && linksText.isNotBlank() &&
-                            (if (useGitHub) ghConn.isConnected else colabConnected),
+                        enabled = !session.inputBusy && !ghBusy && parsedLines.isNotEmpty() &&
+                            when {
+                                onlySingleMagnet -> colabConnected
+                                hasMagnetLine -> false
+                                useGitHub -> ghConn.isConnected
+                                else -> colabConnected
+                            },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(MsIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
                             when {
-                                useGitHub && colabConnected && plan.autoProcess -> "Download via GitHub & Auto-Process"
+                                onlySingleMagnet -> "Load Magnet & List Videos"
+                                useGitHub && colabConnected && plan.autoProcess -> "Download via Colab -> GitHub Actions"
                                 useGitHub -> "Download Remotely via GitHub Actions"
                                 plan.autoProcess -> "Download & Process Links"
                                 else -> "Download & Inspect Links"
@@ -244,7 +269,7 @@ fun NewJobScreen(
 
                 InputSourceMode.TorrentFile -> {
                     if (selectedBackend == DownloadBackend.GitHubActions) {
-                        Text("Peer-to-peer / torrent downloads are disallowed on GitHub-hosted runners. Switch backend to Google Colab for .torrent files.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        Text("Colab inspects .torrent metadata immediately so you can select videos and subtitles before downloading. (GitHub Actions handles direct HTTP/Drive links via Colab.)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                     Text(
                         "Pick a .torrent file to inspect its file list first. Only videos & matched subtitles you select will download.",
@@ -264,7 +289,7 @@ fun NewJobScreen(
                                 torrentFilePicker.launch(arrayOf("application/x-bittorrent", "*/*"))
                             }
                         },
-                        enabled = !session.inputBusy && selectedBackend != DownloadBackend.GitHubActions && colabConnected,
+                        enabled = !session.inputBusy && colabConnected,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(MsIcons.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -275,7 +300,7 @@ fun NewJobScreen(
 
                 InputSourceMode.Magnet -> {
                     if (selectedBackend == DownloadBackend.GitHubActions) {
-                        Text("Peer-to-peer / magnet downloads are disallowed on GitHub-hosted runners. Switch backend to Google Colab for magnet links.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        Text("Colab inspects magnet metadata immediately so you can select videos and subtitles before downloading. (GitHub Actions handles direct HTTP/Drive links via Colab.)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                     OutlinedTextField(
                         value = magnetText,
@@ -299,7 +324,7 @@ fun NewJobScreen(
                                 SessionRepository.submitMagnet(magnetText.trim(), tmo)
                             }
                         },
-                        enabled = !session.inputBusy && selectedBackend != DownloadBackend.GitHubActions && colabConnected && magnetText.trim().startsWith("magnet:?", ignoreCase = true),
+                        enabled = !session.inputBusy && colabConnected && isMagnetUri(magnetText),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(MsIcons.Link, contentDescription = null, modifier = Modifier.size(18.dp))

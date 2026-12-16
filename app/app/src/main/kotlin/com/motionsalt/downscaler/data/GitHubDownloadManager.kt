@@ -7,7 +7,10 @@ import com.motionsalt.core.GitHubClient
 import com.motionsalt.core.GitHubConnectionStatus
 import com.motionsalt.core.GitHubConnectionSummary
 import com.motionsalt.core.GitHubPollResult
+import com.motionsalt.core.Pairing
 import com.motionsalt.core.ProcessPlan
+import com.motionsalt.core.isMagnetUri
+import com.motionsalt.core.isTorrentUrl
 import com.motionsalt.core.Redaction
 import com.motionsalt.core.RemoteArtifactInfo
 import com.motionsalt.core.RemoteDownloadJob
@@ -133,6 +136,9 @@ object GitHubDownloadManager {
                 if (summary.status == GitHubConnectionStatus.Connected) {
                     withContext(Dispatchers.IO) { credStore.savePat(effectivePat) }
                     prefs.githubConnectionJson = summary.toJson().toString()
+                    SessionRepository.state.value.pairing?.let { pair ->
+                        pushConfigToColabSuspend(pair, effectivePat, summary)
+                    }
                 } else {
                     prefs.githubConnectionJson = summary.toJson().toString()
                 }
@@ -158,8 +164,35 @@ object GitHubDownloadManager {
         }
     }
 
+    fun syncConfigToColab(pair: Pairing) {
+        if (!::appContext.isInitialized) return
+        val conn = _connection.value
+        val pat = credStore.loadPat()
+        if (!conn.isConnected || pat.isNullOrBlank()) return
+        scope.launch {
+            pushConfigToColabSuspend(pair, pat, conn)
+        }
+    }
+
+    private suspend fun pushConfigToColabSuspend(pair: Pairing, pat: String, conn: GitHubConnectionSummary): Boolean {
+        val owner = conn.username ?: return false
+        val repo = conn.repoName.takeIf { it.isNotBlank() } ?: return false
+        val body = JSONObject()
+            .put("pat", pat)
+            .put("owner", owner)
+            .put("repo", repo)
+            .put("default_branch", conn.defaultBranch)
+        return runCatching {
+            withContext(Dispatchers.IO) { Api.call(pair, "/github/configure", "POST", body) }
+            true
+        }.getOrDefault(false)
+    }
+
     fun disconnect() {
         val repoName = prefs.githubRepoName
+        SessionRepository.state.value.pairing?.let { pair ->
+            scope.launch { runCatching { withContext(Dispatchers.IO) { Api.call(pair, "/github/configure", "DELETE") } } }
+        }
         credStore.clearPat()
         val blank = GitHubConnectionSummary(status = GitHubConnectionStatus.Disconnected, repoName = repoName)
         _connection.value = blank
@@ -185,19 +218,94 @@ object GitHubDownloadManager {
             _error.value = "Paste at least one HTTP(S) or Google Drive link."
             return
         }
+        val magnets = cleanUrls.filter { isMagnetUri(it) }
+        if (magnets.isNotEmpty()) {
+            if (cleanUrls.size == 1 && SessionRepository.state.value.pairing != null) {
+                SessionRepository.submitMagnet(magnets.first(), 60.0)
+                onDispatched?.invoke()
+                return
+            }
+            _error.value = "Magnet links must be inspected first so you can select videos before downloading. Open the Magnet tab to list files and select videos."
+            return
+        }
+        if (cleanUrls.any { isTorrentUrl(it) }) {
+            _error.value = ".torrent files must be inspected first so you can select videos before downloading. Open the .torrent tab."
+            return
+        }
         scope.launch {
             _busy.value = true
             _error.value = null
             val jobId = "gh_" + UUID.randomUUID().toString().replace("-", "").take(10)
             try {
                 val pair = SessionRepository.state.value.pairing
+                val owner = conn.username!!
+                val repo = conn.repoName
+
+                // Preferred path: let Colab communicate directly with GitHub Actions using the PAT in RAM.
+                if (pair != null && pushConfigToColabSuspend(pair, pat, conn)) {
+                    val req = JSONObject()
+                        .put("job_id", jobId)
+                        .put("urls", JSONArray().apply { cleanUrls.forEach { put(it) } })
+                        .put("colab_url", pair.url)
+                        .put("transfer_mode", "auto")
+                        .put("connections", connections)
+                    if (plan.autoProcess) {
+                        req.put("auto_process", plan.toAutoProcessJson(SessionRepository.state.value.setup?.capabilities?.nvenc ?: false))
+                    }
+                    val resp = withContext(Dispatchers.IO) {
+                        runCatching { Api.call(pair, "/github/dispatch", "POST", req) }.getOrNull()
+                    }
+                    if (resp != null) {
+                        val runId = if (resp.has("run_id") && !resp.isNull("run_id")) resp.optLong("run_id") else null
+                        val transferId = resp.optString("transfer_id").takeIf { it.isNotBlank() && !resp.isNull("transfer_id") }
+                        val colabBatchId = resp.optString("batch_id").takeIf { it.isNotBlank() && !resp.isNull("batch_id") }
+                        val colabJobId = resp.optString("colab_job_id").takeIf { it.isNotBlank() && !resp.isNull("colab_job_id") }
+                        val queuedEvent = StructuredProgressEvent(
+                            jobId = jobId,
+                            eventId = "queued_" + jobId,
+                            timestamp = java.time.Instant.now().toString(),
+                            stage = "initialization",
+                            operation = "Colab dispatched GitHub Actions workflow — waiting for runner.",
+                            status = "in_progress",
+                        )
+                        val initialFiles = cleanUrls.mapIndexed { idx, u ->
+                            RemoteFileProgress(
+                                index = idx,
+                                filename = u.substringAfterLast('/').substringBefore('?').ifBlank { "file_${idx + 1}.bin" },
+                                relPath = u.substringAfterLast('/').substringBefore('?').ifBlank { "file_${idx + 1}.bin" },
+                                url = u,
+                            )
+                        }
+                        val newJob = RemoteDownloadJob(
+                            jobId = jobId,
+                            owner = owner,
+                            repo = repo,
+                            defaultBranch = conn.defaultBranch,
+                            runId = runId,
+                            transferId = transferId,
+                            colabBatchId = colabBatchId,
+                            colabJobId = colabJobId,
+                            urls = cleanUrls,
+                            transferMode = resp.optString("transfer_mode", "auto"),
+                            workflowState = RemoteWorkflowState.WaitingForRunner,
+                            currentOperation = "Colab dispatched GitHub Actions workflow — waiting for runner.",
+                            pendingCount = cleanUrls.size,
+                            files = initialFiles,
+                            timeline = listOf(queuedEvent),
+                        )
+                        saveJobs(listOf(newJob) + _remoteJobs.value.filterNot { it.jobId == jobId })
+                        ensurePollingIfNeeded()
+                        SessionRepository.kick()
+                        onDispatched?.invoke()
+                        return@launch
+                    }
+                }
+
+                // Fallback path when Colab is offline or running an older backend without /github/dispatch.
                 var transferId: String? = null
                 var transferToken: String? = null
                 var colabBatchId: String? = null
                 var colabJobId: String? = null
-
-                // If Colab is currently paired, mint a single-job scoped ingest session so GitHub streams each file directly
-                // into Colab and Colab starts downscaling File 1 without waiting for File 2!
                 if (pair != null && plan.autoProcess) {
                     val req = JSONObject()
                         .put("remote_job_id", jobId)
@@ -223,9 +331,6 @@ object GitHubDownloadManager {
                         colabBatchId = sess.optString("batch_id").takeIf { it.isNotBlank() }
                     }
                 }
-
-                val owner = conn.username!!
-                val repo = conn.repoName
                 val runId = withContext(Dispatchers.IO) {
                     client.triggerDownloadWorkflow(
                         pat = pat,
@@ -241,7 +346,6 @@ object GitHubDownloadManager {
                         connections = connections,
                     )
                 }
-
                 val queuedEvent = StructuredProgressEvent(
                     jobId = jobId,
                     eventId = "queued_" + jobId,
@@ -296,14 +400,20 @@ object GitHubDownloadManager {
         val pat = credStore.loadPat()
         scope.launch {
             withContext(Dispatchers.IO) {
-                val rid = job.runId
-                if (pat != null && rid != null) {
-                    runCatching { client.cancelWorkflowRun(pat, job.owner, job.repo, rid) }
-                }
                 val pair = SessionRepository.state.value.pairing
-                val tid = job.transferId
-                if (pair != null && tid != null) {
-                    runCatching { Api.call(pair, "/transfers/$tid/cancel", "POST") }
+                val cancelledOnColab = pair != null && runCatching {
+                    Api.call(pair, "/github/cancel/$jobId", "POST")
+                    true
+                }.getOrDefault(false)
+                if (!cancelledOnColab) {
+                    val rid = job.runId
+                    if (pat != null && rid != null) {
+                        runCatching { client.cancelWorkflowRun(pat, job.owner, job.repo, rid) }
+                    }
+                    val tid = job.transferId
+                    if (pair != null && tid != null) {
+                        runCatching { Api.call(pair, "/transfers/$tid/cancel", "POST") }
+                    }
                 }
             }
             updateJob(jobId) {

@@ -238,4 +238,14 @@ class GitHubIntegrationTest {
         assertFalse(clean.contains("github_pat_1234567890"))
         assertTrue(clean.contains("Auth failed for [redacted-token] and [redacted-token]"))
     }
+
+    @Test
+    fun `magnet and torrent url detectors classify links accurately`() {
+        assertTrue(isMagnetUri("magnet:?xt=urn:btih:E7BFAF0BB7145FBB68CE36BBB8A881CFE2993248"))
+        assertTrue(isMagnetUri("  MAGNET:?xt=urn:btih:ABC"))
+        assertFalse(isMagnetUri("https://example.com/video.mp4"))
+        assertTrue(isTorrentUrl("https://example.com/pack.torrent?token=1"))
+        assertFalse(isTorrentUrl("https://example.com/video.mkv"))
+        assertFalse(isTorrentUrl("magnet:?xt=urn:btih:ABC"))
+    }
 }

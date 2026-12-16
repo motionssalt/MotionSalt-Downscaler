@@ -80,6 +80,13 @@ def _gdrive_id(url: str) -> str | None:
 
 
 def _open_download_stream(session: requests.Session, url: str, headers: dict | None = None, timeout=(20, 60)):
+    scheme = (urlparse(url).scheme or "").lower()
+    if scheme == "magnet":
+        raise RuntimeError(
+            "Magnet links cannot be fetched via HTTP. Open the Magnet tab to inspect metadata and select videos first."
+        )
+    if scheme not in ("http", "https"):
+        raise RuntimeError(f"Unsupported URL scheme '{scheme or 'unknown'}'. Use direct http(s) or Google Drive links.")
     req_headers = {"User-Agent": USER_AGENT, **(headers or {})}
     gid = _gdrive_id(url)
     resp = session.get(url, headers=req_headers, stream=True, allow_redirects=True, timeout=timeout)
@@ -556,6 +563,16 @@ def run_job(
         inspected = []
         for idx, url in enumerate(urls):
             check_cancel()
+            if url.strip().lower().startswith("magnet:?"):
+                raise RuntimeError(
+                    "Magnet links must be inspected first so you can select which videos to download. "
+                    "Use the Magnet tab to retrieve the file list and select videos."
+                )
+            if urlparse(url).path.lower().endswith(".torrent"):
+                raise RuntimeError(
+                    ".torrent files must be inspected first so you can select videos before downloading. "
+                    "Use the .torrent tab to inspect files."
+                )
             fallback_name = f"video_{idx + 1:02d}.bin"
             url_tail = urlparse(url).path.rstrip("/").split("/")[-1]
             if url_tail and "." in url_tail:

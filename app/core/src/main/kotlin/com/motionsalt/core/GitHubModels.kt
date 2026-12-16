@@ -3,6 +3,16 @@ package com.motionsalt.core
 import org.json.JSONArray
 import org.json.JSONObject
 
+
+fun isMagnetUri(raw: String): Boolean = raw.trim().startsWith("magnet:?", ignoreCase = true)
+
+fun isTorrentUrl(raw: String): Boolean {
+    val t = raw.trim()
+    if (isMagnetUri(t)) return false
+    val pathOnly = t.substringBefore('?').substringBefore('#')
+    return pathOnly.endsWith(".torrent", ignoreCase = true)
+}
+
 enum class DownloadBackend(val id: String, val label: String) {
     Colab("colab", "Google Colab"),
     GitHubActions("github_actions", "GitHub Actions"),

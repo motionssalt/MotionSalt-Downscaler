@@ -354,25 +354,33 @@ private fun RemoteGitHubJobCard(
             DlNotifications.speed(job.downloadSpeedBps ?: 0.0)?.let { "DL $it" },
             DlNotifications.speed(job.transferSpeedBps ?: 0.0)?.let { "Xfer $it" },
             DlNotifications.eta(job.etaS)?.let { "ETA $it" },
-            "Done ${job.completedCount} · Active ${job.activeCount} · Pending ${job.pendingCount}",
+            if (job.failedCount > 0) "Done ${job.completedCount} · Active ${job.activeCount} · Pending ${job.pendingCount} · Failed ${job.failedCount}" else "Done ${job.completedCount} · Active ${job.activeCount} · Pending ${job.pendingCount}",
         )
         Text(summaryFacts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         linkedColabJob?.let { cj ->
+            val failedBeforeTransfer = cj.totalCount == 0 && cj.doneCount == 0 && job.workflowState == RemoteWorkflowState.Failed
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.small) {
                 Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        "Colab Processing: ${cj.state.uppercase()} · ${cj.stageTitle ?: cj.currentFile ?: cj.title}",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    cj.pct?.let { p ->
-                        LinearProgressIndicator(progress = { (p / 100.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    if (failedBeforeTransfer) {
+                        Text(
+                            "Colab Handoff: Not started (remote download failed before transfer)",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    } else {
+                        Text(
+                            "Colab Processing: ${cj.state.uppercase()} · ${cj.stageTitle ?: cj.currentFile ?: cj.title}",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        cj.pct?.let { p ->
+                            LinearProgressIndicator(progress = { (p / 100.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                        }
+                        Text(
+                            "Completed ${cj.doneCount}/${cj.totalCount} · Failed ${cj.failedCount}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    Text(
-                        "Completed ${cj.doneCount}/${cj.totalCount} · Failed ${cj.failedCount}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }
