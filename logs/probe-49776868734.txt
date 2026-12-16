@@ -1,0 +1,15 @@
+## runner
+4
+Mem:           15983         873       14667          41         765       15110
+Avail 1G-blocks
+  85G      145G
+  85G      145G
+## http single connection, 100 MB
+cloudflare speed.cloudflare.com: 27 B/s in 0.036360s
+ubuntu archive 1 conn: 42551838 B/s (51301092 B)
+## http 4 parallel ranges of 25 MB each (cloudflare)
+4x25MB parallel: 424.2 MB/s
+## 1 GB test file in one connection
+1GB cloudflare: 34 B/s in 0.028721s
+## outbound policy: bittorrent tracker reachability (tcp 443 only, no transfer)
+tracker http 200
