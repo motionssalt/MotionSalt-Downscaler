@@ -10,14 +10,25 @@ jobs:
       - name: Measure runner resources and download speed
         run: |
           set +e
-          { echo "## runner"; nproc; free -m | sed -n 2p; df -BG --output=avail,size / /mnt 2>/dev/null; 
-            echo "## http single connection, 100 MB"; curl -s -o /dev/null -w "cloudflare speed.cloudflare.com: %{speed_download} B/s in %{time_total}s\n" "https://speed.cloudflare.com/__down?bytes=100000000";
-            curl -s -o /dev/null -w "ubuntu archive 1 conn: %{speed_download} B/s (%{size_download} B)\n" "https://archive.ubuntu.com/ubuntu/dists/noble/Contents-amd64.gz";
-            echo "## http 4 parallel ranges of 25 MB each (cloudflare)"; s=$(date +%s.%N);
-            for i in 0 1 2 3; do curl -s -o /dev/null -H "Range: bytes=0-24999999" "https://speed.cloudflare.com/__down?bytes=25000000" & done; wait; e=$(date +%s.%N);
-            python3 -c "print('4x25MB parallel: %.1f MB/s' % (100/($e-$s)))";
-            echo "## 1 GB test file in one connection"; curl -s -o /dev/null -w "1GB cloudflare: %{speed_download} B/s in %{time_total}s\n" --max-time 120 "https://speed.cloudflare.com/__down?bytes=1000000000";
-            echo "## outbound policy: bittorrent tracker reachability (tcp 443 only, no transfer)"; curl -s -o /dev/null -w "tracker http %{http_code}\n" --max-time 10 https://tracker.opentrackr.org/ ;
+          U=https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.tar.xz
+          {
+            echo "## runner"; echo "cpus: $(nproc)"; free -m | sed -n 2p; df -BG --output=avail,size / | tail -1
+            SIZE=$(curl -sIL "$U" | grep -i '^content-length' | tail -1 | tr -dc 0-9); echo "file bytes: $SIZE ($U)"
+            for N in 1 2 4 8; do
+              CH=$(( (SIZE + N - 1) / N )); s=$(date +%s.%N)
+              for i in $(seq 0 $((N-1))); do a=$((i*CH)); b=$((a+CH-1)); [ $b -ge $SIZE ] && b=$((SIZE-1))
+                curl -s -o /dev/null -H "Range: bytes=$a-$b" "$U" & done; wait
+              e=$(date +%s.%N)
+              python3 -c "print('connections=$N: %.1f MB/s (%.1f s for %.0f MB)' % ($SIZE/1048576/($e-$s), $e-$s, $SIZE/1048576))"
+            done
+            echo "## repeat 1 and 8 once more"
+            for N in 1 8; do
+              CH=$(( (SIZE + N - 1) / N )); s=$(date +%s.%N)
+              for i in $(seq 0 $((N-1))); do a=$((i*CH)); b=$((a+CH-1)); [ $b -ge $SIZE ] && b=$((SIZE-1))
+                curl -s -o /dev/null -H "Range: bytes=$a-$b" "$U" & done; wait
+              e=$(date +%s.%N)
+              python3 -c "print('connections=$N: %.1f MB/s' % ($SIZE/1048576/($e-$s)))"
+            done
           } 2>&1 | tee probe.txt
       - name: Publish summary
         run: |
