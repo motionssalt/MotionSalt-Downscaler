@@ -216,7 +216,7 @@ def test_extract_checkpoint_and_ledger_detect_deleted_split_part():
         "assets": ["file1-1.mkv.part001", "file1-1.mkv.part002", "file1-1.mkv.manifest.json"],
         "status": "verified",
     }]
-    completed_files, completed_sources, _, _ = pipeline._extract_checkpoint(
+    completed_files, completed_sources, _, _ = P._extract_checkpoint(
         history, assets_missing_part, state_ledger=ledger
     )
     assert "file1-1" not in completed_files
