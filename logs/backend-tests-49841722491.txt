@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 29 items
+
+tests/test_actions_pipeline.py ..........................                [ 89%]
+tests/test_media_and_subtitles.py ...                                    [100%]
+
+============================== 29 passed in 6.53s ==============================
