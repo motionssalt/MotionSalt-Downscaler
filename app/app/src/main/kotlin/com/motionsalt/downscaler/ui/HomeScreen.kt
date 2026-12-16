@@ -131,9 +131,10 @@ private fun JobMonitorCard(job: Job) {
         }
 
         if (job.active) {
-            val pct = (job.pct ?: 0.0).toFloat()
+            val rawPct: Double? = job.pct
+            val pct = (rawPct ?: 0.0).toFloat()
             Text(job.stageTitle ?: job.currentFile ?: "Processing...", style = MaterialTheme.typography.bodyMedium)
-            if (job.pct == null || job.pct <= 0.0) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (rawPct == null || rawPct <= 0.0) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             else LinearProgressIndicator(
                 progress = { (pct / 100f).coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth(),
