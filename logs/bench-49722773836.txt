@@ -1,0 +1,16 @@
+round=0 connections=1 MB/s=137.0
+round=0 connections=2 MB/s=114.9
+round=0 connections=4 MB/s=98.1
+round=0 connections=8 MB/s=87.1
+round=1 connections=1 MB/s=94.0
+round=1 connections=2 MB/s=82.3
+round=1 connections=4 MB/s=70.4
+round=1 connections=8 MB/s=70.5
+round=2 connections=1 MB/s=72.6
+round=2 connections=2 MB/s=78.6
+round=2 connections=4 MB/s=72.1
+round=2 connections=8 MB/s=89.6
+median connections=1 MB/s=94.0
+median connections=2 MB/s=82.3
+median connections=4 MB/s=72.1
+median connections=8 MB/s=87.1
