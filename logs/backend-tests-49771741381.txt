@@ -1,0 +1,31 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 210 items
+
+tests/test_auth.py ...........                                           [  5%]
+tests/test_colab.py .............                                        [ 11%]
+tests/test_connection.py .............................                   [ 25%]
+tests/test_dlog.py ...........                                           [ 30%]
+tests/test_events.py .......                                             [ 33%]
+tests/test_files_q6.py ......                                            [ 36%]
+tests/test_heartbeat.py .......                                          [ 40%]
+tests/test_inputs_http.py ....                                           [ 41%]
+tests/test_keepalive.py ..............                                   [ 48%]
+tests/test_memguard.py .............                                     [ 54%]
+tests/test_misc.py ..                                                    [ 55%]
+tests/test_notebook.py ..                                                [ 56%]
+tests/test_package_q7_q8.py .....                                        [ 59%]
+tests/test_processor_q5.py .......                                       [ 62%]
+tests/test_setup.py ..                                                   [ 63%]
+tests/test_streaming_pipeline.py ...                                     [ 64%]
+tests/test_subtitles.py .............                                    [ 70%]
+tests/test_subtitles_ai.py .....                                         [ 73%]
+tests/test_torrent_real.py ..                                            [ 74%]
+tests/test_tunnel.py ............................................        [ 95%]
+tests/test_vitals.py ..........                                          [100%]
+
+======================== 210 passed in 63.35s (0:01:03) ========================
