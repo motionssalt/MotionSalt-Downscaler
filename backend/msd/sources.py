@@ -132,7 +132,7 @@ class SourceManager:
         else:
             self._finalize_batch_files(bid, batch_dir, downloaded_files, errors, source_type="links")
 
-    def _stream_files(self, bid, root_dir: Path, all_files: list[Path], new_files: list[Path], errors: list[dict], jid: str):
+    def _stream_files(self, bid, root_dir: Path, all_files: list[Path], new_files: list[Path], errors: list[dict], jid: str, source_type: str = "links"):
         """Inspect freshly downloaded files, add them to the batch, and hand each video to the running job."""
         sub_paths = [p for p in all_files if p.suffix.lower() in SUBTITLES and p.is_file()]
         vid_paths = [p for p in new_files if p.suffix.lower() in VIDEOS and p.is_file()]
@@ -155,7 +155,7 @@ class SourceManager:
                  "companion_abs_path": sub_map.get(m.get("companion")) if m.get("companion") else None}
                 for m in matched["matches"].get(r, [])
             ]
-            item = {"id": uuid4().hex[:10], "filename": p.name, "rel_path": r, "abs_path": str(p), "source_type": "links",
+            item = {"id": uuid4().hex[:10], "filename": p.name, "rel_path": r, "abs_path": str(p), "source_type": source_type,
                     "selected": True, "probe": probe, "external_subtitles": ext_subs}
             with self.lock:
                 b = self.batches.get(bid)
@@ -163,6 +163,36 @@ class SourceManager:
                     b["items"].append(item)
             self.ctx.alog.info(f"{p.name} downloaded; processing starts now while the next download continues.", scope="process")
             self.ctx.jobs.feed(jid, item)
+
+    def begin_torrent_batch(self, tid: str, save_dir: Path, total: int) -> str:
+        """Create the (initially empty) batch that receives torrent videos as each one finishes."""
+        bid = f"tor-{tid}"
+        with self.lock:
+            self.batches.setdefault(bid, {
+                "id": bid, "source_type": "torrent", "torrent_id": tid, "state": "inspecting", "items": [],
+                "unmatched_subtitles": [], "ambiguous_subtitles": [], "errors": [],
+                "progress": {"done_links": 0, "total_links": total, "pct": 0.0},
+                "created_at": time.time(), "_dir": str(save_dir),
+            })
+        return bid
+
+    def feed_torrent_video(self, tid: str, rel_path: str, jid: str) -> bool:
+        """Inspect one finished torrent video and hand it to the running job. Returns False if it was rejected."""
+        tor = self.ctx.torrents.get(tid)
+        save_dir = Path(tor["save_dir"])
+        subs = [save_dir / f["path"] for f in tor["files"]
+                if f["kind"] == "subtitle" and f["selected"] and f["pct"] >= 100.0 and (save_dir / f["path"]).is_file()]
+        errors: list[dict] = []
+        bid = self.begin_torrent_batch(tid, save_dir, 0)
+        before = len(self.batches[bid]["items"])
+        self._stream_files(bid, save_dir, subs, [save_dir / rel_path], errors, jid, source_type="torrent")
+        with self.lock:
+            b = self.batches[bid]
+            b["errors"].extend(errors)
+            b["progress"]["done_links"] += 1
+            ok = len(b["items"]) > before
+            b["state"] = "ready" if b["items"] else b["state"]
+        return ok
 
     def _finish_streaming(self, bid: str, errors: list[dict], jid: str):
         self.ctx.jobs.end_feed(jid)

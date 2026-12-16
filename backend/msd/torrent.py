@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 from uuid import uuid4
 
@@ -44,9 +45,11 @@ class TorrentManager:
         self._session = None
         self._listen_port = listen_port
         self._poll_thread = None
+        self._feeder = ThreadPoolExecutor(max_workers=1, thread_name_prefix="msd-feed")
 
     def close(self):
         self.closed.set()
+        self._feeder.shutdown(wait=False, cancel_futures=True)
         with self.lock:
             sess = self._session
             if sess is not None:
@@ -277,7 +280,7 @@ class TorrentManager:
         self.ctx.alog.info(f"Retrying metadata retrieval for {row['name']}...", scope="torrent")
         return self.get(tid)
 
-    def select_and_download(self, tid: str, video_indices: list[int]) -> dict:
+    def select_and_download(self, tid: str, video_indices: list[int], auto_process: dict | None = None) -> dict:
         with self.lock:
             row = self.torrents.get(tid)
             handle = self._handles.get(tid)
@@ -332,10 +335,50 @@ class TorrentManager:
             row["_dl_started_at"] = row["_dl_started_at"] or time.time()
             row["progress"]["total_wanted_bytes"] = total_wanted
 
+        if auto_process:
+            self._start_auto(tid, [f for f in selected_videos if f["kind"] == "video"], auto_process)
         self.ctx.alog.info(f"Selected {len(selected_videos)} video(s) ({len(wanted_indices)} total file(s)).", scope="torrent")
         self.ctx.alog.info("Downloading selected torrent files...", scope="torrent")
         self._sync_handle_progress(tid, handle)
         return self.get(tid)
+
+    # ---- pipeline: hand every finished video to a processing job while the rest keeps downloading --------------
+    def _start_auto(self, tid: str, videos: list[dict], config: dict):
+        with self.lock:
+            row = self.torrents[tid]
+            if row.get("_auto_jid"):
+                return
+            expected = len(videos)
+            if expected == 0:
+                return
+            bid = self.ctx.sources.begin_torrent_batch(tid, Path(row["save_dir"]), expected)
+            job = self.ctx.jobs.create_streaming(bid, config, expected=expected)
+            row["_auto_jid"] = job["id"]
+            row["_auto_expected"] = expected
+            row["_auto_seen"] = set()
+            row["_auto_finished"] = 0
+            row["auto_job_id"] = job["id"]
+        self.ctx.alog.info("Auto-processing is on: each video starts as soon as it has downloaded.", scope="process")
+
+    def _auto_feed(self, tid: str, rel_path: str):
+        jid = None
+        try:
+            with self.lock:
+                jid = self.torrents[tid].get("_auto_jid")
+            if jid:
+                self.ctx.sources.feed_torrent_video(tid, rel_path, jid)
+        except Exception as exc:  # noqa: BLE001 - one bad file must not stall the others
+            self.ctx.alog.error(f"Could not queue {rel_path} for processing: {exc}", scope="process", exc=exc)
+        finally:
+            with self.lock:
+                row = self.torrents.get(tid)
+                if row is not None and jid:
+                    row["_auto_finished"] += 1
+                    last = row["_auto_finished"] >= row["_auto_expected"]
+                else:
+                    last = False
+            if last:
+                self.ctx.jobs.end_feed(jid)
 
     def pause(self, tid: str) -> dict:
         with self.lock:
@@ -378,6 +421,9 @@ class TorrentManager:
                     pass
                 self._handles.pop(tid, None)
         self.ctx.alog.warning(f"Cancelled torrent: {row['name']}", scope="torrent")
+        jid = row.get("_auto_jid")
+        if jid:
+            self.ctx.jobs.cancel_feed_if_any(jid)
         return self.get(tid)
 
     def add_peer(self, tid: str, host: str, port: int):
@@ -477,6 +523,7 @@ class TorrentManager:
             current_file = None
             speed = float(st.download_rate)
             newly_done = []
+            auto_ready = []
             progress_updates = []
 
             for f in files:
@@ -495,6 +542,9 @@ class TorrentManager:
                         if idx not in row["_completed_files"]:
                             row["_completed_files"].add(idx)
                             newly_done.append(f["filename"])
+                            if f["kind"] == "video" and row.get("_auto_jid") and idx not in row["_auto_seen"]:
+                                row["_auto_seen"].add(idx)
+                                auto_ready.append(f["path"])
                     else:
                         f["status"] = "paused" if row["status"] == "paused" else "downloading"
                         if current_file is None and f["kind"] == "video":
@@ -531,6 +581,8 @@ class TorrentManager:
                 just_completed = True
                 handle.pause()  # download-only: stop seeding immediately
 
+        for rel in auto_ready:
+            self._feeder.submit(self._auto_feed, tid, rel)
         for fname in newly_done:
             self.ctx.alog.finish(f"tor:{tid}:{fname}", f"{fname} downloaded", level="SUCCESS", scope="torrent")
         for fname, pct in progress_updates[:2]:

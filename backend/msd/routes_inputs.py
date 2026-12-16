@@ -17,6 +17,8 @@ class MagnetInput(BaseModel):
 
 class TorrentSelectInput(BaseModel):
     file_indices: list[int]
+    # Same meaning as LinksInput.auto_process: process every video as soon as it has finished downloading.
+    auto_process: dict | None = None
 
 
 class BatchSelectInput(BaseModel):
@@ -67,7 +69,11 @@ def build_router(ctx, require_auth):
 
     @r.post("/torrent/{tid}/select")
     def torrent_select(tid: str, body: TorrentSelectInput):
-        return ctx.torrents.select_and_download(tid, body.file_indices)
+        cfg = None
+        if body.auto_process is not None:
+            from .routes_jobs import CreateJobInput
+            cfg = CreateJobInput(batch_id="auto", **{k: v for k, v in body.auto_process.items() if k != "batch_id"}).model_dump(exclude={"batch_id"})
+        return ctx.torrents.select_and_download(tid, body.file_indices, auto_process=cfg)
 
     @r.post("/torrent/{tid}/pause")
     def torrent_pause(tid: str):
