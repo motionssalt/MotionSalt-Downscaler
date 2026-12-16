@@ -350,6 +350,82 @@ class GitHubClient(
         return null
     }
 
+    /** Stage an immutable job manifest in private storage. An exact retry is safe. */
+    fun stageProcessingJob(pat: String, storageOwner: String, storageRepo: String, jobId: String, job: JSONObject) {
+        val store = processingRepoPath(storageOwner, storageRepo)
+        val id = processingJobId(jobId)
+        val meta = processingRequest(pat, store)
+        if (!JSONObject(meta.body).optBoolean("private")) {
+            throw GitHubApiException(null, message = "Processing storage repository must be private.")
+        }
+        val path = "$store/contents/jobs/$id.json"
+        val manifest = job.toString()
+        val encoded = Base64.getEncoder().encodeToString(manifest.toByteArray(Charsets.UTF_8))
+        val payload = JSONObject().put("message", "Stage processing job $id").put("content", encoded)
+        val request = reqBuilder(pat, path).put(payload.toString().toRequestBody(jsonType)).build()
+        val created = exec(pat, request, allowRedirectClient = true)
+        if (created.code in 200..299) return
+        if (created.code == 409 || created.code == 422) {
+            val existing = exec(pat, reqBuilder(pat, path).get().build(), allowRedirectClient = true)
+            if (existing.code == 200) {
+                val old = JSONObject(existing.body).optString("content").filterNot { it.isWhitespace() }
+                if (old == encoded) return
+                throw GitHubApiException(created.code, message = "Job identifier has already been used for different inputs.")
+            }
+        }
+        throw processingError(created.code)
+    }
+
+    /** The public workflow receives an opaque ID only, not any source or token. */
+    fun dispatchProcessingJob(pat: String, owner: String, repo: String, jobId: String): Long? {
+        val path = processingRepoPath(owner, repo)
+        val id = processingJobId(jobId)
+        val branch = JSONObject(processingRequest(pat, path).body).getString("default_branch")
+        val payload = JSONObject().put("ref", branch).put("inputs", JSONObject().put("job_id", id))
+        val dispatched = processingRequest(pat, "$path/actions/workflows/msd-process.yml/dispatches", payload)
+        return if (dispatched.body.isBlank()) null else JSONObject(dispatched.body)
+            .optLong("workflow_run_id").takeIf { it > 0 }
+    }
+
+    /** Resolve only an exact run title. Never fall back to the most recent unrelated run. */
+    fun findProcessingRun(pat: String, owner: String, repo: String, jobId: String): Long? {
+        val path = processingRepoPath(owner, repo)
+        val id = processingJobId(jobId)
+        val runs = JSONObject(processingRequest(pat, "$path/actions/workflows/msd-process.yml/runs?event=workflow_dispatch&per_page=100").body)
+            .getJSONArray("workflow_runs")
+        return (0 until runs.length()).mapNotNull { runs.optJSONObject(it) }
+            .filter { it.optString("display_title") == "msd-$id" }
+            .map { it.optLong("id") }.filter { it > 0 }.singleOrNull()
+    }
+
+    fun readProcessingRelease(pat: String, storageOwner: String, storageRepo: String, jobId: String): JSONObject? {
+        val path = processingRepoPath(storageOwner, storageRepo)
+        val id = processingJobId(jobId)
+        val reply = exec(pat, reqBuilder(pat, "$path/releases/tags/job-$id").get().build(), allowRedirectClient = true)
+        if (reply.code == 404) return null
+        if (reply.code !in 200..299) throw processingError(reply.code)
+        return JSONObject(reply.body)
+    }
+
+    private fun processingRepoPath(owner: String, repo: String) = "/repos/${validateRepoName(owner)}/${validateRepoName(repo)}"
+
+    private fun processingJobId(id: String): String {
+        if (!Regex("[A-Za-z0-9_-]{1,64}").matches(id)) throw GitHubApiException(null, message = "Invalid processing job identifier.")
+        return id
+    }
+
+    private fun processingRequest(pat: String, path: String, payload: JSONObject? = null): HttpReply {
+        val builder = reqBuilder(pat, path)
+        if (payload == null) builder.get() else builder.post(payload.toString().toRequestBody(jsonType))
+        val reply = exec(pat, builder.build(), allowRedirectClient = true)
+        if (reply.code !in 200..299) throw processingError(reply.code)
+        return reply
+    }
+
+    // Do not show GitHub response bodies for operations on private source data.
+    private fun processingError(code: Int) = GitHubApiException(code, isAuthError = code == 401,
+        isPermissionError = code == 403 || code == 404, message = "GitHub processing request failed (HTTP $code).")
+
     fun triggerDownloadWorkflow(
         pat: String,
         owner: String,
