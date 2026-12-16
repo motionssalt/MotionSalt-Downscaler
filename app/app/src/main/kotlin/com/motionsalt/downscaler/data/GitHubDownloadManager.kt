@@ -7,7 +7,6 @@ import com.motionsalt.core.GitHubClient
 import com.motionsalt.core.GitHubConnectionStatus
 import com.motionsalt.core.GitHubConnectionSummary
 import com.motionsalt.core.GitHubPollResult
-import com.motionsalt.core.JobConfigRequest
 import com.motionsalt.core.ProcessPlan
 import com.motionsalt.core.Redaction
 import com.motionsalt.core.RemoteArtifactInfo
@@ -204,7 +203,7 @@ object GitHubDownloadManager {
                         .put("remote_job_id", jobId)
                         .put("expected_files", cleanUrls.size)
                         .put("source_type", "github_actions")
-                        .put("auto_process", JobConfigRequest(batchId = "auto", plan = plan).toJson())
+                        .put("auto_process", plan.toAutoProcessJson(SessionRepository.state.value.setup?.capabilities?.nvenc ?: false))
                     val sess = runCatching { Api.call(pair, "/transfers/sessions", "POST", req) }.getOrNull()
                     if (sess != null) {
                         transferId = sess.optString("id").takeIf { it.isNotBlank() }
@@ -297,8 +296,9 @@ object GitHubDownloadManager {
         val pat = credStore.loadPat()
         scope.launch {
             withContext(Dispatchers.IO) {
-                if (pat != null && job.runId != null) {
-                    runCatching { client.cancelWorkflowRun(pat, job.owner, job.repo, job.runId) }
+                val rid = job.runId
+                if (pat != null && rid != null) {
+                    runCatching { client.cancelWorkflowRun(pat, job.owner, job.repo, rid) }
                 }
                 val pair = SessionRepository.state.value.pairing
                 val tid = job.transferId
@@ -353,7 +353,7 @@ object GitHubDownloadManager {
                     .put("expected_files", job.urls.size)
                     .put("source_type", "github_actions")
                 if (plan.autoProcess) {
-                    reqSess.put("auto_process", JobConfigRequest(batchId = "auto", plan = plan).toJson())
+                    reqSess.put("auto_process", plan.toAutoProcessJson(SessionRepository.state.value.setup?.capabilities?.nvenc ?: false))
                 }
                 val sess = Api.call(pair, "/transfers/sessions", "POST", reqSess)
                 val tid = sess.getString("id")

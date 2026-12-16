@@ -38,7 +38,7 @@ import com.motionsalt.downscaler.ui.theme.Ms
 @Composable
 fun DownloadsScreen(session: SessionState) {
     val context = LocalContext.current
-    val records by Downloads.records.collectAsState()
+    val records by Downloads.items.collectAsState()
     val live by Downloads.live.collectAsState()
     val remoteJobs by GitHubDownloadManager.remoteJobs.collectAsState()
     val ghBusy by GitHubDownloadManager.busy.collectAsState()
@@ -52,7 +52,7 @@ fun DownloadsScreen(session: SessionState) {
         if (uri != null) { Destinations.remember(context, uri); folder = uri }
     }
 
-    LaunchedEffect(Unit) { Packaging.watch(context) }
+    LaunchedEffect(Unit) { Downloads.store(context); Packaging.watch(context) }
 
     val selectionStates = remember { mutableStateMapOf<String, OutputSelectionState>() }
     val finishedJobs = session.jobs.orEmpty().filter { !it.active }
@@ -185,7 +185,7 @@ fun DownloadsScreen(session: SessionState) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(r.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                             StatusPill(
-                                text = "Colab -> Device",
+                                label = "Colab -> Device",
                                 icon = MsIcons.Download,
                                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,

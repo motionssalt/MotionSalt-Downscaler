@@ -101,8 +101,7 @@ fun PackagingStatus(partMb: Int, onPartMb: (Int) -> Unit) {
             }
             t.failedParts.forEach { Text("Failed: ${it.name} (${it.error ?: "upload error"})", color = MaterialTheme.colorScheme.error) }
             t.links.forEach { Text(it) }
-            if (t.links.isNotEmpty()) TextButton({ clipboard.setText(AnnotatedString(t.links.joinToString("
-"))) }) { Text("Copy all links") }
+            if (t.links.isNotEmpty()) TextButton({ clipboard.setText(AnnotatedString(t.links.joinToString("\n"))) }) { Text("Copy all links") }
             if (!t.active && t.state != "completed") TextButton({ Packaging.retry(context) }) { Text("Retry") }
         }
     }
