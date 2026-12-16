@@ -1,0 +1,22 @@
+api=34 status=0
+  <testsuite name="com.motionsalt.downscaler.DownloadNotificationTest" tests="10" failures="0" errors="0" skipped="0" time="86.987" timestamp="2026-12-16T12:13:24" hostname="localhost">
+    <testcase name="a_permissionDeniedStillDownloads" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="8.582" />
+    <testcase name="b_progressThenCompletion" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="9.874" />
+    <testcase name="c_pauseAndResumeFromNotificationActions" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="9.986" />
+    <testcase name="d_networkLossThenRecovery" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="12.071" />
+    <testcase name="e_serviceStoppedThenRestored" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="9.709" />
+    <testcase name="f_failureOffersRetry" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="10.596" />
+    <testcase name="g_cancelRemovesProgressAndPartialFile" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="2.275" />
+    <testcase name="h_keepsDownloadingWithAppInBackground" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="8.045" />
+    <testcase name="i_channelsAreSeparateAndQuietForProgress" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="0.056" />
+    <testcase name="j_batchGetsOneSummary" classname="com.motionsalt.downscaler.DownloadNotificationTest" time="15.793" />
+total 232
+-rw-r--r-- 1 runner runner 37104 Dec 16 12:13 msd-batch.png
+-rw-r--r-- 1 runner runner 39772 Dec 16 12:13 msd-complete.png
+-rw-r--r-- 1 runner runner 36872 Dec 16 12:13 msd-failed.png
+-rw-r--r-- 1 runner runner 35955 Dec 16 12:13 msd-offline.png
+-rw-r--r-- 1 runner runner 35500 Dec 16 12:13 msd-paused.png
+-rw-r--r-- 1 runner runner 38720 Dec 16 12:13 msd-progress.png
+BUILD SUCCESSFUL in 2m 58s
+92 actionable tasks: 92 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.7.1/userguide/configuration_cache_enabling.html
