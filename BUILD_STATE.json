@@ -2,8 +2,8 @@
   "project": "MotionSalt Downscaler",
   "repo": "motionssalt/MotionSalt-Downscaler",
   "goal": "Android video downscaler powered by GitHub Actions (public processor) and private GitHub release storage, with Google Colab completely removed.",
-  "status": "round2_in_progress",
-  "current_phase": "Complete: GitHub Actions backend & Android app live (app-v1.0.39); Colab removed",
+  "status": "complete",
+  "current_phase": "Complete: Round 2 release-based storage, splitting, guarded delete, 5h handover & signed app-v1.0.41",
   "queue": [
     {
       "id": "M1",
@@ -56,20 +56,20 @@
     {
       "id": "R2-2",
       "title": "Wire storage.py into pipeline.py/workflow (per-file upload+verify+delete, handover dispatch, sweeper, concurrency group)",
-      "status": "in_progress",
-      "notes": "Code wired: verified temp-name upload+rename, split_iter upload, disk guard, lease/heartbeat, handover dispatch+confirm, sweeper workflow, release_cleanup.py; 22 offline tests pass. Real Actions runs pending. Token: user explicitly directed use of the supplied PAT (decision recorded; recommend rotating after the round)."
+      "status": "done",
+      "notes": "Verified live in GitHub Actions: 55.36 GB workload (49873283072), split (49871153836), handover (49871273362/49872071526), sweeper (49875583944), all failure tests, 0 leaks across 18 runs. Fixed _STORE_LOCK/task reconciliation (4cf5de7), done-job ledger check (7e236df), Events ring buffer & initial state retry (857dfc6)."
     },
     {
       "id": "R2-3",
       "title": "Android app: part download/reassembly, release delete, handover timeline",
-      "status": "pending",
-      "notes": ""
+      "status": "done",
+      "notes": "Android Round 2 shipped in app-v1.0.41 (49876729717): split download/resume/reassembly, guarded release delete with confirmation, handover timeline metadata, 50 GB warning, Compact mode, Download-only mode."
     },
     {
       "id": "R2-4",
       "title": "Real Actions tests (50GB sim, handover, failure, delete), docs, signed APK release",
-      "status": "pending",
-      "notes": "Not started: needs R2-2/R2-3 first"
+      "status": "done",
+      "notes": "62/62 backend pytest (49878127437), Android JVM tests + 4 verified signed APKs published as app-v1.0.41 (49876729717), docs updated (README, CHANGELOG, ACTIONS_SETUP, ARCHITECTURE, REMAINING, limits, FINDINGS)."
     }
   ],
   "completed": [
@@ -78,7 +78,12 @@
     "M3",
     "M4",
     "M5",
-    "M6"
+    "M6",
+    "R2-0",
+    "R2-1",
+    "R2-2",
+    "R2-3",
+    "R2-4"
   ],
   "next_steps": [
     "Optional: install app-v1.0.39 on a physical Android phone and paste your PAT on first launch.",
@@ -111,15 +116,15 @@
   ],
   "deployment": {
     "urls": [
-      "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.39"
+      "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.41"
     ],
-    "release_tag": "app-v1.0.39",
-    "release_commit": "7ed9d46",
+    "release_tag": "app-v1.0.41",
+    "release_commit": "48f0c79",
     "apk_assets": [
-      "MotionSalt-Downscaler-1.0.39-universal.apk",
-      "MotionSalt-Downscaler-1.0.39-arm64-v8a.apk",
-      "MotionSalt-Downscaler-1.0.39-armeabi-v7a.apk",
-      "MotionSalt-Downscaler-1.0.39-x86_64.apk"
+      "MotionSalt-Downscaler-1.0.41-universal.apk",
+      "MotionSalt-Downscaler-1.0.41-arm64-v8a.apk",
+      "MotionSalt-Downscaler-1.0.41-armeabi-v7a.apk",
+      "MotionSalt-Downscaler-1.0.41-x86_64.apk"
     ],
     "cert_sha256": "b9039a9d63cd19bc83b6f16862b3d359412a77206b12c217a9cb646de0ee4fe8",
     "secrets_expected": [
@@ -131,7 +136,7 @@
     ]
   },
   "last_updated": "2026-12-16",
-  "last_session_note": "Completed end-to-end GitHub Actions migration, configured MSD_STORE_TOKEN, removed Google Colab completely, verified live public-to-private pipeline (0 leaks) and replay, verified backend (29/29) and Android (35/35) CI, and published signed release app-v1.0.39.",
+  "last_session_note": "Completed Round 2 end-to-end: 62/62 backend tests, 55.36 GB real Actions workload, split+reassembly, guarded delete, multi-generation handover, all failure tests (0 leaks across 18 runs), docs updated, and signed release app-v1.0.41 published.",
   "actions_migration": {
     "status": "complete",
     "blocked": null,
@@ -161,5 +166,50 @@
       "android_ci_result": "tests passed (30 :core JVM + 5 :app Robolectric/unit tests); apk passed and published app-v1.0.39 (4 ABIs verified against EXPECTED_CERT_SHA256).",
       "release_url": "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.39"
     }
+  },
+  "round2_verification": {
+    "backend_tests_ci": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49878127437",
+    "backend_tests_result": "62 passed in 7.89s",
+    "large_workload_50gb_run": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49873283072",
+    "large_workload_result": "32/32 files (~55.36 GB / 51.55 GiB real libx265 compact/ultrafast/480p) -> 77.14 MiB uploaded, constant df free=83320MiB across 20 consecutive files, returned to 86619MiB",
+    "split_upload_run": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49871153836",
+    "split_reassembly_result": "400 MiB split at 120 MiB test limit -> 5 parts + manifest; unauth 404; PAT stripped on 302; reassembled 418982740 B, exact SHA-256 match, parts removed",
+    "handover_runs": [
+      "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49871273362",
+      "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49872071526"
+    ],
+    "guarded_delete_test": "PASS (decoy decoy-keep-74234659 and unrelated 7903cfd2 survived; target ca5ca6b4 deleted and re-queried 404)",
+    "failure_tests": {
+      "cancel_mid_upload": [
+        "49873256949",
+        "49873547451",
+        "49874585704"
+      ],
+      "simultaneous_dispatch": [
+        "49873267818",
+        "49873267323"
+      ],
+      "deleted_asset_recovery": [
+        "49873274444"
+      ],
+      "corrupt_main_checkpoint": [
+        "49874984211",
+        "49875579450"
+      ],
+      "both_checkpoints_corrupt": [
+        "49869289804"
+      ],
+      "kill_during_handover": [
+        "49873650110",
+        "49874045146",
+        "49874549415"
+      ],
+      "sweeper": [
+        "49875583944"
+      ]
+    },
+    "public_log_leak_audit": "18 runs x 19 canaries = 0 leaks",
+    "android_ci_release": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49876729717",
+    "release_url": "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.41"
   }
 }

@@ -226,3 +226,8 @@ GitHub documents **14 GB SSD** on standard hosted runners; live `ubuntu-24.04` r
 ### Note on token / security
 
 Per user directive, the supplied GitHub PAT was used strictly via in-memory environment variables (`MSD_GH_TOKEN`) and never printed, committed, or written into any repo file. Rotating that chat-shared PAT after completion remains recommended.
+
+### Final CI & signed APK release
+
+- **Backend unit tests:** [49878127437](https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49878127437) (`48f0c79`) — **62 passed in 7.89s** (`test_actions_pipeline.py` 27, `test_media_and_subtitles.py` 3, `test_release_flow.py` 11, `test_storage.py` 21). *(Prior run `49875831861` hung transiently and was cancelled.)*
+- **Android CI & signed APK release:** [49876729717](https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49876729717) (`48f0c79`) — `:core:test` + `:app:testDebugUnitTest` passed (`BUILD SUCCESSFUL in 48s`); signed & verified 4 ABIs (`versionCode=41`, `versionName=1.0.41`, cert SHA-256 `b9039a9d63cd19bc83b6f16862b3d359412a77206b12c217a9cb646de0ee4fe8`) and published [`app-v1.0.41`](https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.41).

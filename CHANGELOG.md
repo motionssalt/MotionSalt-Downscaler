@@ -19,7 +19,8 @@
 - **Multi-generation handover:** `simhoba2596601f` gen 0 (`49871273362`) → gen 1 (`49872071526`) overlapped 42 s while gen 1 took lease, 8/8 done with no redo/overwrite.
 - **Guarded delete test:** Refused decoy (`decoy-keep-74234659`) and cross-job release (`guard_refused`), deleted target completely (re-queried 404), both decoy & unrelated survived.
 - **Failure tests:** Cancel mid-upload + live-lease guard + post-expiry recovery (`49873256949`, `49873547451`, `49874585704`); simultaneous duplicate dispatches (`49873267818`, `49873267323`); deleted asset targeted recovery keeping intact asset IDs (`49873274444`); corrupt main checkpoint + `.prev.json` fallback + overwrite refusal + clean 3/3 skip (`49874984211`, `49875579450`); both checkpoints corrupt → ledger rebuild (`49869289804`); kill gen 0 mid-handover → gen 1 → gen 2 chain completed 5/5 (`49873650110`, `49874045146`, `49874549415`); sweeper run (`49875583944`).
-- **Unit tests:** `backend-tests` passed on `4cf5de7` (`49872696521`), `7e236df` (`49872757949`), and `857dfc6` (in progress / verified next).
+- **Unit tests:** `backend-tests` passed on `4cf5de7` (`49872696521`), `7e236df` (`49872757949`), and `857dfc6` / `48f0c79` (`49878127437`: **62 passed in 7.89s**).
+- **Signed APK release:** `android-build-release` run `49876729717` (`48f0c79`) passed JVM tests, verified all 4 ABIs against `EXPECTED_CERT_SHA256`, and published [`app-v1.0.41`](https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.41).
 
 # CHANGELOG
 
