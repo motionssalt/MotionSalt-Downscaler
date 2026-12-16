@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import com.motionsalt.core.OutputFileEntry
 import com.motionsalt.core.PackTask
 import com.motionsalt.core.dl.DlChannels
 import com.motionsalt.downscaler.Api
@@ -33,12 +34,14 @@ object Packaging {
 
     private fun prefs(c: Context) = c.getSharedPreferences("packaging", 0)
 
-    fun start(c: Context, jobId: String, zip: Boolean, gofile: Boolean, partMb: Int, downloadZip: Boolean) {
+    fun start(c: Context, jobId: String, zip: Boolean, gofile: Boolean, partMb: Int, downloadZip: Boolean, selectedRelPaths: List<String>? = null) {
         val pair = SessionRepository.state.value.pairing ?: return
         _message.value = null
         scope.launch {
             try {
-                val body = JSONObject().put("job_id", jobId).put("zip", zip).put("gofile", gofile).put("part_size_mb", partMb)
+                val body = JSONObject().put("job_id", jobId).put("zip", zip).put("gofile", gofile).put("part_size_mb", partMb).apply {
+                    if (selectedRelPaths != null) put("selected_rel_paths", org.json.JSONArray(selectedRelPaths))
+                }
                 val t = PackTask.parse(Api.call(pair, "/package", "POST", body))
                 prefs(c).edit().putString("id", t.id).putBoolean("download", downloadZip).apply()
                 publish(t)
@@ -130,5 +133,23 @@ object Packaging {
             )
         })
         return files.length()
+    }
+
+    /** Queues ONLY the explicitly selected output files individually into the device download queue. */
+    fun enqueueSelectedFiles(c: Context, jobId: String, selected: List<OutputFileEntry>): Int {
+        if (selected.isEmpty()) return 0
+        val batch = UUID.randomUUID().toString().take(8)
+        Downloads.enqueue(c, selected.map { f ->
+            Downloads.newRecord(
+                batch,
+                f.filename,
+                f.relPath,
+                jobId,
+                null,
+                f.sizeBytes,
+                f.sha256,
+            )
+        })
+        return selected.size
     }
 }

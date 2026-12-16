@@ -14,15 +14,38 @@ import com.motionsalt.core.Job
 import com.motionsalt.core.dl.DlNotifications
 import com.motionsalt.downscaler.dl.Packaging
 
-/** Packaging choices for one finished job. Uploading happens only after an explicit confirmation. */
+/** Packaging choices for one finished job. Supports full or selected-files ZIP plus explicit confirmation temp upload. */
 @Composable
-fun PackageButtons(job: Job, partMb: Int) {
+fun PackageButtons(
+    job: Job,
+    partMb: Int,
+    selectedRelPaths: List<String>? = null,
+    totalFileCount: Int = 0,
+) {
     val context = LocalContext.current
     var confirmLink by remember { mutableStateOf(false) }
     var zipFirst by remember { mutableStateOf(false) }
+    val isSubset = selectedRelPaths != null && selectedRelPaths.isNotEmpty() && selectedRelPaths.size < totalFileCount
+    val zipPaths = if (isSubset) selectedRelPaths else null
+
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton({ Packaging.start(context, job.id, zip = true, gofile = false, partMb = partMb, downloadZip = true) }) { Text("Download as ZIP") }
-        OutlinedButton({ confirmLink = true }) { Text("Create temp link") }
+        OutlinedButton(
+            onClick = {
+                Packaging.start(
+                    c = context,
+                    jobId = job.id,
+                    zip = true,
+                    gofile = false,
+                    partMb = partMb,
+                    downloadZip = true,
+                    selectedRelPaths = zipPaths,
+                )
+            },
+            enabled = selectedRelPaths == null || selectedRelPaths.isNotEmpty(),
+        ) {
+            Text(if (isSubset) "Download Selected as ZIP (${selectedRelPaths!!.size})" else "Download as ZIP")
+        }
+        OutlinedButton(onClick = { confirmLink = true }) { Text("Create temp link") }
     }
     if (confirmLink) AlertDialog(
         onDismissRequest = { confirmLink = false },
@@ -34,7 +57,10 @@ fun PackageButtons(job: Job, partMb: Int) {
             }
         },
         confirmButton = {
-            TextButton({ confirmLink = false; Packaging.start(context, job.id, zipFirst, true, partMb, downloadZip = false) }) { Text("Upload") }
+            TextButton({
+                confirmLink = false
+                Packaging.start(context, job.id, zipFirst, true, partMb, downloadZip = false, selectedRelPaths = zipPaths)
+            }) { Text("Upload") }
         },
         dismissButton = { TextButton({ confirmLink = false }) { Text("Cancel") } },
     )
@@ -75,7 +101,8 @@ fun PackagingStatus(partMb: Int, onPartMb: (Int) -> Unit) {
             }
             t.failedParts.forEach { Text("Failed: ${it.name} (${it.error ?: "upload error"})", color = MaterialTheme.colorScheme.error) }
             t.links.forEach { Text(it) }
-            if (t.links.isNotEmpty()) TextButton({ clipboard.setText(AnnotatedString(t.links.joinToString("\n"))) }) { Text("Copy all links") }
+            if (t.links.isNotEmpty()) TextButton({ clipboard.setText(AnnotatedString(t.links.joinToString("
+"))) }) { Text("Copy all links") }
             if (!t.active && t.state != "completed") TextButton({ Packaging.retry(context) }) { Text("Retry") }
         }
     }

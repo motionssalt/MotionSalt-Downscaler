@@ -5,6 +5,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.motionsalt.core.Job
@@ -17,6 +19,7 @@ import com.motionsalt.core.formatBytes
 import com.motionsalt.core.formatDuration
 import com.motionsalt.downscaler.colab.ColabHostManager
 import com.motionsalt.downscaler.colab.ColabHostState
+import com.motionsalt.downscaler.data.GitHubDownloadManager
 import com.motionsalt.downscaler.data.Phase
 import com.motionsalt.downscaler.data.SessionRepository
 import com.motionsalt.downscaler.data.SessionState
@@ -32,12 +35,14 @@ fun HomeScreen(
     onOpenSetup: () -> Unit,
     onOpenNewJob: () -> Unit,
     onOpenLogs: () -> Unit,
+    onOpenDownloads: () -> Unit = {},
 ) {
     val health = session.health
     val setup = session.setup
     val connected = session.phase == Phase.Connected && session.reachable
     val runtimeView = RuntimeReadiness.evaluate(connected, setup)
     val jobs = session.jobs.orEmpty()
+    val remoteJobs by GitHubDownloadManager.remoteJobs.collectAsState()
 
     Column(
         modifier = Modifier
@@ -105,6 +110,21 @@ fun HomeScreen(
             }
         }
 
+        val activeRemote = remoteJobs.firstOrNull { it.active } ?: remoteJobs.firstOrNull()
+        if (activeRemote != null) {
+            TonalCard {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("GitHub Remote Job · ${activeRemote.workflowState.label}", style = MaterialTheme.typography.titleSmall)
+                    Text("${activeRemote.overallPct.toInt()}%", style = MaterialTheme.typography.labelLarge)
+                }
+                Text(activeRemote.currentOperation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LinearProgressIndicator(
+                    progress = { (activeRemote.overallPct / 100.0).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(onClick = onOpenDownloads) { Text("Open Unified Downloads") }
+            }
+        }
         if (jobs.isNotEmpty()) {
             Text("Processing Jobs", style = MaterialTheme.typography.titleMedium)
             jobs.forEach { job ->

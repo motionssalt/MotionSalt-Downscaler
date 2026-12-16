@@ -69,6 +69,24 @@ class AppPrefs(ctx: Context) {
         get() = sp.getInt("download_connections", 4).coerceIn(1, 16)
         set(v) { sp.edit().putInt("download_connections", v.coerceIn(1, 16)).apply() }
 
+    var downloadBackend: com.motionsalt.core.DownloadBackend
+        get() = com.motionsalt.core.DownloadBackend.fromId(sp.getString("download_backend", "colab"))
+        set(v) { sp.edit().putString("download_backend", v.id).apply() }
+
+    var githubRepoName: String
+        get() = sp.getString("gh_repo_name", com.motionsalt.core.GitHubConnectionSummary.DEFAULT_REPO_NAME)
+            ?.ifBlank { com.motionsalt.core.GitHubConnectionSummary.DEFAULT_REPO_NAME }
+            ?: com.motionsalt.core.GitHubConnectionSummary.DEFAULT_REPO_NAME
+        set(v) { sp.edit().putString("gh_repo_name", v.trim()).apply() }
+
+    var githubConnectionJson: String?
+        get() = sp.getString("gh_connection_json", null)
+        set(v) { sp.edit().putString("gh_connection_json", v).apply() }
+
+    var remoteJobsJson: String?
+        get() = sp.getString("gh_remote_jobs_json", null)
+        set(v) { sp.edit().putString("gh_remote_jobs_json", v).apply() }
+
     fun selectedJob(session: String): String? = sp.getString("job:$session", null)
     fun selectJob(session: String, id: String?) { sp.edit().putString("job:$session", id).apply() }
 }

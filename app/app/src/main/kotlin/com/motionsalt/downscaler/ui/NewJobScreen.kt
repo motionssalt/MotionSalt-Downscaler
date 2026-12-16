@@ -28,10 +28,14 @@ import com.motionsalt.core.BatchItem
 import com.motionsalt.core.JobConfigRequest
 import com.motionsalt.core.InputBatch
 import com.motionsalt.core.NotificationModel
+import com.motionsalt.core.DownloadBackend
 import com.motionsalt.core.ProcessPlan
+import com.motionsalt.core.resolveBackendAvailability
 import com.motionsalt.core.TorrentItem
 import com.motionsalt.core.formatBytes
 import com.motionsalt.core.formatDuration
+import com.motionsalt.downscaler.data.GitHubDownloadManager
+import com.motionsalt.downscaler.data.Phase
 import com.motionsalt.downscaler.data.SessionRepository
 import com.motionsalt.downscaler.data.SessionState
 import com.motionsalt.downscaler.ui.components.MsIcons
@@ -46,6 +50,7 @@ fun NewJobScreen(
     session: SessionState,
     onOpenLogs: () -> Unit,
     onJobStarted: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var mode by remember { mutableStateOf(InputSourceMode.Links) }
@@ -86,6 +91,12 @@ fun NewJobScreen(
         ?: session.batches.firstOrNull()
 
     val plan = rememberPlanState()
+    val ghConn by GitHubDownloadManager.connection.collectAsState()
+    val selectedBackend by GitHubDownloadManager.selectedBackend.collectAsState()
+    val ghBusy by GitHubDownloadManager.busy.collectAsState()
+    val ghError by GitHubDownloadManager.error.collectAsState()
+    val backendAvail = resolveBackendAvailability(selectedBackend, ghConn.isConnected)
+    val colabConnected = session.phase == Phase.Connected
 
     Column(
         modifier = Modifier
@@ -108,9 +119,58 @@ fun NewJobScreen(
         PlanEditor(plan, session, "1. Output settings (applied to every file)")
         PipelineOptions(plan)
 
+        ghError?.let { err ->
+            TonalCard(containerColor = MaterialTheme.colorScheme.errorContainer) {
+                Text("GitHub Download Error", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                TextButton(onClick = { GitHubDownloadManager.clearError() }) { Text("Dismiss") }
+            }
+        }
+        // Download Backend Selector
+        TonalCard {
+            Text("2. Download backend", style = MaterialTheme.typography.titleMedium)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = selectedBackend == DownloadBackend.Colab,
+                    onClick = { GitHubDownloadManager.selectBackend(DownloadBackend.Colab) },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                    enabled = colabConnected,
+                    label = { Text("Google Colab") },
+                )
+                SegmentedButton(
+                    selected = selectedBackend == DownloadBackend.GitHubActions,
+                    onClick = { GitHubDownloadManager.selectBackend(DownloadBackend.GitHubActions) },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                    enabled = ghConn.isConnected,
+                    label = { Text("GitHub Actions") },
+                )
+            }
+            Text(
+                when {
+                    selectedBackend == DownloadBackend.GitHubActions && ghConn.isConnected ->
+                        "Downloading on GitHub (${ghConn.repoFullName}). ${if (colabConnected) "Completed files stream straight to Colab and start processing immediately." else "Colab is offline: files up to 450 MB stage as 1-day artifacts for later Colab handoff."}"
+                    backendAvail.requiresExplicitSwitch -> backendAvail.message ?: "GitHub is disconnected."
+                    else -> "Downloading and processing directly on Google Colab. ${if (!ghConn.isConnected) "Connect a GitHub PAT in Settings to unlock GitHub Actions downloads." else ""}"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (backendAvail.requiresExplicitSwitch) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (backendAvail.requiresExplicitSwitch || !ghConn.isConnected) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (backendAvail.requiresExplicitSwitch && colabConnected) {
+                        Button(onClick = { GitHubDownloadManager.selectBackend(DownloadBackend.Colab) }) {
+                            Text("Continue with Google Colab")
+                        }
+                    }
+                    OutlinedButton(onClick = onOpenSettings) {
+                        Text(if (ghConn.isConnected) "GitHub Settings" else "Configure GitHub")
+                    }
+                }
+            }
+        }
         // Source mode selector
         TonalCard {
-            Text("2. Add sources", style = MaterialTheme.typography.titleMedium)
+            Text("3. Add sources", style = MaterialTheme.typography.titleMedium)
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
                     selected = mode == InputSourceMode.Links,
@@ -149,22 +209,43 @@ fun NewJobScreen(
                         valueRange = 1f..16f,
                         steps = 14,
                     )
+                    val useGitHub = selectedBackend == DownloadBackend.GitHubActions
                     Button(
                         onClick = {
                             val urls = linksText.lines().map { it.trim() }.filter { it.isNotEmpty() }
                             SessionRepository.prefs.downloadConnections = connections
-                            SessionRepository.submitLinks(urls, connections, plan.snapshot().takeIf { it.autoProcess })
+                            if (useGitHub) {
+                                GitHubDownloadManager.submitRemoteJob(
+                                    urls = urls,
+                                    plan = plan.snapshot(),
+                                    connections = connections,
+                                    onDispatched = onJobStarted,
+                                )
+                            } else {
+                                SessionRepository.submitLinks(urls, connections, plan.snapshot().takeIf { it.autoProcess })
+                            }
                         },
-                        enabled = !session.inputBusy && linksText.isNotBlank(),
+                        enabled = !session.inputBusy && !ghBusy && linksText.isNotBlank() &&
+                            (if (useGitHub) ghConn.isConnected else colabConnected),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(MsIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (plan.autoProcess) "Download & Process Links" else "Download & Inspect Links")
+                        Text(
+                            when {
+                                useGitHub && colabConnected && plan.autoProcess -> "Download via GitHub & Auto-Process"
+                                useGitHub -> "Download Remotely via GitHub Actions"
+                                plan.autoProcess -> "Download & Process Links"
+                                else -> "Download & Inspect Links"
+                            },
+                        )
                     }
                 }
 
                 InputSourceMode.TorrentFile -> {
+                    if (selectedBackend == DownloadBackend.GitHubActions) {
+                        Text("Peer-to-peer / torrent downloads are disallowed on GitHub-hosted runners. Switch backend to Google Colab for .torrent files.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
                     Text(
                         "Pick a .torrent file to inspect its file list first. Only videos & matched subtitles you select will download.",
                         style = MaterialTheme.typography.bodySmall,
@@ -183,7 +264,7 @@ fun NewJobScreen(
                                 torrentFilePicker.launch(arrayOf("application/x-bittorrent", "*/*"))
                             }
                         },
-                        enabled = !session.inputBusy,
+                        enabled = !session.inputBusy && selectedBackend != DownloadBackend.GitHubActions && colabConnected,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(MsIcons.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -193,6 +274,9 @@ fun NewJobScreen(
                 }
 
                 InputSourceMode.Magnet -> {
+                    if (selectedBackend == DownloadBackend.GitHubActions) {
+                        Text("Peer-to-peer / magnet downloads are disallowed on GitHub-hosted runners. Switch backend to Google Colab for magnet links.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
                     OutlinedTextField(
                         value = magnetText,
                         onValueChange = { magnetText = it },
@@ -215,7 +299,7 @@ fun NewJobScreen(
                                 SessionRepository.submitMagnet(magnetText.trim(), tmo)
                             }
                         },
-                        enabled = !session.inputBusy && magnetText.trim().startsWith("magnet:?", ignoreCase = true),
+                        enabled = !session.inputBusy && selectedBackend != DownloadBackend.GitHubActions && colabConnected && magnetText.trim().startsWith("magnet:?", ignoreCase = true),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(MsIcons.Link, contentDescription = null, modifier = Modifier.size(18.dp))

@@ -12,6 +12,7 @@ import com.motionsalt.core.AppInfo
 import com.motionsalt.downscaler.colab.ColabHostManager
 import com.motionsalt.downscaler.colab.ColabHostState
 import com.motionsalt.downscaler.data.ConnectIssue
+import com.motionsalt.downscaler.data.GitHubDownloadManager
 import com.motionsalt.downscaler.data.Phase
 import com.motionsalt.downscaler.data.SessionRepository
 import com.motionsalt.downscaler.data.SessionState
@@ -22,9 +23,14 @@ import com.motionsalt.downscaler.ui.components.TonalCard
 fun ConnectScreen(
     session: SessionState,
     colab: ColabHostState,
+    onOpenSettings: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
+    onOpenRemoteJob: () -> Unit = {},
 ) {
     var codeInput by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
+    val ghConn by GitHubDownloadManager.connection.collectAsState()
+    val remoteJobs by GitHubDownloadManager.remoteJobs.collectAsState()
 
     Column(
         modifier = Modifier
@@ -41,7 +47,6 @@ fun ConnectScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-
         TonalCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
             Text("Embedded Colab Browser", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
             Text(
@@ -64,7 +69,6 @@ fun ConnectScreen(
                 }
             }
         }
-
         TonalCard {
             Text("Manual Connection Code", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
@@ -106,6 +110,24 @@ fun ConnectScreen(
             if (SessionRepository.hasSaved) {
                 TextButton(onClick = { SessionRepository.tryReconnect() }) {
                     Text("Reconnect to last saved session")
+                }
+            }
+        }
+        TonalCard {
+            Text("GitHub Remote Downloads & Settings", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (ghConn.isConnected) "Connected to GitHub as @${ghConn.username} (${ghConn.repoFullName}). You can queue downloads or monitor progress before connecting Colab."
+                else "Configure an optional GitHub PAT in Settings to download remotely via GitHub Actions.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOpenSettings) { Text("GitHub & Settings") }
+                if (ghConn.isConnected) {
+                    Button(onClick = onOpenRemoteJob) { Text("Remote Download") }
+                }
+                if (remoteJobs.isNotEmpty() || ghConn.isConnected) {
+                    OutlinedButton(onClick = onOpenDownloads) { Text("Downloads") }
                 }
             }
         }

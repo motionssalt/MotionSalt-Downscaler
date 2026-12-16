@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.motionsalt.downscaler.colab.ColabHostManager
 import com.motionsalt.downscaler.colab.ColabHostState
+import com.motionsalt.downscaler.data.GitHubDownloadManager
 import com.motionsalt.downscaler.data.Phase
 import com.motionsalt.downscaler.data.SessionRepository
 import com.motionsalt.downscaler.data.SessionState
@@ -47,18 +48,33 @@ fun AppRoot(
                 ColabHostBrowserOverlay(colab)
             }
         }
-
         if (!colab.isBrowserVisible) Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Box(modifier = Modifier.fillMaxSize()) {
-        if (session.phase != Phase.Connected && tab == Tab.Downloads) {
-            // Downloads stay controllable while disconnected: paused and waiting files must never be hidden.
+        if (session.phase != Phase.Connected && (tab == Tab.Downloads || tab == Tab.Settings || tab == Tab.NewJob)) {
+            // Downloads, GitHub Settings, and GitHub Remote Downloads remain accessible even while Colab is disconnected.
             Surface(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Column {
                     TextButton(onClick = { tab = Tab.Home }) { Text("Back to connect") }
-                    DownloadsScreen(session)
+                    when (tab) {
+                        Tab.Downloads -> DownloadsScreen(session)
+                        Tab.Settings -> SettingsScreen(themeChoice, onThemeChange, navStyle, onNavStyleChange)
+                        Tab.NewJob -> NewJobScreen(
+                            session = session,
+                            onOpenLogs = { tab = Tab.Downloads },
+                            onJobStarted = { tab = Tab.Downloads },
+                            onOpenSettings = { tab = Tab.Settings },
+                        )
+                        else -> Unit
+                    }
                 }
             }
         } else if (session.phase != Phase.Connected) {
-            ConnectScreen(session, colab)
+            ConnectScreen(
+                session = session,
+                colab = colab,
+                onOpenSettings = { tab = Tab.Settings },
+                onOpenDownloads = { tab = Tab.Downloads },
+                onOpenRemoteJob = { tab = Tab.NewJob },
+            )
         } else if (showSetup) {
             Surface(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 SetupScreen(session = session, onBack = { showSetup = false })
@@ -89,8 +105,14 @@ fun AppRoot(
                             onOpenSetup = { showSetup = true },
                             onOpenNewJob = { tab = Tab.NewJob },
                             onOpenLogs = { tab = Tab.Logs },
+                            onOpenDownloads = { tab = Tab.Downloads },
                         )
-                        Tab.NewJob -> NewJobScreen(session = session, onOpenLogs = { tab = Tab.Logs }, onJobStarted = { tab = Tab.Home })
+                        Tab.NewJob -> NewJobScreen(
+                            session = session,
+                            onOpenLogs = { tab = Tab.Logs },
+                            onJobStarted = { tab = if (GitHubDownloadManager.selectedBackend.value.id == "github_actions") Tab.Downloads else Tab.Home },
+                            onOpenSettings = { tab = Tab.Settings },
+                        )
                         Tab.Downloads -> DownloadsScreen(session)
                         Tab.Logs -> LogsScreen(session = session)
                         Tab.Settings -> SettingsScreen(themeChoice, onThemeChange, navStyle, onNavStyleChange)
@@ -99,13 +121,11 @@ fun AppRoot(
                 }
             }
         }
-
         } }
 
         if (colab.showAccountsSheet) {
             ColabAccountsSheet(colab)
         }
-
         if (session.stopConfirmVisible) {
             AlertDialog(
                 onDismissRequest = { SessionRepository.dismissStopConfirmation() },
@@ -122,13 +142,15 @@ fun AppRoot(
     }
 }
 
-
 /** Always-visible activity strip: real operation text plus a moving bar, so nothing ever looks frozen. */
 @Composable
 private fun BusyBanner(session: SessionState) {
+    val remoteJobs by GitHubDownloadManager.remoteJobs.collectAsState()
+    val activeRemote = remoteJobs.firstOrNull { it.active }
     val label = when {
         session.setup?.state == "running" -> "Checking the Colab environment"
         session.jobs.orEmpty().any { it.active } -> session.jobs.orEmpty().firstOrNull { it.active }?.let { it.stageTitle ?: it.currentFile ?: "Processing" } ?: "Processing"
+        activeRemote != null -> "${activeRemote.workflowState.label}: ${activeRemote.currentOperation}"
         session.batches.any { it.active } -> "Fetching and inspecting your links"
         session.torrents.isNotEmpty() && session.torrents.any { it.active } -> "Working on a transfer"
         else -> null

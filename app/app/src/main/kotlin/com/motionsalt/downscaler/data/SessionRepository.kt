@@ -12,6 +12,7 @@ import com.motionsalt.core.DownloadSnapshot
 import com.motionsalt.core.InputBatch
 import com.motionsalt.core.TorrentItem
 import com.motionsalt.core.Health
+import com.motionsalt.core.OutputFileEntry
 import com.motionsalt.core.Job
 import com.motionsalt.core.JobConfigRequest
 import com.motionsalt.core.LinkState
@@ -95,6 +96,7 @@ data class SessionState(
     val stopConfirmVisible: Boolean = false,
     val stopInProgress: Boolean = false,
     val packaging: com.motionsalt.core.PackTask? = null,
+    val outputFilesByJob: Map<String, List<OutputFileEntry>> = emptyMap(),
 ) {
     val activeJob: Job? get() = jobs?.firstOrNull { it.active }
 
@@ -143,6 +145,7 @@ object SessionRepository {
         stateStore = SessionStateStore(File(application.filesDir, "session_state.json"))
         val ledger = NotifyLedger(prefs.notifyLedger) { serialized -> prefs.notifyLedger = serialized }
         alertPlanner = AlertPlanner(ledger)
+        GitHubDownloadManager.init(application, prefs)
     }
 
     fun restoreOnStartup() {
@@ -306,6 +309,11 @@ object SessionRepository {
                 val dlRaw = runCatching { Api.call(currentPair, "/inputs/downloads") }.getOrNull()
                 val dlSnap = dlRaw?.let { DownloadSnapshot.parse(it) }
 
+                val xferRaw = runCatching { Api.call(currentPair, "/transfers") }.getOrNull()
+                val xferList = xferRaw?.optJSONArray("transfers")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                } ?: emptyList()
+                if (xferList.isNotEmpty()) GitHubDownloadManager.syncFromColabTransfers(xferList)
                 val jobsRaw = runCatching { Api.call(currentPair, "/jobs") }.getOrNull()
                 val jobs = jobsRaw?.optJSONArray("jobs")?.let { arr ->
                     (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> Job.parse(o) } }
@@ -716,6 +724,21 @@ object SessionRepository {
                 onStarted?.invoke()
             } catch (e: Exception) {
                 _state.update { it.copy(inputBusy = false, inputError = e.message ?: "Failed to start processing job") }
+            }
+        }
+    }
+
+    fun loadOutputFiles(jid: String, onError: ((String) -> Unit)? = null) {
+        val pair = _state.value.pairing ?: return
+        scope.launch {
+            try {
+                val arr = Api.call(pair, "/files/$jid").optJSONArray("files") ?: JSONArray()
+                val parsed = (0 until arr.length()).mapNotNull { i ->
+                    arr.optJSONObject(i)?.let { OutputFileEntry.parse(it) }
+                }
+                _state.update { s -> s.copy(outputFilesByJob = s.outputFilesByJob + (jid to parsed)) }
+            } catch (e: Exception) {
+                onError?.invoke(e.message ?: "Could not load output files")
             }
         }
     }
