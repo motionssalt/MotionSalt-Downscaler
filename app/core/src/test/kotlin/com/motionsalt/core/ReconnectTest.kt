@@ -1,6 +1,7 @@
 package com.motionsalt.core
 
 import java.io.File
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -10,14 +11,13 @@ class ReconnectTest {
     fun verdictVectorsMatch() {
         val repo = System.getProperty("repo")
         val f = File(repo, "backend/tests/vectors/verdicts.json")
-        val root = JSONObject(f.readText())
-        val arr = root.getJSONArray("cases")
+        val arr = JSONArray(f.readText())
         for (i in 0 until arr.length()) {
             val c = arr.getJSONObject(i)
             val diag = if (c.isNull("diag")) null else c.getJSONObject("diag")
             val silentS = c.optLong("silent_s", 0L)
-            val expected = c.getString("expected")
-            val actual = classify(diag, silentS).name.lowercase()
+            val expected = c.getString("verdict")
+            val actual = classify(diag, silentS).name
             assertEquals("Vector ${c.getString("name")}", expected, actual)
         }
     }
