@@ -59,6 +59,6 @@ class RangeSelectionTest {
 
     @Test fun pressingTheAnchorItselfActsAsToggleStart() {
         val s = RangeSelection(ids, set(4), anchor = 4, pressed = 4)
-        assertEquals(emptySet(), s.result())
+        assertEquals(emptySet<String>(), s.result())
     }
 }
