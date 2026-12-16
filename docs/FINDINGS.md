@@ -36,3 +36,8 @@ GitHub push protection rejected my first backend commit: backend/tests/test_dlog
 - Added real FFmpeg + Faster-Whisper test suites (`test_processor_q5.py`, `test_subtitles_ai.py`) using programmatic HDMV PGS `.sup` bitmap subtitles and real EN/JA speech `.ogg` fixtures. Full suite passed **195/195** locally (`libtorrent 2.1.3.0`, `faster-whisper 1.2.1`, `ffmpeg 4.4.2`).
 - Fixed Android `DownloadActivityModelsTest.kt` (`Health` args), CI run `49715269656` passed (tests + APK build).
 - Generated `reports/TORRENT_IMPLEMENTATION_TESTS.md` and `reports/SUBTITLE_GENERATION_TESTS.md` honestly documenting executed vs blocked items.
+
+## 2026-12-16T04:26:36Z  Q6 start: notification gap analysis + backend range file server
+- Existing: foreground progress notification (setup/job/server-side download), alerts for setup done / job done / job failed / session lost. MISSING: phone-side download (Q6) so no download progress or download-complete/failed notifications, and no range-capable file route (ROUTE_MODULES listed routes_files but it did not exist).
+- Added backend/msd/routes_files.py: GET/HEAD /api/v1/files/{job}/{path} with single-range 206, suffix/open ranges, 416, If-Range+ETag, traversal-safe; GET /api/v1/files/{job} lists size+etag+sha256. Tests: backend/tests/test_files_q6.py (6 pass locally).
+- Plan: core/Downloader (segmented, resumable, JVM-tested vs local HTTP server) -> DownloadNotificationModel -> Android DownloadService (progress + completed/failed notifications) -> UI.
