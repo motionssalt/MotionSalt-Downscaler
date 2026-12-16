@@ -122,15 +122,26 @@
       "actions/pipeline.py",
       "msd-process.yml",
       "local tests",
-      "job schema validation, private repo check before job read, subprocess credential isolation, sanitized errors, optional ZIP, final status, per-run temp cleanup, deployment preflight"
+      "job schema validation, private repo check before job read, subprocess credential isolation, sanitized errors, optional ZIP, final status, per-run temp cleanup, deployment preflight",
+      "HTTP/encode progress and timing in private events",
+      "synthetic real GitHub private release upload and authenticated retrieval from sandbox",
+      "Actions deployment preflight verified fail-closed",
+      "Android private processing protocol pushed to separate branch",
+      "deployment/setup and limits documented"
     ],
     "blocked": "Public repository has no MSD_STORE_TOKEN and no registered self-hosted runner. Production needs a fresh storage-only credential and an isolated runner restricted to the processing workflow.",
     "todo": [
-      "production Actions run and private release end-to-end",
-      "Android processing client and UI cutover",
-      "feature parity (torrent selection, live metrics, cancel/retry/resume/checkpoints and upload recovery)",
-      "remove Colab after parity",
-      "docs and signed migration APK"
-    ]
+      "production Actions end-to-end deployment run",
+      "wire Android processing client into first-launch, jobs and output/history screens",
+      "complete and verify torrent selection, generated subtitles, cancel/retry/resume/checkpoints and upload recovery",
+      "remove Colab only after parity",
+      "publish signed migration APK after cutover"
+    ],
+    "verification": {
+      "production_preflight": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49825571080",
+      "android_branch": "migration/actions-android-client",
+      "android_ci": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49825860436",
+      "private_release": "Synthetic real GitHub API smoke passed from sandbox; not an Actions-hosted processing run."
+    }
   }
 }

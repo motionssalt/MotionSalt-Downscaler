@@ -2,6 +2,11 @@
 
 Status words: VERIFIED = executed in CI or locally with a result recorded here. IMPLEMENTED = code present, not executed end to end. NOT RUN = no test exists or it could not run. Nothing here was marked fixed on the strength of a code change alone.
 
+## 2026-12-16 — Actions-only processor migration (partial, not an app release)
+
+- Processor now validates private manifests, sanitizes errors, isolates credentials from media subprocesses, reports HTTP/encode progress, handles MP4 text subtitles, supports ZIP output, and skips reprocessing terminal successful jobs.
+- Production dispatch now requires private storage access and a restricted processing runner; Colab is unchanged in the released app. See [setup and limits](docs/ACTIONS_SETUP.md).
+
 ## 2026-12-16 — Optional GitHub Actions Download Backend, Individual/ZIP File Downloads & Real-Time Progress Broadcasting
 
 ### Fix: Honor GitHub Actions for selected torrent files

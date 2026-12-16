@@ -46,13 +46,16 @@ def validate_job(job):
         raise ValueError("invalid packaging mode")
     return job
 
-def encode_cmd(src, dst, mode, height, src_height):
+def encode_cmd(src, dst, mode, height, src_height, video_index=0, subtitles=()):
     crf, preset = MODES[mode]
     cmd = ["ffmpeg", "-nostdin", "-y", "-v", "error", *MEDIA_INPUT, "-i", str(src), "-map", "0", "-c", "copy",
-           "-c:v:0", "libx265", "-preset:v:0", preset]
-    cmd += ["-x265-params", "lossless=1"] if crf is None else ["-crf", crf]
+           f"-c:v:{video_index}", "libx265", f"-preset:v:{video_index}", preset]
+    cmd += [f"-x265-params:v:{video_index}", "lossless=1"] if crf is None else [f"-crf:v:{video_index}", crf]
     if height and height < src_height:  # never upscale
-        cmd += ["-vf", f"scale=-2:{height}"]
+        cmd += [f"-filter:v:{video_index}", f"scale=-2:{height}"]
+    for index, codec in enumerate(subtitles):
+        if codec == "mov_text":  # MP4 text subtitles cannot be copied into Matroska.
+            cmd += [f"-c:s:{index}", "srt"]
     return cmd + [str(dst)]
 
 class Events:
@@ -67,21 +70,30 @@ class Events:
             except Exception:
                 print("event publish failed")
 
-def download(url, dest):
+def download(url, dest, progress=None):
     url, _ = drive_link(url)
     part = dest.with_suffix(".part")
     with direct_response(url, allow_private=os.environ.get("MSD_ALLOW_PRIVATE") == "1") as (r, _):
         if r.status != 200:
             raise RuntimeError(f"HTTP {r.status}")
         size = int(r.headers.get("Content-Length") or 0)
+        started = last = time.monotonic()
+        received = 0
         with open(part, "wb") as f:
             for chunk in r.stream(1 << 20):
-                f.write(chunk)
+                received += f.write(chunk)
+                now = time.monotonic()
+                if progress and (now - last >= 10 or received == size):
+                    speed = received / max(0.001, now - started)
+                    progress(bytes=received, total_bytes=size or None, speed_bps=round(speed),
+                             percent=round(100 * received / size, 1) if size else None,
+                             eta_seconds=max(0, round((size - received) / speed)) if size and speed else None)
+                    last = now
     if size and part.stat().st_size != size:
         raise RuntimeError("incomplete download")
     part.rename(dest)
 
-def fetch(source, work, i):
+def fetch(source, work, i, progress=None):
     parsed = urlsplit(source)
     if parsed.scheme == "magnet" or parsed.path.lower().endswith(".torrent"):
         out = work / f"t{i}"
@@ -94,8 +106,38 @@ def fetch(source, work, i):
                       and p.resolve().is_relative_to(out.resolve())
                       and p.suffix.lower() in (".mkv", ".mp4", ".webm", ".avi", ".mov"))
     dest = work / f"video{i}.bin"
-    download(source, dest)
+    download(source, dest, progress)
     return [dest]
+
+
+def encode_with_progress(cmd, duration, emit):
+    cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
+    env = {"PATH": os.defpath, "LANG": "C.UTF-8"}
+    started = last = time.monotonic()
+    fields = {}
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                          env=env, text=True) as child:
+        for line in child.stdout:
+            key, separator, value = line.strip().partition("=")
+            if not separator:
+                continue
+            if key != "progress":
+                fields[key] = value
+                continue
+            now = time.monotonic()
+            if now - last >= 10 or value == "end":
+                raw_time = fields.get("out_time_us", "")
+                pos = max(0, int(raw_time) / 1_000_000) if raw_time.lstrip("-").isdigit() else 0
+                rate = pos / max(0.001, now - started)
+                raw_size = fields.get("total_size", "")
+                emit(percent=round(min(100, 100 * pos / duration), 1) if duration else None,
+                     bytes=int(raw_size) if raw_size.isdigit() else None,
+                     speed_multiplier=round(rate, 2),
+                     eta_seconds=max(0, round((duration - pos) / rate)) if duration and rate else None)
+                last = now
+            fields.clear()
+        if child.wait() != 0:
+            raise RuntimeError("ffmpeg encoding failed")
 
 def process(job, work, emit, upload):
     """One downloader thread feeds the encoder; the small queue bounds disk use."""
@@ -107,7 +149,7 @@ def process(job, work, emit, upload):
             name = f"file{i + 1}"
             try:
                 emit(name, "downloading")
-                paths = fetch(source, work, i)
+                paths = fetch(source, work, i, lambda **p: emit(name, "downloading", **p))
                 if not paths:
                     raise ValueError("source has no supported video files")
                 for n, path in enumerate(paths):
@@ -123,10 +165,22 @@ def process(job, work, emit, upload):
             mode = job.get("mode", "visually_lossless")
             probe = json.loads(run(["ffprobe", "-v", "error", *MEDIA_INPUT, "-show_streams", "-show_format", "-of", "json", str(src)]))
             streams = probe["streams"]
-            src_h = next(s["height"] for s in streams if s["codec_type"] == "video")
+            videos = [s for s in streams if s["codec_type"] == "video"]
+            video_index, video = next((i, s) for i, s in enumerate(videos)
+                                      if not s.get("disposition", {}).get("attached_pic"))
+            src_h = video["height"]
+            subtitles = [s.get("codec_name") for s in streams if s["codec_type"] == "subtitle"]
             out = work / f"{name}.mkv"
             emit(name, "encoding", mode=mode)
-            run(encode_cmd(src, out, mode, job.get("height"), src_h))
+            raw_duration = probe.get("format", {}).get("duration")
+            try:
+                duration = float(raw_duration)
+                if not 0 < duration < 1e9:
+                    duration = None
+            except (TypeError, ValueError):
+                duration = None
+            encode_with_progress(encode_cmd(src, out, mode, job.get("height"), src_h, video_index, subtitles), duration,
+                                 lambda **p: emit(name, "encoding", **p))
             files = [out]
             if job.get("subtitles"):
                 from msd.subtitles_ai import generate_srt_for_video
@@ -143,6 +197,7 @@ def process(job, work, emit, upload):
             run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", *MEDIA_INPUT, "-i", str(out),
                  "-map", "0:v?", "-map", "0:a?", "-f", "null", "-"])
             before, after = src.stat().st_size, out.stat().st_size
+            emit(name, "uploading", final_bytes=after)
             for f in files:
                 if f.stat().st_size >= LIMIT:
                     raise RuntimeError("output exceeds 2 GiB release limit")
@@ -152,7 +207,7 @@ def process(job, work, emit, upload):
                 else:
                     f.unlink()
             emit(name, "done", original_bytes=before, final_bytes=after,
-                 reduction_pct=round(100 * (1 - after / before), 1), duration=probe.get("format", {}).get("duration"))
+                 reduction_pct=round(100 * (1 - after / before), 1), duration=duration)
         except Exception:
             failed.append(name); emit(name, "failed", error="processing_or_publish_failed")
         finally:
@@ -187,8 +242,15 @@ def main(job_id):
         sys.exit("storage repository is not private; refusing to publish")
     job = validate_job(json.loads(run(["gh", "api", f"repos/{repo}/contents/jobs/{job_id}.json",
                                        "-H", "Accept: application/vnd.github.raw+json"])))
-    if subprocess.run(["gh", "release", "view", tag, "-R", repo], capture_output=True).returncode:
+    existing = subprocess.run(["gh", "release", "view", tag, "-R", repo, "--json", "body"],
+                              capture_output=True, text=True)
+    if existing.returncode:
         run(["gh", "release", "create", tag, "-R", repo, "--title", f"Job {job_id}", "--notes", "[]"])
+    else:
+        history = json.loads(json.loads(existing.stdout)["body"])
+        if history and history[-1].get("file") == "job" and history[-1].get("stage") == "done":
+            print("job already complete; nothing to do")
+            return
     emit = Events(job_id, lambda ev: run(["gh", "release", "edit", tag, "-R", repo, "--notes", json.dumps(ev)]))
     with tempfile.TemporaryDirectory(prefix="msd-", dir=os.environ.get("RUNNER_TEMP")) as temp:
         failed = process(job, Path(temp), emit, lambda f: run(["gh", "release", "upload", tag, str(f), "-R", repo, "--clobber"]))
