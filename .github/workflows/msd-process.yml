@@ -6,17 +6,49 @@ on:
 permissions: {contents: read}
 concurrency: {group: "msd-${{ inputs.job_id }}", cancel-in-progress: false}
 jobs:
-  process:
+  preflight:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify dispatch and deployment configuration
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUNNER_READY: ${{ vars.MSD_PROCESS_RUNNER_READY }}
+          GH_TOKEN: ${{ secrets.MSD_STORE_TOKEN }}
+        run: |
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || {
+            echo '::error::Dispatch must target the default branch.'; exit 1; }
+          [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || {
+            echo '::error::Invalid job identifier.'; exit 1; }
+          status=0
+          [[ -n "$GH_TOKEN" ]] || { echo '::error::MSD_STORE_TOKEN is not configured.'; status=1; }
+          [[ "$RUNNER_READY" == 'true' ]] || { echo '::error::Dedicated processing runner is not configured.'; status=1; }
+          exit "$status"
+        # Use the event's default branch rather than assuming a repository name or branch.
+      - name: Verify private storage access
+        env:
+          GH_TOKEN: ${{ secrets.MSD_STORE_TOKEN }}
+          STORE_REPO: ${{ github.repository_owner }}/motionsalt-download-runner
+        run: |
+          [[ "$(gh api "repos/$STORE_REPO" --jq .private 2>/dev/null)" == true ]] || {
+            echo '::error::Cannot verify private storage repository.'; exit 1; }
+  process:
+    needs: preflight
+    runs-on: [self-hosted, linux, msd-media]
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg aria2
-      - run: pip install -q urllib3 faster-whisper
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          command -v ffmpeg ffprobe aria2c gh
+          python -m pip install -q urllib3 faster-whisper 'av>=11,<17'
       - env:
           GH_TOKEN: ${{ secrets.MSD_STORE_TOKEN }}
           STORE_REPO: ${{ github.repository_owner }}/motionsalt-download-runner
           JOB_ID: ${{ inputs.job_id }}
-        run: |
-          [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || exit 1
-          python actions/pipeline.py "$JOB_ID"
+        run: python actions/pipeline.py "$JOB_ID"

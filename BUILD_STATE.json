@@ -1,9 +1,9 @@
 {
   "project": "MotionSalt Downscaler",
   "repo": "motionssalt/MotionSalt-Downscaler",
-  "goal": "Native Android app + Colab backend that fetches videos (HTTP, Google Drive, torrent/magnet), downscales them keeping all audio/subtitle tracks, and returns results to the phone.",
+  "goal": "Replace the Android app Colab backend with GitHub Actions and private job/output storage after equivalent functionality is verified.",
   "status": "in_progress",
-  "current_phase": "Q9 (open items listed in docs/REMAINING.md)",
+  "current_phase": "Actions migration: backend hardening and deployment verification",
   "queue": [
     {
       "id": "Q1",
@@ -81,7 +81,7 @@
     "S1"
   ],
   "next_steps": [
-    "Victor: install app-v1.0.24 and run phone + real Colab T4 verification checklist in docs/REMAINING.md"
+    "Provision restricted runner and fresh storage-only MSD_STORE_TOKEN; keep Colab until replacements pass end-to-end."
   ],
   "decisions": [
     "Repo created via REST API",
@@ -121,15 +121,16 @@
     "done": [
       "actions/pipeline.py",
       "msd-process.yml",
-      "local tests"
+      "local tests",
+      "job schema validation, private repo check before job read, subprocess credential isolation, sanitized errors, optional ZIP, final status, per-run temp cleanup, deployment preflight"
     ],
-    "blocked": "live publish needs secret MSD_STORE_TOKEN (contents rw on motionsalt-download-runner); the provided PAT's rules do not cover that repo",
+    "blocked": "Public repository has no MSD_STORE_TOKEN and no registered self-hosted runner. Production needs a fresh storage-only credential and an isolated runner restricted to the processing workflow.",
     "todo": [
-      "live Actions run",
-      "Android app migration",
-      "remove Colab",
-      "resume/checkpoint",
-      "docs"
+      "production Actions run and private release end-to-end",
+      "Android processing client and UI cutover",
+      "feature parity (torrent selection, live metrics, cancel/retry/resume/checkpoints and upload recovery)",
+      "remove Colab after parity",
+      "docs and signed migration APK"
     ]
   }
 }

@@ -124,3 +124,9 @@ GitHub push protection rejected my first backend commit: backend/tests/test_dlog
 - Needed: add secret MSD_STORE_TOKEN (fine-grained PAT, Contents read/write on motionsalt-download-runner only).
 - Not done: Android app migration (PAT setup, dispatch, timeline, downloads), Colab removal, resume/checkpointing, byte-level progress, docs.
 - 2026-12-16 correction: a token was in the uploaded prompt file; pushing now. MSD_STORE_TOKEN secret and live msd-process run still unverified.
+
+## 2026-12-16 — GitHub Actions migration, backend and deployment
+- The processing workflow accepts only an opaque `job_id`; sources live in `jobs/<id>.json` in the private repository. Verify privacy before fetching the job. Use generated asset names, omit source/tool output from public logs, and keep the storage token out of FFmpeg/aria2 subprocess environments. The runner sends only sanitized stage/error codes to the private release.
+- Production dispatch now fails closed without `MSD_STORE_TOKEN` and an explicitly enabled dedicated `msd-media` runner. API checks found the storage repository private, the secret absent, and no registered repository runner. Do not install the uploaded PAT as the secret: it was exposed in the handoff and has access beyond the storage repository. Revoke it and use a new fine-grained credential limited to storage Contents read/write.
+- Use GitHub-hosted runners for software tests with synthetic fixtures. Production personal-media work uses only a dedicated isolated runner, restricted to the trusted processing workflow and default branch; do not register a general-purpose self-hosted runner for a public repository. Enable `MSD_PROCESS_RUNNER_READY=true` only after provisioning. See https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features.
+- Colab remains in place while Android integration and workflow parity are incomplete; no new signed APK is published for this incomplete cutover.
