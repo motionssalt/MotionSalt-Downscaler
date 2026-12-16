@@ -46,7 +46,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
-          command -v ffmpeg ffprobe aria2c gh
+          for tool in ffmpeg ffprobe aria2c gh; do command -v "$tool" || exit 1; done
           python -m pip install -q urllib3 faster-whisper 'av>=11,<17'
       - env:
           GH_TOKEN: ${{ secrets.MSD_STORE_TOKEN }}

@@ -83,3 +83,19 @@ def test_generated_subtitles_in_actions_pipeline(tmp_path, monkeypatch, subtitle
         text = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(out), "-map", "0:s:0", "-f", "srt", "-"], text=True)
     assert validate_srt(text)["valid"]
     assert any(word in text.lower() for word in ("hello", "welcome", "testing"))
+
+
+def test_timeline_is_bounded_and_terminal_persistence_required():
+    snapshots = []
+    def publish(items):
+        snapshots.append(items)
+        if items[-1]["stage"] == "failed":
+            raise RuntimeError("upload failure")
+    events = pipeline.Events("safe-id", publish)
+    for n in range(215):
+        events("file1", "encoding", bytes=n)
+    assert len(events.items) == len(snapshots[-1]) == 200
+    assert snapshots[-1][0]["bytes"] == 15
+    events("file1", "failed")
+    with pytest.raises(RuntimeError):
+        events("job", "failed")
