@@ -37,6 +37,7 @@ class GitHubProcessingClientTest {
             assertEquals("/repos/tester/public-processor/actions/workflows/msd-process.yml/dispatches", dispatch.path)
             val data = JSONObject(dispatch.body.readUtf8())
             assertEquals(1, data.getJSONObject("inputs").length())
+            assertTrue(data.getBoolean("return_run_details"))
             assertEquals("local-42", data.getJSONObject("inputs").getString("job_id"))
         }
     }

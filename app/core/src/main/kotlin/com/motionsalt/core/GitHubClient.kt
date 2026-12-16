@@ -446,6 +446,7 @@ class GitHubClient(
         val id = processingJobId(jobId)
         val branch = JSONObject(processingRequest(pat, path).body).getString("default_branch")
         val payload = JSONObject().put("ref", branch).put("inputs", JSONObject().put("job_id", id))
+            .put("return_run_details", true)
         val dispatched = processingRequest(pat, "$path/actions/workflows/msd-process.yml/dispatches", payload)
         return if (dispatched.body.isBlank()) null else JSONObject(dispatched.body)
             .optLong("workflow_run_id").takeIf { it > 0 }
