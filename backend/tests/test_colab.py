@@ -355,3 +355,13 @@ def test_startup_clock_preserves_completed_rows_and_advances_only_running_row():
     # Old boot contracts without diagnostics must not give completed steps a made-up duration.
     missing = StepClock([], clock=lambda: now[0]).card()
     assert missing.count('<small>Done</small>') == 2
+
+
+def test_checking_phase_updates_progress_card(h):
+    def opener(port, **kw):
+        kw["on_status"]({"phase": "opening", "attempt": 1, "of": 8, "provider": "Fake provider"})
+        kw["on_status"]({"phase": "checking", "attempt": 1, "of": 8, "provider": "Fake provider"})
+        return h.tunnel(port)
+    h.run(wait=False, opener=opener)
+    assert "Trying Fake provider (attempt 1 of 8)" in h.cards[2]
+    assert "Verifying Fake provider connection (attempt 1 of 8)" in h.cards[3]

@@ -40,7 +40,12 @@ def _card(state, body):
 def _attempt_text(attempt):
     if not attempt:
         return None
-    return f"Trying {html.escape(str(attempt.get('provider', 'a provider')))} (attempt {int(attempt.get('attempt', 1))} of {int(attempt.get('of', 1))})."
+    provider = html.escape(str(attempt.get('provider', 'a provider')))
+    n = int(attempt.get('attempt', 1))
+    of = int(attempt.get('of', 1))
+    if attempt.get('phase') == 'checking':
+        return f"Verifying {provider} connection (attempt {n} of {of})..."
+    return f"Trying {provider} (attempt {n} of {of})."
 
 
 def _note(note):

@@ -27,7 +27,7 @@ from pathlib import Path
 
 from .tunnel_diag import (BINARY_INVALID, NETWORK_BLOCKED, RATE_LIMITED, UDP_QUIC_BLOCKED, UNKNOWN,
                           URL_UNREACHABLE, NO_URL_TIMEOUT, Attempt, Redactor, RingBuffer, TunnelFailure,
-                          classify)
+                          _QUIC, _RATE, classify)
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
 _UA = "MotionSalt-Colab/2 (reachability)"
@@ -36,7 +36,7 @@ _UA = "MotionSalt-Colab/2 (reachability)"
 class Timeouts:
     """All waits in one place so tests can shrink them."""
 
-    def __init__(self, url=25, reach=60, total=270, backoff_base=2.0, backoff_cap=12.0, rounds=2):
+    def __init__(self, url=15, reach=20, total=160, backoff_base=1.0, backoff_cap=6.0, rounds=2):
         self.url, self.reach, self.total = url, reach, total
         self.backoff_base, self.backoff_cap, self.rounds = backoff_base, backoff_cap, rounds
 
@@ -53,7 +53,7 @@ class Tunnel:
 
 
 class Strategy:
-    def __init__(self, key, provider, label, build, url_re, wait=25, stdin=False, reject_hosts=("api",),
+    def __init__(self, key, provider, label, build, url_re, wait=15, stdin=False, reject_hosts=("api",),
                  binary=None):
         self.key, self.provider, self.label, self.build = key, provider, label, build
         self.url_re, self.wait, self.stdin, self.binary = re.compile(url_re), wait, stdin, binary
@@ -66,7 +66,7 @@ class Strategy:
 
 _SSH_OPTS = ["-T", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
              "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3", "-o", "ExitOnForwardFailure=yes",
-             "-o", "ConnectTimeout=15", "-o", "BatchMode=yes"]
+             "-o", "ConnectTimeout=10", "-o", "BatchMode=yes"]
 _CF_URL = r"https://[a-z0-9-]+\.trycloudflare\.com\b"
 
 
@@ -83,16 +83,16 @@ def default_chain(binary):
     """The automatic provider order. `binary` may be None (cloudflared is then unavailable)."""
     return [
         Strategy("cloudflared-http2", "cloudflared", "Cloudflare (HTTP/2)",
-                 _cloudflared(binary, "http2", True), _CF_URL, wait=25, binary=binary or ""),
+                 _cloudflared(binary, "http2", True), _CF_URL, wait=15, binary=binary or ""),
         Strategy("cloudflared-quic", "cloudflared", "Cloudflare (QUIC)",
-                 _cloudflared(binary, "quic", False), _CF_URL, wait=25, binary=binary or ""),
+                 _cloudflared(binary, "quic", False), _CF_URL, wait=15, binary=binary or ""),
         Strategy("pinggy", "pinggy", "Pinggy",
                  lambda port: ["ssh", *_SSH_OPTS, "-p", "443", f"-R0:127.0.0.1:{port}", "free@a.pinggy.io"],
-                 r"https://[a-z0-9-]+\.(?:run\.pinggy-free\.link|free\.pinggy\.net)\b", wait=25,
+                 r"https://[a-z0-9-]+\.(?:run\.pinggy-free\.link|free\.pinggy\.net)\b", wait=15,
                  stdin=True, reject_hosts=()),
         Strategy("localhost.run", "localhost.run", "localhost.run",
                  lambda port: ["ssh", *_SSH_OPTS, "-R", f"80:127.0.0.1:{port}", "nokey@localhost.run"],
-                 r"https://[a-z0-9]+(?:\.[a-z0-9-]+)*\.lhr\.life\b", wait=25, stdin=True, reject_hosts=()),
+                 r"https://[a-z0-9]+(?:\.[a-z0-9-]+)*\.lhr\.life\b", wait=15, stdin=True, reject_hosts=()),
     ]
 
 
@@ -100,7 +100,7 @@ def optional_strategies():
     """Providers that are verified by the smoke test but only used if listed in default_chain."""
     return [Strategy("serveo", "serveo", "Serveo",
                      lambda port: ["ssh", *_SSH_OPTS, "-R", f"80:127.0.0.1:{port}", "serveo.net"],
-                     r"https://[a-z0-9-]+\.serveousercontent\.com\b", wait=25, stdin=True, reject_hosts=())]
+                     r"https://[a-z0-9-]+\.serveousercontent\.com\b", wait=15, stdin=True, reject_hosts=())]
 
 
 # --- process registry: never leave zombies across cell re-runs ----------------------------------
@@ -207,6 +207,7 @@ class _Child:
         self.redact = redact
         self.urls = queue.Queue(maxsize=1)
         self.verified = threading.Event()
+        self.fatal = threading.Event()
         cmd = strategy.build(port)
         self.proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE if strategy.stdin else subprocess.DEVNULL,
@@ -225,6 +226,8 @@ class _Child:
                     continue
                 line = _ANSI.sub("", raw.decode("utf-8", "replace")).rstrip()
                 self.ring.add(line)
+                if _RATE.search(line) or ("quic" in self.strategy.key and _QUIC.search(line)):
+                    self.fatal.set()
                 if self.urls.empty():
                     for m in self.strategy.url_re.finditer(line):
                         if self.strategy.accept(m.group(0)):
@@ -382,7 +385,7 @@ class _AttemptFailed(Exception):
         self.attempt = attempt
 
 
-def _attempt(strategy, port, *, redact, registry, timeouts, verify, clock, on_status, deadline):
+def _attempt(strategy, port, *, redact, registry, timeouts, verify, clock, on_status, deadline, attempt_no=1, total_attempts=1):
     t0 = clock()
     try:
         child = _Child(strategy, port, redact, registry)
@@ -397,8 +400,8 @@ def _attempt(strategy, port, *, redact, registry, timeouts, verify, clock, on_st
                 url = child.urls.get(timeout=0.2)
                 break
             except queue.Empty:
-                if not child.alive():
-                    time.sleep(0.3)  # let the reader take the last lines
+                if not child.alive() or child.fatal.is_set():
+                    time.sleep(0.15)  # let the reader take the last lines
                     break
         if url is None and not child.urls.empty():
             url = child.urls.get_nowait()
@@ -408,8 +411,8 @@ def _attempt(strategy, port, *, redact, registry, timeouts, verify, clock, on_st
             kind = classify(text, exit_code=code, timed_out=code is None)
             raise _AttemptFailed(Attempt(strategy.provider, strategy.label, kind, text, clock() - t0,
                                          False, code))
-        on_status({"phase": "checking", "provider": strategy.label})
-        ok, why = verify(url, timeout=max(3, min(timeouts.reach, deadline - clock())), alive=child.alive)
+        on_status({"phase": "checking", "provider": strategy.label, "attempt": attempt_no, "of": total_attempts})
+        ok, why = verify(url, timeout=max(3, min(timeouts.reach, deadline - clock())), alive=lambda: child.alive() and not child.fatal.is_set())
         if not ok:
             code = child.proc.poll()
             text = (child.ring.text(12) + "\ncheck: " + why).strip()
@@ -476,7 +479,8 @@ def open_tunnel(port, *, binary=None, binary_error=None, strategies=None, timeou
             log(f"Opening tunnel with {strat.label} (attempt {min(n_done, planned)}/{planned})...")
             try:
                 tunnel = _attempt(strat, port, redact=redact, registry=registry, timeouts=timeouts,
-                                  verify=verify, clock=clock, on_status=on_status, deadline=deadline)
+                                  verify=verify, clock=clock, on_status=on_status, deadline=deadline,
+                                  attempt_no=min(n_done, planned), total_attempts=planned)
                 tunnel.attempts = attempts
                 log(f"Tunnel ready via {strat.label}.")
                 return tunnel

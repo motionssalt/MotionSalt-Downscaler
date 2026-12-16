@@ -421,3 +421,29 @@ def test_registry_rereads_a_command_line_that_is_briefly_empty(tmp_path, monkeyp
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+def test_quic_hang_after_url_aborts_immediately_and_falls_back(monkeypatch, sleeps):
+    # Real cloudflared announces a URL even when UDP/7844 is blocked, then loops retrying QUIC;
+    # check_public must abort as soon as the QUIC failure is logged instead of waiting full reach timeout.
+    def verify(url, timeout=0, alive=lambda: True):
+        if "ssh1" in url:
+            return True, "ok"
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and alive():
+            time.sleep(0.05)
+        return False, "aborted" if not alive() else "timeout"
+
+    t0 = time.monotonic()
+    t2, _ = run_chain(
+        monkeypatch, "http2=quic_fail,quic=quic_hang,ssh1=ok", sleeps,
+        strategies=chain([fake_ssh()]),
+        timeouts=T.Timeouts(url=10, reach=30, total=60, backoff_base=0.1, backoff_cap=0.2, rounds=1),
+        verify=verify,
+    )
+    try:
+        assert t2.provider == "pinggy"
+        assert time.monotonic() - t0 < 5.0
+        assert t2.attempts[1].kind == D.UDP_QUIC_BLOCKED
+    finally:
+        t2.close()

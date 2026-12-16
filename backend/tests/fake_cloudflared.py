@@ -43,6 +43,12 @@ elif scenario == "quic_fail":
     out("INF Requesting new quick Tunnel on trycloudflare.com...")
     out('ERR Failed to dial a quic connection error="failed to dial to edge with quic: timeout: no recent network activity"')
     sys.exit(1)
+elif scenario == "quic_hang":
+    # Real cloudflared announces a URL over HTTPS, then hangs in a QUIC retry loop when UDP/7844 is blocked.
+    out(BANNER)
+    time.sleep(0.3)
+    out('ERR Failed to dial a quic connection error="failed to dial to edge with quic: timeout: no recent network activity"')
+    time.sleep(120)
 elif scenario == "no_url":
     out("INF Requesting new quick Tunnel on trycloudflare.com...")
     time.sleep(120)

@@ -194,7 +194,7 @@ def run(binary=None, *, content_dir="/content", log_dir="/content/logs", display
                 cf_error = f"{type(exc).__name__}: {str(exc)[:160]}"
 
             def status(progress):
-                if progress.get("phase") == "opening":
+                if progress.get("phase") in ("opening", "checking"):
                     show(steps.card(attempt=progress, note=note))
 
             def open_one(on_status):
