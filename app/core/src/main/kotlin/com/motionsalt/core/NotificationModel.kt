@@ -14,7 +14,7 @@ data class SessionSnapshot(
 )
 
 enum class NotifKind { Idle, Setup, JobRunning, Lost, Done }
-enum class NotifAction { Open, Cancel, Disconnect, Reopen, OpenColab, StopColab }
+enum class NotifAction { Open, Cancel, Disconnect, Reopen, OpenColab, StopColab, Pause, Resume }
 enum class NotifChannel(val id: String) { Idle("session_idle"), Progress("session_progress"), Alert("session_events") }
 
 data class NotificationModel(
@@ -102,7 +102,12 @@ data class NotificationModel(
                     dl.pct,
                     dl.indeterminate,
                     NotifChannel.Progress,
-                    listOf(NotifAction.Open, NotifAction.Disconnect),
+                    // Android shows three actions at most: Pause or Resume only exists for torrents.
+                    when (dl.operation) {
+                        "Downloading torrent" -> listOf(NotifAction.Pause, NotifAction.Cancel, NotifAction.Open)
+                        "Torrent paused" -> listOf(NotifAction.Resume, NotifAction.Cancel, NotifAction.Open)
+                        else -> listOf(NotifAction.Cancel, NotifAction.Open)
+                    },
                 )
             }
             if (h != null && h.setupState == "running") {

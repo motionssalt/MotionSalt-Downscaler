@@ -37,6 +37,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: scripts/ci_publish_log.sh "instr-$GITHUB_RUN_ID" "$RUNNER_TEMP/summary.txt" || true
+      - name: Keep screenshots readable from the repo
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git fetch -q origin ci-logs && git worktree add -q /tmp/shots origin/ci-logs && cd /tmp/shots
+          git checkout -q -B ci-logs && mkdir -p shots && cp "$RUNNER_TEMP"/shots/*.png shots/ || exit 0
+          git add shots && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "shots $GITHUB_RUN_ID" && git push -q origin ci-logs || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

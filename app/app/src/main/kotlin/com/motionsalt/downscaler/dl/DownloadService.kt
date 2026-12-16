@@ -149,6 +149,12 @@ class DownloadService : Service() {
         try {
             val existing = r.dest?.let(Uri::parse)?.takeIf { Destinations.exists(this, it) }
             val dest = existing ?: run { stateFile(r.id).delete(); Destinations.create(this, r.relPath) }
+            val dir = if (Destinations.tree(this) == null) getExternalFilesDir(null) ?: filesDir else null
+            val free = dir?.usableSpace
+            if (existing == null && r.size != null && free != null && free < r.size!!) {
+                Destinations.delete(this, dest)
+                throw java.io.IOException("Permission or space: not enough free space on the phone for this file.")
+            }
             store.update(r.id) { it.copy(dest = dest.toString(), state = DlState.CONNECTING) }
             manager.cancel("paused:${r.id}", ID_PAUSED)
             val d = SegmentedDownloader(
@@ -162,7 +168,7 @@ class DownloadService : Service() {
             main.removeCallbacks(tick)
             main.post(tick)
         } catch (e: Exception) {
-            val why = e.message?.takeIf { it.startsWith("Permission") } ?: "Could not create the file in the save folder."
+            val why = e.message?.takeIf { it.startsWith("Permission") }?.removePrefix("Permission or space: ") ?: "Could not create the file in the save folder."
             store.update(r.id) { it.copy(state = DlState.FAILED, message = why) }
             post(DlNotifications.failed(snapshotOf(store.get(r.id)!!)), ID_RESULT)
             summarise(r.batchId)

@@ -34,7 +34,7 @@ sealed interface AlertTarget {
     }
 }
 
-enum class AlertKind { SetupDone, JobDone, JobFailed, SessionLost, SessionRecovered }
+enum class AlertKind { SetupDone, JobDone, JobFailed, JobCancelled, SessionLost, SessionRecovered, MetadataReady, MetadataFailed, FetchDone, FetchFailed, LowDisk }
 
 data class Alert(
     val id: String,
@@ -90,12 +90,17 @@ data class AlertInput(
     val setupState: String?,
     val jobs: List<Job>?,
     val nowMs: Long,
+    val torrents: List<TorrentItem> = emptyList(),
+    val batches: List<InputBatch> = emptyList(),
+    val diskFreeGb: Double? = null,
 )
 
 class AlertPlanner(private val ledger: NotifyLedger) {
     private var setupBefore: String? = null
     private val jobsBefore = HashMap<String, String>()
     private var lostSinceMs: Long? = null
+    private val torrentsBefore = HashMap<String, String>()
+    private val batchesBefore = HashMap<String, Boolean>()
 
     fun plan(i: AlertInput): List<Alert> {
         val out = ArrayList<Alert>()
@@ -124,7 +129,34 @@ class AlertPlanner(private val ledger: NotifyLedger) {
             if (sawActive && job.state == "failed" && ledger.tryNotify("$key:failed")) {
                 out += Alert("$key:failed", AlertKind.JobFailed, "Downscale failed", reason(job.error), AlertTarget.Log(job.id), job.id)
             }
+            if (sawActive && job.state == "cancelled" && ledger.tryNotify("$key:cancelled")) {
+                out += Alert("$key:cancelled", AlertKind.JobCancelled, "Job cancelled", job.title, AlertTarget.Log(job.id), job.id)
+            }
             jobsBefore[job.id] = job.state
+        }
+        for (t in i.torrents) {
+            val before = torrentsBefore.put(t.id, t.status)
+            if (before != "resolving_metadata" || t.status == "resolving_metadata") continue
+            if (t.error != null || t.status == "failed") {
+                if (ledger.tryNotify("meta:${t.id}:failed")) {
+                    out += Alert("meta:${t.id}:failed", AlertKind.MetadataFailed, "Torrent metadata failed", reason(t.error), AlertTarget.Log(null))
+                }
+            } else if (t.status != "cancelled" && ledger.tryNotify("meta:${t.id}:ok")) {
+                out += Alert("meta:${t.id}:ok", AlertKind.MetadataReady, "Torrent files listed", "Choose what to download.", AlertTarget.Log(null))
+            }
+        }
+        for (b in i.batches) {
+            val before = batchesBefore.put(b.id, b.active)
+            if (before != true || b.active || b.state == "cancelled") continue
+            val failed = b.state == "failed"
+            if (ledger.tryNotify("batch:${b.id}:${b.state}")) {
+                out += if (failed) Alert("batch:${b.id}:failed", AlertKind.FetchFailed, "Download to Colab failed", "Open the app for the reason and retry.", AlertTarget.Log(null))
+                else Alert("batch:${b.id}:done", AlertKind.FetchDone, "Videos ready on Colab", "Choose what to process.", AlertTarget.Log(null))
+            }
+        }
+        val free = i.diskFreeGb
+        if (free != null && free < LOW_DISK_GB && ledger.tryNotify("disk:$sid")) {
+            out += Alert("disk:$sid", AlertKind.LowDisk, "Colab disk almost full", "Only %.1f GB free. Download or delete finished files.".format(free), AlertTarget.Log(null))
         }
         val lost = !i.reachable && i.failures >= 3
         if (lost && lostSinceMs == null) lostSinceMs = i.nowMs
@@ -143,5 +175,6 @@ class AlertPlanner(private val ledger: NotifyLedger) {
     companion object {
         private val ACTIVE = setOf("queued", "running", "paused", "downloading")
         const val RECOVERED_AFTER_MS = 20_000L
+        const val LOW_DISK_GB = 1.0
     }
 }

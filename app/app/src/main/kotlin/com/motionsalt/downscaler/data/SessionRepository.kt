@@ -175,6 +175,9 @@ object SessionRepository {
                 setupState = st.health?.setupState,
                 jobs = st.jobs,
                 nowMs = System.currentTimeMillis(),
+                torrents = st.torrents,
+                batches = st.batches,
+                diskFreeGb = st.health?.diskFreeGb,
             ),
         )
     }
@@ -430,7 +433,17 @@ object SessionRepository {
 
     fun setPackaging(task: com.motionsalt.core.PackTask?) = _state.update { it.copy(packaging = task) }
 
+    /** Pause or resume the running torrent from the notification. */
+    fun toggleTorrent() {
+        val t = _state.value.torrents.firstOrNull { it.active } ?: return
+        if (t.status == "paused") resumeTorrent(t.id) else pauseTorrent(t.id)
+    }
+
     fun cancelActiveJob() {
+        if (_state.value.activeJob == null && _state.value.packaging == null) {
+            _state.value.torrents.firstOrNull { it.active }?.let { cancelTorrent(it.id); return }
+            _state.value.batches.firstOrNull { it.active }?.let { cancelBatch(it.id); return }
+        }
         if (_state.value.activeJob == null && _state.value.packaging != null) {
             com.motionsalt.downscaler.dl.Packaging.cancel()
             return

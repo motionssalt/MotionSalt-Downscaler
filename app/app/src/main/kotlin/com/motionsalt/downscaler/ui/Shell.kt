@@ -37,6 +37,8 @@ fun AppRoot(
     var showSetup by remember { mutableStateOf(false) }
     LaunchedEffect(showDownloads) { if (showDownloads > 0) tab = Tab.Downloads }
 
+    if (session.phase == Phase.Connected) NotificationPrompt()
+
     Box(modifier = Modifier.fillMaxSize()) {
         // Keep WebView attached at non-zero size when session active & minimized so timers never throttle
         if (colab.hasWebView && !colab.isBrowserVisible) {

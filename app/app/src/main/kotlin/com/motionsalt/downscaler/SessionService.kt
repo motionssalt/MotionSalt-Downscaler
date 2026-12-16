@@ -85,6 +85,7 @@ class SessionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CANCEL -> SessionRepository.cancelActiveJob()
+            ACTION_TOGGLE -> SessionRepository.toggleTorrent()
             ACTION_DISCONNECT -> SessionRepository.leaveSessionRunning()
             ACTION_STOP_COLAB -> SessionRepository.stopEverything()
             ACTION_REPOST -> sync(SessionRepository.snapshot())
@@ -134,6 +135,8 @@ class SessionService : Service() {
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_STATUS)
             .setContentIntent(targetIntent(alert.target, alertNotifId(alert.id)))
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(Notification.Builder(this, NotifChannel.Alert.id).setSmallIcon(R.drawable.ic_stat_brand).setContentTitle(alert.title).build())
         manager.notify(alertNotifId(alert.id), b.build())
     }
 
@@ -173,8 +176,15 @@ class SessionService : Service() {
         if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         if (m.bigText != null) b.setStyle(Notification.BigTextStyle().bigText(m.bigText))
         if (m.progress != null) b.setProgress(100, m.progress!!, false) else if (m.indeterminate) b.setProgress(0, 0, true)
+        // Lock screen: the operation and the bar only, never file names or log lines.
+        val public = Notification.Builder(this, m.channel.id).setSmallIcon(R.drawable.ic_stat_brand)
+            .setContentTitle(m.title.substringBefore(" · "))
+        if (m.progress != null) public.setProgress(100, m.progress!!, false) else if (m.indeterminate) public.setProgress(0, 0, true)
+        b.setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public.build())
         for (a in m.actions) {
             val (label, intent) = when (a) {
+                NotifAction.Pause -> "Pause" to serviceIntent(ACTION_TOGGLE, 5)
+                NotifAction.Resume -> "Resume" to serviceIntent(ACTION_TOGGLE, 5)
                 NotifAction.Open -> getString(R.string.action_open) to openIntent()
                 NotifAction.Reopen -> getString(R.string.action_reopen) to openIntent()
                 NotifAction.Cancel -> getString(R.string.action_cancel_job) to serviceIntent(ACTION_CANCEL, 1)
@@ -228,6 +238,7 @@ class SessionService : Service() {
         const val ID_ALERT_BASE = 520
         const val ID_COLAB_DISCONNECT_ALERT = 599
         const val EXTRA_ALERT_TARGET = "alert_target"
+        const val ACTION_TOGGLE = "com.motionsalt.downscaler.TOGGLE_TORRENT"
         const val ACTION_CANCEL = "com.motionsalt.downscaler.CANCEL"
         const val ACTION_DISCONNECT = "com.motionsalt.downscaler.DISCONNECT"
         const val ACTION_STOP_COLAB = "com.motionsalt.downscaler.STOP_COLAB"
@@ -249,7 +260,7 @@ class SessionService : Service() {
                 },
             )
             mgr.createNotificationChannel(
-                NotificationChannel(NotifChannel.Alert.id, ctx.getString(R.string.chan_alert), NotificationManager.IMPORTANCE_HIGH).apply {
+                NotificationChannel(NotifChannel.Alert.id, ctx.getString(R.string.chan_alert), NotificationManager.IMPORTANCE_DEFAULT).apply {
                     enableVibration(true)
                 },
             )
