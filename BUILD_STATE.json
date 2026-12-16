@@ -146,10 +146,10 @@
       "android_branch": "migration/actions-android-client",
       "android_ci": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49834240923",
       "private_release": "Real GitHub Actions synthetic smoke run 49833888786 passed (private repo, repository-scoped GITHUB_TOKEN). No user media used. Release, tag and live fixture cleaned up. This is not production cross-repository/self-hosted evidence.",
-      "android_ci_result": "Preview and private-download security tests passed in runs 49833384444 and 49834106694; exact latest branch rerun 49834240923 was still running when this audit was recorded. No APK published.",
-      "backend_ci": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49833605935",
+      "android_ci_result": "Passed JVM and Android app unit tests for the latest preview, including private download transport checks. APK intentionally skipped.",
+      "backend_ci": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49834451256",
       "production_preflight_result": "Failed as designed; processing skipped.",
-      "backend_ci_result": "Passed: 259 tests, 1 skipped, on the migration branch before the upload-reliability change; the main rerun of that change is 49834451256.",
+      "backend_ci_result": "Passed on main after upload-reliability changes: 260 tests, 1 skipped.",
       "backend_local": "Full local suite reached 100% without failures (one skip); the focused pipeline tests also passed."
     }
   }
