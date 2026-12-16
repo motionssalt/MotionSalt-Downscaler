@@ -1,0 +1,107 @@
+package com.motionsalt.downscaler.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.motionsalt.downscaler.colab.ColabHostManager
+import com.motionsalt.downscaler.colab.ColabHostState
+import com.motionsalt.downscaler.data.Phase
+import com.motionsalt.downscaler.data.SessionRepository
+import com.motionsalt.downscaler.data.SessionState
+import com.motionsalt.downscaler.ui.components.MsIcons
+import com.motionsalt.downscaler.ui.theme.NavStyle
+import com.motionsalt.downscaler.ui.theme.ThemeChoice
+
+enum class Tab(val label: String, val icon: ImageVector) {
+    Home("Home", MsIcons.Home),
+    NewJob("New job", MsIcons.AddCircle),
+    Logs("Activity", MsIcons.Terminal),
+    Settings("Settings", MsIcons.Settings),
+}
+
+@Composable
+fun AppRoot(
+    themeChoice: ThemeChoice,
+    onThemeChange: (ThemeChoice) -> Unit,
+    navStyle: NavStyle,
+    onNavStyleChange: (NavStyle) -> Unit,
+) {
+    val session by SessionRepository.state.collectAsState()
+    val colab by ColabHostManager.state.collectAsState()
+    var tab by remember { mutableStateOf(Tab.Home) }
+    var showSetup by remember { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Keep WebView attached at non-zero size when session active & minimized so timers never throttle
+        if (colab.hasWebView && !colab.isBrowserVisible) {
+            Box(modifier = Modifier.size(1.dp)) {
+                ColabHostWebViewHost(colab)
+            }
+        }
+
+        if (session.phase != Phase.Connected) {
+            ConnectScreen(session, colab)
+        } else if (showSetup) {
+            Surface(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                SetupScreen(session = session, onBack = { showSetup = false })
+            }
+        } else {
+            Scaffold(
+                contentWindowInsets = WindowInsets.safeDrawing,
+                bottomBar = {
+                    NavigationBar {
+                        Tab.entries.forEach { t ->
+                            NavigationBarItem(
+                                selected = tab == t,
+                                onClick = { tab = t },
+                                icon = { Icon(t.icon, contentDescription = t.label) },
+                                label = { Text(t.label) },
+                            )
+                        }
+                    }
+                },
+            ) { innerPadding ->
+                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    when (tab) {
+                        Tab.Home -> HomeScreen(
+                            session = session,
+                            colab = colab,
+                            onOpenSetup = { showSetup = true },
+                            onOpenNewJob = { tab = Tab.NewJob },
+                            onOpenLogs = { tab = Tab.Logs },
+                        )
+                        Tab.NewJob -> SetupScreen(session = session)
+                        Tab.Logs -> LogsScreen(session = session)
+                        Tab.Settings -> SettingsScreen(themeChoice, onThemeChange, navStyle, onNavStyleChange)
+                    }
+                }
+            }
+        }
+
+        if (colab.isBrowserVisible) {
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                ColabHostBrowserOverlay(colab)
+            }
+        }
+
+        if (colab.showAccountsSheet) {
+            ColabAccountsSheet(colab)
+        }
+
+        if (session.stopConfirmVisible) {
+            AlertDialog(
+                onDismissRequest = { SessionRepository.dismissStopConfirmation() },
+                title = { Text("Stop Colab session?") },
+                text = { Text("This cancels running work and releases the Colab runtime.") },
+                confirmButton = {
+                    TextButton(onClick = { SessionRepository.stopEverything() }) { Text("Stop") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { SessionRepository.dismissStopConfirmation() }) { Text("Cancel") }
+                },
+            )
+        }
+    }
+}

@@ -1,23 +1,17 @@
 package com.motionsalt.downscaler
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import com.motionsalt.core.AppInfo
+import com.motionsalt.downscaler.data.SessionRepository
+import com.motionsalt.downscaler.ui.AppRoot
 import com.motionsalt.downscaler.ui.theme.MsTheme
 
 class MainActivity : ComponentActivity() {
@@ -25,17 +19,31 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIntent(intent)
         setContent {
-            MsTheme {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column(Modifier.safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.Center) {
-                        Text(AppInfo.BRAND, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        Text("Downscaler", style = MaterialTheme.typography.displaySmall)
-                        Spacer(Modifier.height(8.dp))
-                        Text(AppInfo.versionLine(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE), style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
+            var theme by remember { mutableStateOf(SessionRepository.prefs.theme) }
+            var navStyle by remember { mutableStateOf(SessionRepository.prefs.navStyle) }
+            MsTheme(choice = theme, dynamic = SessionRepository.prefs.dynamicColor) {
+                AppRoot(
+                    themeChoice = theme,
+                    onThemeChange = { theme = it; SessionRepository.prefs.theme = it },
+                    navStyle = navStyle,
+                    onNavStyleChange = { navStyle = it; SessionRepository.prefs.navStyle = it },
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "motionsalt-downscaler" && data.host == "connect") {
+            val code = data.getQueryParameter("code") ?: data.toString()
+            SessionRepository.connect(code, deepLink = true)
         }
     }
 }
