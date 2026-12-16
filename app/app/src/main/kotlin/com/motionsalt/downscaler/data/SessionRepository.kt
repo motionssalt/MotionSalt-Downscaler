@@ -1,6 +1,7 @@
 package com.motionsalt.downscaler.data
 
 import android.app.Application
+import com.motionsalt.core.ProcessPlan
 import com.motionsalt.core.ActivityEntry
 import com.motionsalt.core.Alert
 import com.motionsalt.core.AlertInput
@@ -532,14 +533,19 @@ object SessionRepository {
         _state.update { it.copy(selectedBatchId = batchId) }
     }
 
-    fun submitLinks(urls: List<String>, connections: Int = prefs.downloadConnections) {
+    fun submitLinks(urls: List<String>, connections: Int = prefs.downloadConnections, plan: ProcessPlan? = null) {
         val pair = _state.value.pairing ?: return
         scope.launch {
             _state.update { it.copy(inputBusy = true, inputError = null) }
             try {
                 val arr = JSONArray()
                 urls.forEach { arr.put(it) }
-                val res = Api.call(pair, "/inputs/links", "POST", JSONObject().put("urls", arr).put("connections", connections))
+                val body = JSONObject().put("urls", arr).put("connections", connections)
+                if (plan != null) {
+                    val nvenc = _state.value.setup?.capabilities?.nvenc == true
+                    body.put("auto_process", plan.toAutoProcessJson(nvenc)).put("parallel", plan.parallelDownloads.coerceIn(1, 4))
+                }
+                val res = Api.call(pair, "/inputs/links", "POST", body)
                 val b = InputBatch.parse(res)
                 _state.update { it.copy(inputBusy = false, selectedBatchId = b.id) }
                 kick()
@@ -604,14 +610,16 @@ object SessionRepository {
         }
     }
 
-    fun selectTorrentFiles(tid: String, fileIndices: List<Int>) {
+    fun selectTorrentFiles(tid: String, fileIndices: List<Int>, plan: ProcessPlan? = null) {
         val pair = _state.value.pairing ?: return
         scope.launch {
             _state.update { it.copy(inputBusy = true, inputError = null) }
             try {
                 val arr = JSONArray()
                 fileIndices.forEach { arr.put(it) }
-                Api.call(pair, "/inputs/torrent/$tid/select", "POST", JSONObject().put("file_indices", arr))
+                val body = JSONObject().put("file_indices", arr)
+                if (plan != null) body.put("auto_process", plan.toAutoProcessJson(_state.value.setup?.capabilities?.nvenc == true))
+                Api.call(pair, "/inputs/torrent/$tid/select", "POST", body)
                 _state.update { it.copy(inputBusy = false) }
                 kick()
             } catch (e: Exception) {

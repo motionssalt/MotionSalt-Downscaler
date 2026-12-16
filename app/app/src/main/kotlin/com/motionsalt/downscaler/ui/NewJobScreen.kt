@@ -28,6 +28,7 @@ import com.motionsalt.core.BatchItem
 import com.motionsalt.core.JobConfigRequest
 import com.motionsalt.core.InputBatch
 import com.motionsalt.core.NotificationModel
+import com.motionsalt.core.ProcessPlan
 import com.motionsalt.core.TorrentItem
 import com.motionsalt.core.formatBytes
 import com.motionsalt.core.formatDuration
@@ -84,6 +85,8 @@ fun NewJobScreen(
         ?: session.batches.firstOrNull { it.state == "ready" }
         ?: session.batches.firstOrNull()
 
+    val plan = rememberPlanState()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -101,9 +104,13 @@ fun NewJobScreen(
             }
         }
 
+        // Output settings are chosen BEFORE anything downloads and apply to every file.
+        PlanEditor(plan, session, "1. Output settings (applied to every file)")
+        PipelineOptions(plan)
+
         // Source mode selector
         TonalCard {
-            Text("1. Source Input", style = MaterialTheme.typography.titleMedium)
+            Text("2. Add sources", style = MaterialTheme.typography.titleMedium)
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
                     selected = mode == InputSourceMode.Links,
@@ -146,14 +153,14 @@ fun NewJobScreen(
                         onClick = {
                             val urls = linksText.lines().map { it.trim() }.filter { it.isNotEmpty() }
                             SessionRepository.prefs.downloadConnections = connections
-                            SessionRepository.submitLinks(urls, connections)
+                            SessionRepository.submitLinks(urls, connections, plan.snapshot().takeIf { it.autoProcess })
                         },
                         enabled = !session.inputBusy && linksText.isNotBlank(),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(MsIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Download & Inspect Links")
+                        Text(if (plan.autoProcess) "Download & Process Links" else "Download & Inspect Links")
                     }
                 }
 
@@ -239,11 +246,22 @@ fun NewJobScreen(
         }
 
         // Q4 Inspect & Select Section + Q5 Processing & AI Subtitles Config
-        if (activeBatch != null && activeBatch.items.isNotEmpty()) {
+        if (activeBatch != null && activeBatch.autoProcess) {
+            TonalCard {
+                Text("Processing automatically", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "${activeBatch.items.size} video(s) handed to processing so far. Progress for each file is on the Home tab.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(onClick = onJobStarted) { Text("Open job progress") }
+            }
+        } else if (activeBatch != null && activeBatch.items.isNotEmpty()) {
             InspectAndSelectSection(batch = activeBatch)
             if (activeBatch.selection.selectedCount > 0) {
                 ProcessConfigSection(
                     batch = activeBatch,
+                    plan = plan,
                     session = session,
                     onJobStarted = onJobStarted,
                 )
@@ -362,7 +380,10 @@ private fun TorrentActivityCard(tor: TorrentItem, session: SessionState) {
             val selectedBytes = videos.filter { it.index in chosenIndices }.sumOf { it.sizeBytes }
             Text("Selected: ${chosenIndices.size} video(s) · ${formatBytes(selectedBytes)}", style = MaterialTheme.typography.bodySmall)
             Button(
-                onClick = { SessionRepository.selectTorrentFiles(tor.id, chosenIndices.toList()) },
+                onClick = {
+                    val saved = SessionRepository.prefs.plan
+                    SessionRepository.selectTorrentFiles(tor.id, chosenIndices.toList(), saved.takeIf { it.autoProcess })
+                },
                 enabled = chosenIndices.isNotEmpty() && !session.inputBusy,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -450,6 +471,24 @@ private fun BatchDownloadProgressCard(batch: InputBatch) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             val spd = NotificationModel.speedText(p.speedBps) ?: "0 KB/s"
             Text("Downloaded ${formatBytes(p.bytes)} · $spd (total size unknown)", style = MaterialTheme.typography.bodySmall)
+        }
+        p.files.forEach { f ->
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "${f.filename} · " + when (f.state) {
+                        "downloaded" -> "downloaded"
+                        "failed" -> "failed"
+                        "waiting" -> "waiting"
+                        else -> "${f.pct.toInt()}% · ${NotificationModel.speedText(f.speedBps) ?: "starting"}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                )
+                if (f.state == "downloading") {
+                    LinearProgressIndicator(progress = { (f.pct / 100.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                }
+                f.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            }
         }
         if (batch.active) {
             OutlinedButton(onClick = { SessionRepository.cancelBatch(batch.id) }) { Text("Cancel") }
@@ -594,32 +633,58 @@ private fun BatchItemRow(item: BatchItem, selected: Boolean, modifier: Modifier 
 }
 
 
+@Stable
+class PlanState(p: ProcessPlan) {
+    var downscaleEnabled by mutableStateOf(p.downscaleEnabled)
+    var targetHeight by mutableStateOf(p.targetHeight)
+    var preset by mutableStateOf(p.preset)
+    var crf by mutableStateOf(p.crf)
+    var useNvenc by mutableStateOf(p.useNvenc)
+    var outputFormat by mutableStateOf(p.outputFormat)
+    var aiMode by mutableStateOf(p.aiMode)
+    var aiModel by mutableStateOf(p.aiModel)
+    var aiLanguage by mutableStateOf(p.aiLanguage)
+    var aiOutputMode by mutableStateOf(p.aiOutputMode)
+    var autoProcess by mutableStateOf(p.autoProcess)
+    var parallelDownloads by mutableStateOf(p.parallelDownloads)
+
+    fun snapshot() = ProcessPlan(
+        downscaleEnabled, targetHeight, preset, crf, useNvenc, outputFormat,
+        aiMode, aiModel, aiLanguage, aiOutputMode, autoProcess, parallelDownloads,
+    ).normalized()
+}
+
+/** Loads the saved plan once and writes every change back, so settings survive leaving the screen or the app. */
 @Composable
-private fun ProcessConfigSection(
-    batch: InputBatch,
-    session: SessionState,
-    onJobStarted: () -> Unit,
-) {
-    var downscaleEnabled by remember { mutableStateOf(true) }
-    var targetHeight by remember { mutableStateOf("720p") }
-    var preset by remember { mutableStateOf("medium") }
-    var crf by remember { mutableStateOf(23) }
+fun rememberPlanState(): PlanState {
+    val state = remember { PlanState(SessionRepository.prefs.plan) }
+    val current = state.snapshot()
+    LaunchedEffect(current) { SessionRepository.prefs.plan = current }
+    return state
+}
+
+@Composable
+private fun PlanEditor(plan: PlanState, session: SessionState, title: String) {
+    var downscaleEnabled by plan::downscaleEnabled
+    var targetHeight by plan::targetHeight
+    var preset by plan::preset
+    var crf by plan::crf
     val nvencSupported = session.setup?.capabilities?.nvenc == true
-    var useNvenc by remember(nvencSupported) { mutableStateOf(false) }
-    var outputFormat by remember { mutableStateOf("mkv") }
+    var useNvenc by plan::useNvenc
+    var outputFormat by plan::outputFormat
 
     // AI Subtitle Generation (independent of downscaling; OFF by default)
-    var aiMode by remember { mutableStateOf("off") }
-    var aiModel by remember { mutableStateOf("medium") }
-    var aiLanguage by remember { mutableStateOf("auto") }
-    var aiOutputMode by remember { mutableStateOf("external_srt") }
+    var aiMode by plan::aiMode
+    var aiModel by plan::aiModel
+    var aiLanguage by plan::aiLanguage
+    var aiOutputMode by plan::aiOutputMode
     var showLangMenu by remember { mutableStateOf(false) }
 
     val targets = remember { listOf("144p", "240p", "360p", "480p", "540p", "720p", "1080p", "original") }
     val presets = remember { listOf("ultrafast", "fast", "medium", "slow") }
 
     TonalCard {
-        Text("3. Processing Configuration", style = MaterialTheme.typography.titleMedium)
+        Text(title, style = MaterialTheme.typography.titleMedium)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -806,33 +871,62 @@ private fun ProcessConfigSection(
             }
         }
     }
+}
 
-    Button(
-        onClick = {
-            SessionRepository.startJob(
-                JobConfigRequest(
-                    batchId = batch.id,
-                    downscaleEnabled = downscaleEnabled,
-                    targetHeight = targetHeight,
-                    preset = preset,
-                    crf = crf,
-                    useNvenc = useNvenc && nvencSupported,
-                    outputFormat = outputFormat,
-                    aiSubtitles = AiSubtitleRequest(
-                        mode = aiMode,
-                        model = aiModel,
-                        language = aiLanguage,
-                        outputMode = if (outputFormat == "mp4") "external_srt" else aiOutputMode,
-                    ),
-                ),
-                onStarted = onJobStarted,
-            )
-        },
-        enabled = !session.inputBusy && batch.selection.selectedCount > 0,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Icon(MsIcons.Rocket, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("Start Processing (${batch.selection.selectedCount} video(s))")
+@Composable
+private fun ProcessConfigSection(
+    batch: InputBatch,
+    plan: PlanState,
+    session: SessionState,
+    onJobStarted: () -> Unit,
+) {
+    val nvencSupported = session.setup?.capabilities?.nvenc == true
+    val p = plan.snapshot()
+    TonalCard {
+        Text("4. Start processing", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Uses your saved plan: ${if (p.downscaleEnabled) p.targetHeight else "no downscale"} · ${p.outputFormat.uppercase()}" +
+                (if (p.aiMode != "off") " · AI subtitles" else ""),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(
+            onClick = { SessionRepository.startJob(p.toJobConfig(batch.id, nvencSupported), onStarted = onJobStarted) },
+            enabled = !session.inputBusy && batch.selection.selectedCount > 0,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(MsIcons.Rocket, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Start Processing (${batch.selection.selectedCount} video(s))")
+        }
+    }
+}
+
+@Composable
+private fun PipelineOptions(plan: PlanState) {
+    TonalCard {
+        Text("Download pipeline", style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Process while downloading", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Each video starts processing as soon as it has fully downloaded and passed its size check, while the next one keeps downloading.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = plan.autoProcess, onCheckedChange = { plan.autoProcess = it })
+        }
+        Text("Files downloaded at the same time: ${plan.parallelDownloads}", style = MaterialTheme.typography.labelLarge)
+        Slider(
+            value = plan.parallelDownloads.toFloat(),
+            onValueChange = { plan.parallelDownloads = it.toInt().coerceIn(1, 4) },
+            valueRange = 1f..4f,
+            steps = 2,
+        )
     }
 }

@@ -311,6 +311,7 @@ data class BatchProgress(
     val bytes: Long,
     val totalBytes: Long?,
     val speedBps: Double,
+    val files: List<FileTransfer> = emptyList(),
 ) {
     companion object {
         fun parse(r: JSONObject?): BatchProgress = BatchProgress(
@@ -321,6 +322,7 @@ data class BatchProgress(
             bytes = r?.optLong("bytes", 0L) ?: 0L,
             totalBytes = if (r == null || r.isNull("total_bytes")) null else r.optLong("total_bytes", 0L),
             speedBps = r?.optDouble("speed_bps", 0.0) ?: 0.0,
+            files = r?.optJSONArray("files").objects().map { FileTransfer.parse(it) },
         )
     }
 }
@@ -350,6 +352,8 @@ data class InputBatch(
     val selection: BatchSelection,
     val progress: BatchProgress,
     val errors: List<BatchError>,
+    val autoProcess: Boolean = false,
+    val jobId: String? = null,
 ) {
     val active: Boolean
         get() = state in setOf("downloading", "inspecting")
@@ -364,6 +368,8 @@ data class InputBatch(
             selection = BatchSelection.parse(r.optJSONObject("selection")),
             progress = BatchProgress.parse(r.optJSONObject("progress")),
             errors = r.optJSONArray("errors").toObjectList { BatchError.parse(it) },
+            autoProcess = r.optBoolean("auto_process", false),
+            jobId = r.s("job_id"),
         )
     }
 }

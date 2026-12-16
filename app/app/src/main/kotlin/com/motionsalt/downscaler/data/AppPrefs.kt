@@ -48,6 +48,11 @@ class AppPrefs(ctx: Context) {
         get() = sp.getBoolean("torrent_risk_accepted", false)
         set(v) { sp.edit().putBoolean("torrent_risk_accepted", v).apply() }
 
+    /** The processing plan chosen before downloading; applied to every file of a batch. */
+    var plan: com.motionsalt.core.ProcessPlan
+        get() = com.motionsalt.core.ProcessPlan.fromStoredJson(sp.getString("process_plan", null))
+        set(v) { sp.edit().putString("process_plan", v.toStoredJson()).apply() }
+
     var downloadTreeUri: String?
         get() = sp.getString("download_tree_uri", null)
         set(v) { sp.edit().putString("download_tree_uri", v).apply() }
