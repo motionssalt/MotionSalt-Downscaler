@@ -1,11 +1,10 @@
-"""Integration & security tests for GitHub Actions download handoff, scoped transfer tokens, selected ZIP, and structured telemetry."""
+"""Integration & security tests for GitHub Actions download backend, transfer handoff, and selected ZIPs."""
 from __future__ import annotations
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,11 +14,14 @@ import zipfile
 
 from fastapi.testclient import TestClient
 import pytest
+import requests
 import uvicorn
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "github-runner"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
+import benchmark_backends  # noqa: E402
 import msd_gh_downloader as gh_dl  # noqa: E402
 from msd.context import Context  # noqa: E402
 from msd.server import create_app  # noqa: E402
@@ -44,7 +46,7 @@ def test_assets_github_templates_match_canonical():
     assets = ROOT / "app" / "app" / "src" / "main" / "assets" / "github"
     for name in ("msd-remote-download.yml", "msd_gh_downloader.py"):
         assert (assets / name).read_text(encoding="utf-8") == (gr / name).read_text(encoding="utf-8")
-    compile((gr / "msd_gh_downloader.py").read_text(encoding="utf-8"), name, "exec")
+    compile((gr / "msd_gh_downloader.py").read_text(encoding="utf-8"), "msd_gh_downloader.py", "exec")
 
 
 def test_event_bus_and_downloader_scrub_github_pats(ctx):
@@ -73,12 +75,13 @@ def test_selected_files_zip_only_packages_requested_subset(ctx, client):
     )
     assert r.status_code == 202
     pid = r.json()["id"]
+    st = None
     for _ in range(200):
         st = client.get(f"/api/v1/package/{pid}").json()
         if st["state"] not in ("queued", "running"):
             break
         time.sleep(0.02)
-    assert st["state"] == "completed"
+    assert st is not None and st["state"] == "completed"
     assert st["file_count"] == 2
     packed = client.get("/api/v1/files/j_sel?package=true").json()["files"]
     assert len(packed) == 1
@@ -89,7 +92,7 @@ def test_selected_files_zip_only_packages_requested_subset(ctx, client):
         assert sorted(zf.namelist()) == ["S01/ep1.mkv", "S01/ep1.srt"]
 
 
-def test_transfer_token_is_strictly_scoped_and_rejects_tampered_sha(ctx, client, tmp_path):
+def test_transfer_token_is_strictly_scoped_and_rejects_tampered_sha(ctx, client):
     s1 = client.post("/api/v1/transfers/sessions", json={"remote_job_id": "job1", "expected_files": 1}).json()
     s2 = client.post("/api/v1/transfers/sessions", json={"remote_job_id": "job2", "expected_files": 1}).json()
     t1, tok1 = s1["id"], s1["transfer_token"]
@@ -129,17 +132,54 @@ def test_transfer_token_is_strictly_scoped_and_rejects_tampered_sha(ctx, client,
 
 def test_ssrf_and_zip_slip_guards(tmp_path):
     ctx = Context(token="tok_ssrf", content_dir=str(tmp_path), start_heartbeat=False, start_memguard=False, allow_private_urls=False)
-    app = create_app(ctx)
-    c = TestClient(app)
-    hdr = {"Authorization": "Bearer tok_ssrf"}
-    tid = c.post("/api/v1/transfers/sessions", json={"expected_files": 1}, headers=hdr).json()["id"]
+    try:
+        with TestClient(create_app(ctx)) as c:
+            hdr = {"Authorization": "Bearer tok_ssrf"}
+            tid = c.post("/api/v1/transfers/sessions", json={"expected_files": 1}, headers=hdr).json()["id"]
+            r = c.post(f"/api/v1/transfers/{tid}/pull-artifact", json={"url": "https://127.0.0.1/a.zip"}, headers=hdr)
+            assert r.status_code == 422
+            r2 = c.post(f"/api/v1/transfers/{tid}/pull-artifact", json={"url": "http://169.254.169.254/latest/meta-data"}, headers=hdr)
+            assert r2.status_code == 422
+    finally:
+        ctx.close()
 
-    # Loopback & metadata IPs rejected when allow_private_urls=False
-    r = c.post(f"/api/v1/transfers/{tid}/pull-artifact", json={"url": "https://127.0.0.1/a.zip"}, headers=hdr)
-    assert r.status_code == 422
-    r2 = c.post(f"/api/v1/transfers/{tid}/pull-artifact", json={"url": "http://169.254.169.254/latest/meta-data"}, headers=hdr)
-    assert r2.status_code == 422
-    ctx.close()
+
+def test_github_transfer_cancellation_and_restart_recovery(tmp_path):
+    c1 = Context(token="tok_rec", content_dir=str(tmp_path), start_heartbeat=False, start_memguard=False)
+    try:
+        with TestClient(create_app(c1)) as cli:
+            hdr = {"Authorization": "Bearer tok_rec"}
+            sess = cli.post(
+                "/api/v1/transfers/sessions",
+                json={"remote_job_id": "rec_job", "expected_files": 1, "auto_process": {"target_height": "360p"}},
+                headers=hdr,
+            ).json()
+            tid, ttok = sess["id"], sess["transfer_token"]
+            cli.post(
+                f"/api/v1/transfers/{tid}/events",
+                json={"workflow_state": "downloading", "current_operation": "Downloading ep1.mkv"},
+                headers={"Authorization": f"Bearer {ttok}"},
+            )
+            cancel_res = cli.post(f"/api/v1/transfers/{tid}/cancel", headers={"Authorization": f"Bearer {ttok}"})
+            assert cancel_res.status_code == 200
+            assert cancel_res.json()["workflow_state"] == "cancelled"
+
+            # Second session left active before simulated runtime restart recovers as interrupted
+            s2 = cli.post("/api/v1/transfers/sessions", json={"remote_job_id": "rec_job_2", "expected_files": 1}, headers=hdr).json()
+            cli.post(
+                f"/api/v1/transfers/{s2['id']}/events",
+                json={"workflow_state": "transferring_to_colab"},
+                headers={"Authorization": f"Bearer {s2['transfer_token']}"},
+            )
+            s2_id = s2["id"]
+    finally:
+        c1.close()
+
+    c2 = Context(token="tok_rec", content_dir=str(tmp_path), start_heartbeat=False, start_memguard=False)
+    try:
+        assert c2.transfers.get(s2_id)["state"] == "interrupted"
+    finally:
+        c2.close()
 
 
 def test_real_end_to_end_producer_consumer_and_structured_events(tmp_path):
@@ -149,7 +189,6 @@ def test_real_end_to_end_producer_consumer_and_structured_events(tmp_path):
     data1 = vid1.read_bytes()
     data2 = vid2.read_bytes()
 
-    # Slow video_02 slightly so video_01 reliably starts Colab FFmpeg processing before video_02 finishes!
     class MediaSrv(BaseHTTPRequestHandler):
         def do_HEAD(self):
             d = data1 if "video_01" in self.path else data2
@@ -167,7 +206,7 @@ def test_real_end_to_end_producer_consumer_and_structured_events(tmp_path):
                 mid = len(d) // 2
                 self.wfile.write(d[:mid])
                 self.wfile.flush()
-                time.sleep(1.2)
+                time.sleep(0.8)
                 self.wfile.write(d[mid:])
             else:
                 self.wfile.write(d)
@@ -178,89 +217,94 @@ def test_real_end_to_end_producer_consumer_and_structured_events(tmp_path):
     media_srv = ThreadingHTTPServer(("127.0.0.1", 0), MediaSrv)
     threading.Thread(target=media_srv.serve_forever, daemon=True).start()
 
-    # Real live Colab uvicorn server
     colab_dir = tmp_path / "colab"
     ctx = Context(token="colab_tok_e2e", content_dir=str(colab_dir), start_heartbeat=False, start_memguard=False, allow_private_urls=True)
     app = create_app(ctx)
     sock_srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     srv_thread = threading.Thread(target=sock_srv.run, daemon=True)
     srv_thread.start()
-    port = None
-    for _ in range(100):
-        if sock_srv.started and sock_srv.servers:
-            port = sock_srv.servers[0].sockets[0].getsockname()[1]
-            break
-        time.sleep(0.05)
-    assert port is not None
-    colab_url = f"http://127.0.0.1:{port}"
 
-    # Real local bare git repo + runner checkout so GitStatePublisher commits refs/heads/msd-state/{job_id}
-    bare = tmp_path / "bare.git"
-    work_repo = tmp_path / "runner_repo"
-    subprocess.run(["git", "init", "--bare", str(bare)], check=True, capture_output=True)
-    subprocess.run(["git", "clone", str(bare), str(work_repo)], check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.name", "Test"], cwd=work_repo, check=True)
-    subprocess.run(["git", "config", "user.email", "t@t.local"], cwd=work_repo, check=True)
-    (work_repo / "README.md").write_text("test\n")
-    subprocess.run(["git", "add", "README.md"], cwd=work_repo, check=True)
-    subprocess.run(["git", "commit", "-m", "init"], cwd=work_repo, check=True)
-    subprocess.run(["git", "push", "origin", "HEAD"], cwd=work_repo, check=True, capture_output=True)
+    try:
+        port = None
+        for _ in range(100):
+            if sock_srv.started and sock_srv.servers:
+                port = sock_srv.servers[0].sockets[0].getsockname()[1]
+                break
+            time.sleep(0.05)
+        assert port is not None
+        colab_url = f"http://127.0.0.1:{port}"
 
-    import requests
-    sess = requests.post(
-        f"{colab_url}/api/v1/transfers/sessions",
-        json={
-            "remote_job_id": "ghjob_01",
-            "expected_files": 2,
-            "auto_process": {"downscale_enabled": True, "target_height": "360p", "preset": "ultrafast", "use_nvenc": False},
-        },
-        headers={"Authorization": "Bearer colab_tok_e2e"},
-        timeout=10,
-    ).json()
-    tid, ttok, colab_jid = sess["id"], sess["transfer_token"], sess["job_id"]
-    assert colab_jid
+        bare = tmp_path / "bare.git"
+        work_repo = tmp_path / "runner_repo"
+        subprocess.run(["git", "init", "--bare", str(bare)], check=True, capture_output=True)
+        subprocess.run(["git", "clone", str(bare), str(work_repo)], check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=work_repo, check=True)
+        subprocess.run(["git", "config", "user.email", "t@t.local"], cwd=work_repo, check=True)
+        (work_repo / "README.md").write_text("test\n")
+        subprocess.run(["git", "add", "README.md"], cwd=work_repo, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=work_repo, check=True)
+        subprocess.run(["git", "push", "origin", "HEAD"], cwd=work_repo, check=True, capture_output=True)
 
-    res = gh_dl.run_job(
-        job_id="ghjob_01",
-        urls=[
-            f"http://127.0.0.1:{media_srv.server_port}/video_01.mp4",
-            f"http://127.0.0.1:{media_srv.server_port}/video_02.mp4",
-        ],
-        out_dir=tmp_path / "runner_out",
-        colab_url=colab_url,
-        transfer_id=tid,
-        transfer_token=ttok,
-        transfer_mode="direct_colab",
-        repo_dir=work_repo,
-        enable_git_state=True,
-    )
-    assert res["workflow_state"] == "transfer_completed"
-    assert len(res["files"]) == 2
-    assert all(f["verification_status"] == "completed" for f in res["files"])
-    assert all(f["transfer_status"] == "completed" for f in res["files"])
-    assert len(res["timeline"]) >= 8
+        sess = requests.post(
+            f"{colab_url}/api/v1/transfers/sessions",
+            json={
+                "remote_job_id": "ghjob_01",
+                "expected_files": 2,
+                "auto_process": {"downscale_enabled": True, "target_height": "360p", "preset": "ultrafast", "use_nvenc": False},
+            },
+            headers={"Authorization": "Bearer colab_tok_e2e"},
+            timeout=10,
+        ).json()
+        tid, ttok, colab_jid = sess["id"], sess["transfer_token"], sess["job_id"]
+        assert colab_jid
 
-    # Wait for Colab streaming processing job to finish both videos cleanly!
-    final_job = None
-    for _ in range(200):
-        j = requests.get(f"{colab_url}/api/v1/jobs/{colab_jid}", headers={"Authorization": "Bearer colab_tok_e2e"}).json()
-        if j["state"] in ("completed", "failed", "cancelled"):
-            final_job = j
-            break
-        time.sleep(0.1)
-    assert final_job is not None and final_job["state"] == "completed"
-    assert final_job["counts"]["done"] == 2
+        res = gh_dl.run_job(
+            job_id="ghjob_01",
+            urls=[
+                f"http://127.0.0.1:{media_srv.server_port}/video_01.mp4",
+                f"http://127.0.0.1:{media_srv.server_port}/video_02.mp4",
+            ],
+            out_dir=tmp_path / "runner_out",
+            colab_url=colab_url,
+            transfer_id=tid,
+            transfer_token=ttok,
+            transfer_mode="direct_colab",
+            repo_dir=work_repo,
+            enable_git_state=True,
+        )
+        assert res["workflow_state"] == "transfer_completed", res
+        assert len(res["files"]) == 2
+        assert all(f["verification_status"] == "completed" for f in res["files"])
+        assert all(f["transfer_status"] == "completed" for f in res["files"])
+        assert len(res["timeline"]) >= 8
 
-    # Confirm msd-state/ghjob_01 was written cleanly onto bare remote
-    state_json = subprocess.check_output(["git", "--git-dir", str(bare), "show", "refs/heads/msd-state/ghjob_01:state.json"], text=True)
-    parsed_state = json.loads(state_json)
-    assert parsed_state["workflow_state"] == "transfer_completed"
-    assert parsed_state["job_id"] == "ghjob_01"
+        final_job = None
+        for _ in range(200):
+            j = requests.get(
+                f"{colab_url}/api/v1/jobs/{colab_jid}",
+                headers={"Authorization": "Bearer colab_tok_e2e"},
+                timeout=10,
+            ).json()
+            if j["state"] in ("completed", "failed", "cancelled"):
+                final_job = j
+                break
+            time.sleep(0.1)
+        assert final_job is not None and final_job["state"] == "completed", final_job
+        assert final_job["counts"]["done"] == 2
 
-    sock_srv.should_exit = True
-    srv_thread.join(timeout=5)
-    media_srv.shutdown()
-    ctx.close()
+        state_json = subprocess.check_output(
+            ["git", "--git-dir", str(bare), "show", "refs/heads/msd-state/ghjob_01:state.json"],
+            text=True,
+        )
+        parsed_state = json.loads(state_json)
+        assert parsed_state["workflow_state"] == "transfer_completed"
+        assert parsed_state["job_id"] == "ghjob_01"
+    finally:
+        sock_srv.should_exit = True
+        srv_thread.join(timeout=5)
+        media_srv.shutdown()
+        media_srv.server_close()
+        ctx.close()
 
 
 def test_artifact_fallback_and_quota_enforcement(tmp_path):
@@ -285,72 +329,88 @@ def test_artifact_fallback_and_quota_enforcement(tmp_path):
     srv = ThreadingHTTPServer(("127.0.0.1", 0), OneSrv)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
-    # Over-quota rejection
-    over = gh_dl.run_job(
-        job_id="gh_over",
-        urls=[f"http://127.0.0.1:{srv.server_port}/clip.mp4"],
-        out_dir=tmp_path / "out_over",
-        transfer_mode="artifact",
-        artifact_quota_bytes=100,
-        enable_git_state=False,
-    )
-    assert over["workflow_state"] == "failed"
-    assert "500 MB" in (over.get("error") or "")
+    art_srv = None
+    ctx = None
+    try:
+        over = gh_dl.run_job(
+            job_id="gh_over",
+            urls=[f"http://127.0.0.1:{srv.server_port}/clip.mp4"],
+            out_dir=tmp_path / "out_over",
+            transfer_mode="artifact",
+            artifact_quota_bytes=100,
+            enable_git_state=False,
+        )
+        assert over["workflow_state"] == "failed"
+        assert "500 MB" in (over.get("error") or "")
 
-    # Within-quota artifact staging + Colab pull-artifact extraction
-    ok = gh_dl.run_job(
-        job_id="gh_ok",
-        urls=[f"http://127.0.0.1:{srv.server_port}/clip.mp4"],
-        out_dir=tmp_path / "out_ok",
-        transfer_mode="artifact",
-        artifact_quota_bytes=50 * 1024 * 1024,
-        enable_git_state=False,
-    )
-    assert ok["workflow_state"] == "download_completed"
-    art_zip = tmp_path / "artifact.zip"
-    with zipfile.ZipFile(art_zip, "w") as zf:
-        zf.write(tmp_path / "out_ok" / "artifacts" / "clip.mp4", "clip.mp4")
+        ok = gh_dl.run_job(
+            job_id="gh_ok",
+            urls=[f"http://127.0.0.1:{srv.server_port}/clip.mp4"],
+            out_dir=tmp_path / "out_ok",
+            transfer_mode="artifact",
+            artifact_quota_bytes=50 * 1024 * 1024,
+            enable_git_state=False,
+        )
+        assert ok["workflow_state"] == "download_completed"
+        art_zip = tmp_path / "artifact.zip"
+        with zipfile.ZipFile(art_zip, "w") as zf:
+            zf.write(tmp_path / "out_ok" / "artifacts" / "clip.mp4", "clip.mp4")
+        zip_bytes = art_zip.read_bytes()
 
-    zip_bytes = art_zip.read_bytes()
+        class ArtSrv(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(zip_bytes)))
+                self.end_headers()
+                self.wfile.write(zip_bytes)
 
-    class ArtSrv(BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(zip_bytes)))
-            self.end_headers()
-            self.wfile.write(zip_bytes)
+            def log_message(self, *a):
+                pass
 
-        def log_message(self, *a):
-            pass
+        art_srv = ThreadingHTTPServer(("127.0.0.1", 0), ArtSrv)
+        threading.Thread(target=art_srv.serve_forever, daemon=True).start()
 
-    art_srv = ThreadingHTTPServer(("127.0.0.1", 0), ArtSrv)
-    threading.Thread(target=art_srv.serve_forever, daemon=True).start()
+        ctx = Context(token="tok_art", content_dir=str(tmp_path / "c_art"), start_heartbeat=False, start_memguard=False, allow_private_urls=True)
+        with TestClient(create_app(ctx)) as c:
+            hdr = {"Authorization": "Bearer tok_art"}
+            sess = c.post(
+                "/api/v1/transfers/sessions",
+                json={"remote_job_id": "gh_ok", "expected_files": 1},
+                headers=hdr,
+            ).json()
+            tid = sess["id"]
+            sha = hashlib.sha256(data).hexdigest()
+            pull = c.post(
+                f"/api/v1/transfers/{tid}/pull-artifact",
+                json={"url": f"http://127.0.0.1:{art_srv.server_port}/art.zip", "expected_files": [{"filename": "clip.mp4", "sha256": sha}]},
+                headers=hdr,
+            )
+            assert pull.status_code == 202
+            st = None
+            for _ in range(200):
+                st = c.get(f"/api/v1/transfers/{tid}", headers=hdr).json()
+                if st["state"] in ("completed", "failed"):
+                    break
+                time.sleep(0.05)
+            assert st is not None and st["state"] == "completed", st
+            assert len(st["transferred_files"]) == 1 and st["transferred_files"][0]["verified"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        if art_srv is not None:
+            art_srv.shutdown()
+            art_srv.server_close()
+        if ctx is not None:
+            ctx.close()
 
-    ctx = Context(token="tok_art", content_dir=str(tmp_path / "c_art"), start_heartbeat=False, start_memguard=False, allow_private_urls=True)
-    app = create_app(ctx)
-    c = TestClient(app)
-    hdr = {"Authorization": "Bearer tok_art"}
-    sess = c.post(
-        "/api/v1/transfers/sessions",
-        json={"remote_job_id": "gh_ok", "expected_files": 1},
-        headers=hdr,
-    ).json()
-    tid = sess["id"]
-    sha = hashlib.sha256(data).hexdigest()
-    pull = c.post(
-        f"/api/v1/transfers/{tid}/pull-artifact",
-        json={"url": f"http://127.0.0.1:{art_srv.server_port}/art.zip", "expected_files": [{"filename": "clip.mp4", "sha256": sha}]},
-        headers=hdr,
-    )
-    assert pull.status_code == 202
-    for _ in range(200):
-        st = c.get(f"/api/v1/transfers/{tid}", headers=hdr).json()
-        if st["state"] in ("completed", "failed"):
-            break
-        time.sleep(0.05)
-    assert st["state"] == "completed"
-    assert len(st["transferred_files"]) == 1 and st["transferred_files"][0]["verified"]
 
-    srv.shutdown()
-    art_srv.shutdown()
-    ctx.close()
+def test_benchmark_harness_produces_valid_timings():
+    res = benchmark_backends.run_benchmark(duration_s=1.0)
+    assert res["total_input_bytes"] > 0
+    a = res["workflows"]["colab_direct_streaming"]
+    b = res["workflows"]["github_actions_producer_consumer"]
+    assert a["job_state"] == "completed"
+    assert b["job_state"] == "completed"
+    assert b["workflow_state"] == "transfer_completed"
+    assert a["total_duration_s"] > 0
+    assert b["total_duration_s"] > 0

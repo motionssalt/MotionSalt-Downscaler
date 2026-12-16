@@ -1,5 +1,4 @@
 name: backend-tests
-
 on:
   push:
     branches: [main]
@@ -13,7 +12,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,7 +24,11 @@ jobs:
         run: pip install -r backend/requirements-dev.txt
       - name: Run tests
         working-directory: backend
-        run: set -o pipefail; python -m pytest -v --maxfail=5 2>&1 | tee "$RUNNER_TEMP/pytest.log"
+        run: |
+          set -o pipefail
+          timeout 240 python -m pytest -v --maxfail=5 2>&1 | tee "$RUNNER_TEMP/pytest.log"
+          echo "=== BENCHMARK_BACKENDS ===" | tee -a "$RUNNER_TEMP/pytest.log"
+          python ../scripts/benchmark_backends.py 2>&1 | tee -a "$RUNNER_TEMP/pytest.log"
       - name: Publish test log to ci-logs
         if: always()
         env:

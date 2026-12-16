@@ -118,6 +118,8 @@ class GitStatePublisher:
         self.work_dir = Path(tempfile.mkdtemp(prefix="msd-state-"))
         self.enabled = False
         self._lock = threading.Lock()
+        self._last_cancel_check = 0.0
+        self._cancel_cached = False
         self._init_worktree()
 
     def _git(self, args: list[str], cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess:
@@ -177,9 +179,16 @@ class GitStatePublisher:
     def is_cancelled(self) -> bool:
         if not self.enabled:
             return False
+        if self._cancel_cached:
+            return True
+        now = time.monotonic()
+        if now - self._last_cancel_check < 4.0:
+            return False
+        self._last_cancel_check = now
         try:
             p = self._git(["ls-remote", "origin", f"refs/heads/msd-cancel/{self.job_id}"], check=False)
-            return bool(p.returncode == 0 and p.stdout.strip())
+            self._cancel_cached = bool(p.returncode == 0 and p.stdout.strip())
+            return self._cancel_cached
         except Exception:
             return False
 
@@ -207,6 +216,7 @@ class ProgressBroadcaster:
         self.transfer_token = transfer_token or ""
         self.git_pub = git_pub
         self.lock = threading.RLock()
+        self._flush_lock = threading.Lock()
         self.started_ts = time.time()
         self._last_colab_push = 0.0
         self._last_git_push = 0.0
@@ -350,8 +360,12 @@ class ProgressBroadcaster:
         self._flush(snap, None, force=True)
 
     def _flush(self, snap: dict, event: dict | None, *, force: bool):
+        with self._flush_lock:
+            self._flush_locked(snap, event, force=force)
+
+    def _flush_locked(self, snap: dict, event: dict | None, *, force: bool):
         self.out_state_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.out_state_path.with_suffix(".tmp")
+        tmp = self.out_state_path.with_name(f".tmp.{self.out_state_path.name}.{threading.get_ident()}")
         tmp.write_text(json.dumps(snap, indent=2), encoding="utf-8")
         os.replace(tmp, self.out_state_path)
 
@@ -510,6 +524,8 @@ def run_job(
         git_pub=git_pub,
     )
     cancel_ev = threading.Event()
+    transfer_q: queue.Queue[tuple | None] = queue.Queue()
+    xfer_thread: threading.Thread | None = None
     direct_enabled = bool(colab_url and transfer_id and transfer_token) and transfer_mode != "artifact"
 
     def check_cancel():
@@ -527,8 +543,9 @@ def run_job(
             operation=f"Checking available storage ({disk_free / (1024 ** 3):.1f} GB free).",
         )
         bc.emit(workflow_state="runner_initializing", stage="initialization", operation="Preparing download engine.")
-        bc.state["benchmarks"]["init_done_at"] = time.time()
-        bc.state["benchmarks"]["init_duration_s"] = round(bc.state["benchmarks"]["init_done_at"] - bc.started_ts, 2)
+        with bc.lock:
+            bc.state["benchmarks"]["init_done_at"] = time.time()
+            bc.state["benchmarks"]["init_duration_s"] = round(bc.state["benchmarks"]["init_done_at"] - bc.started_ts, 2)
 
         # 2. Source inspection
         bc.emit(workflow_state="runner_initializing", stage="source_inspection", operation="Connecting to download source.")
@@ -594,7 +611,6 @@ def run_job(
         )
 
         # 3. Producer-consumer pipeline: download files & immediately transfer each verified file!
-        transfer_q: queue.Queue[tuple | None] = queue.Queue()
         transfer_errors: list[str] = []
         artifact_used_bytes = [0]
         dl_errors: list[str] = []
@@ -713,8 +729,9 @@ def run_job(
                     status="completed",
                 )
             if xfer_t0 is not None:
-                bc.state["benchmarks"]["transfer_done_at"] = time.time()
-                bc.state["benchmarks"]["transfer_duration_s"] = round(time.monotonic() - xfer_t0, 2)
+                with bc.lock:
+                    bc.state["benchmarks"]["transfer_done_at"] = time.time()
+                    bc.state["benchmarks"]["transfer_duration_s"] = round(time.monotonic() - xfer_t0, 2)
 
         xfer_thread = threading.Thread(target=transfer_worker, daemon=True, name="msd-xfer-worker")
         xfer_thread.start()
@@ -763,8 +780,9 @@ def run_job(
                                 continue
                             if first:
                                 first = False
-                                if bc.state["benchmarks"]["first_byte_at"] is None:
-                                    bc.state["benchmarks"]["first_byte_at"] = time.time()
+                                with bc.lock:
+                                    if bc.state["benchmarks"]["first_byte_at"] is None:
+                                        bc.state["benchmarks"]["first_byte_at"] = time.time()
                                 ct = (resp.headers.get("Content-Type") or "").lower()
                                 low = chunk[:256].lstrip().lower()
                                 if "text/html" in ct and (low.startswith(b"<!doctype html") or low.startswith(b"<html")):
@@ -852,8 +870,9 @@ def run_job(
                     error=err,
                 )
 
-        bc.state["benchmarks"]["download_done_at"] = time.time()
-        bc.state["benchmarks"]["download_duration_s"] = round(time.monotonic() - dl_t0, 2)
+        with bc.lock:
+            bc.state["benchmarks"]["download_done_at"] = time.time()
+            bc.state["benchmarks"]["download_duration_s"] = round(time.monotonic() - dl_t0, 2)
         if not dl_errors:
             bc.emit(
                 workflow_state="download_completed",
@@ -880,7 +899,8 @@ def run_job(
             except requests.RequestException:
                 pass
 
-        bc.state["benchmarks"]["total_duration_s"] = round(time.time() - bc.started_ts, 2)
+        with bc.lock:
+            bc.state["benchmarks"]["total_duration_s"] = round(time.time() - bc.started_ts, 2)
         if not final_ok:
             bc.emit(
                 workflow_state="failed",
@@ -926,6 +946,13 @@ def run_job(
         bc.flush_now()
         return bc.state
     finally:
+        cancel_ev.set()
+        try:
+            transfer_q.put_nowait(None)
+        except Exception:
+            pass
+        if xfer_thread is not None and xfer_thread.is_alive():
+            xfer_thread.join(timeout=5)
         if git_pub:
             git_pub.close()
 
