@@ -1,0 +1,79 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.7.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core:processResources NO-SOURCE
+> Task :core:processTestResources NO-SOURCE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :colabhost:preBuild UP-TO-DATE
+> Task :colabhost:preDebugBuild UP-TO-DATE
+> Task :colabhost:processDebugNavigationResources
+> Task :app:processDebugNavigationResources
+> Task :colabhost:generateDebugResources
+> Task :colabhost:packageDebugResources
+> Task :colabhost:javaPreCompileDebug
+> Task :colabhost:parseDebugLocalResources
+> Task :app:javaPreCompileDebug
+> Task :colabhost:writeDebugAarMetadata
+> Task :app:parseDebugLocalResources
+> Task :colabhost:generateDebugRFile
+> Task :app:mapDebugSourceSetPaths
+> Task :app:checkDebugAarMetadata
+> Task :app:generateDebugRFile
+> Task :app:compileDebugNavigationResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :colabhost:extractDeepLinksDebug
+> Task :colabhost:mapDebugSourceSetPaths
+> Task :colabhost:compileDebugLibraryResources
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :colabhost:generateDebugAssets UP-TO-DATE
+> Task :colabhost:mergeDebugAssets
+> Task :colabhost:processDebugManifest
+> Task :app:mergeDebugAssets
+> Task :app:mergeDebugResources
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:mergeDebugUnitTestManifest
+> Task :app:processDebugUnitTestManifest
+> Task :app:processDebugManifestForPackage
+> Task :app:processDebugResources
+> Task :app:packageDebugUnitTestForUnitTest
+> Task :app:generateDebugUnitTestConfig
+> Task :core:compileKotlin
+> Task :core:compileJava NO-SOURCE
+> Task :core:classes UP-TO-DATE
+> Task :core:jar
+
+> Task :core:compileTestKotlin FAILED
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/DownloadActivityModelsTest.kt:49:51 Argument type mismatch: actual type is 'String', but 'Gpu?' was expected.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/DownloadActivityModelsTest.kt:49:63 Argument type mismatch: actual type is 'Double', but 'Int' was expected.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/DownloadActivityModelsTest.kt:49:94 Null cannot be a value of a non-null type 'String'.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/DownloadActivityModelsTest.kt:49:103 Argument type mismatch: actual type is 'Double', but 'Long' was expected.
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/test/kotlin/com/motionsalt/core/DownloadActivityModelsTest.kt:49:109 Too many arguments for 'constructor(sessionId: String, runtimeId: String, gpu: Gpu?, setupState: String, setupPercent: Int, setupStep: String?, activeJob: String?, queueLength: Int, diskFreeGb: Double?, watchdog: String, lastSeq: Long, activityRev: Long): Health'.
+
+> Task :colabhost:compileDebugKotlin
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1797393806990.json
+
+[Incubating] Problems report is available at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':core:compileTestKotlin' (registered by plugin 'org.jetbrains.kotlin.jvm').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 38s
+39 actionable tasks: 39 executed
