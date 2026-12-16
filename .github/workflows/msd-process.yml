@@ -110,6 +110,23 @@ jobs:
         run: |
           python -c "import faster_whisper" 2>/dev/null || python -m pip install -q faster-whisper 'av>=11,<17'
 
+      - name: Start test fixture (simulation jobs only)
+        env:
+          GH_TOKEN: ${{ secrets.MSD_STORE_TOKEN }}
+          STORE_REPO: ${{ github.repository_owner }}/motionsalt-download-runner
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          set -euo pipefail
+          sim="$(gh api "repos/$STORE_REPO/contents/jobs/$JOB_ID.json" -H "Accept: application/vnd.github.raw+json" \
+            | python -c "import json,sys; j=json.load(sys.stdin); print('true' if j.get('sim_fixture') else 'false')" 2>/dev/null || echo false)"
+          if [ "$sim" = "true" ]; then
+            nohup setsid python scripts/sim_fixture.py 8765 >/dev/null 2>&1 &
+            sleep 2
+            echo "MSD_ALLOW_PRIVATE=1" >> "$GITHUB_ENV"
+            echo "MSD_SIM_COPY_VIDEO=1" >> "$GITHUB_ENV"
+            echo "sim fixture started (test job)"
+          fi
+
       - name: Run private media pipeline
         env:
           GH_TOKEN: ${{ secrets.MSD_STORE_TOKEN }}

@@ -324,6 +324,8 @@ def validate_job(job, *, job_id: str | None = None):
 
 def detect_encoder(*, allow_gpu: bool = True, force_cpu: bool = False) -> str:
     global _ENCODER_CACHE
+    if os.environ.get("MSD_SIM_COPY_VIDEO") == "1":
+        return "copy"  # test-only: stream-copy video so large-workload simulations are I/O bound
     if force_cpu or not allow_gpu:
         return "libx265"
     with _ENCODER_LOCK:
@@ -393,7 +395,9 @@ def encode_cmd(
     elif audio_mode == "opus":
         cmd += ["-c:a", "libopus", "-b:a", "128k"]
 
-    if encoder == "hevc_nvenc":
+    if encoder == "copy":
+        pass
+    elif encoder == "hevc_nvenc":
         nv_preset = {"ultrafast": "p1", "fast": "p3", "medium": "p5", "slow": "p6"}.get(eff_preset, "p5")
         cmd += [f"-c:v:{v_out_idx}", "hevc_nvenc", f"-preset:v:{v_out_idx}", nv_preset]
         if crf is None:
@@ -409,7 +413,7 @@ def encode_cmd(
         else:
             cmd += [f"-crf:v:{v_out_idx}", crf]
 
-    if height and height < src_height:  # never upscale
+    if encoder != "copy" and height and height < src_height:  # never upscale
         cmd += [f"-filter:v:{v_out_idx}", f"scale=-2:{height}"]
     if container == "mp4":
         cmd += ["-movflags", "+faststart"]
