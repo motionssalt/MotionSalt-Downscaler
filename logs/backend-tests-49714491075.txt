@@ -1,0 +1,135 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 183 items
+
+tests/test_auth.py ...........                                           [  6%]
+tests/test_colab.py .............                                        [ 13%]
+tests/test_connection.py .............................                   [ 28%]
+tests/test_dlog.py ...........                                           [ 34%]
+tests/test_events.py .......                                             [ 38%]
+tests/test_heartbeat.py .......                                          [ 42%]
+tests/test_inputs_http.py ...F                                           [ 44%]
+tests/test_keepalive.py ..............                                   [ 52%]
+tests/test_memguard.py .............                                     [ 59%]
+tests/test_misc.py ..                                                    [ 60%]
+tests/test_notebook.py .                                                 [ 61%]
+tests/test_setup.py ..                                                   [ 62%]
+tests/test_subtitles.py .............                                    [ 69%]
+tests/test_torrent_real.py FF                                            [ 70%]
+tests/test_tunnel.py ............................................        [ 94%]
+tests/test_vitals.py ..........                                          [100%]
+
+=================================== FAILURES ===================================
+_____________ test_zip_slip_blocked_and_http_batch_inspect_select ______________
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_zip_slip_blocked_and_http0')
+
+    def test_zip_slip_blocked_and_http_batch_inspect_select(tmp_path):
+        # Zip-slip protection test
+        bad_zip = tmp_path / "bad.zip"
+        with zipfile.ZipFile(bad_zip, "w") as zf:
+            zf.writestr("../../evil.txt", "nope")
+        with pytest.raises(ApiError) as ze:
+            safe_extract_zip(bad_zip, tmp_path / "out")
+        assert ze.value.code == "unsafe_zip"
+    
+        # Real video + external subtitle ZIP served over HTTP -> Inspect -> Q4 Select
+        vid1 = tmp_path / "Ep01.mkv"
+        vid2 = tmp_path / "Ep02.mkv"
+        _make_sample_mkv(vid1, width=1280, height=720, duration="1.0")
+        _make_sample_mkv(vid2, width=640, height=360, duration="1.0")
+    
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as zf:
+            zf.write(vid1, arcname="Show/Ep01.mkv")
+            zf.write(vid2, arcname="Show/Ep02.mkv")
+            zf.writestr("Show/Ep01.en.srt", "1\n00:00:00,000 --> 00:00:00,800\nHello\n")
+    
+        srv = _TestMediaServer({"bundle.zip": zbuf.getvalue()})
+>       ctx = Context(token="tok-http-1234", content_dir=str(tmp_path / "content"), session_id="http1")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_inputs_http.py:239: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+msd/context.py:22: in __init__
+    self.bus = EventBus(self.session_id, log_dir=log_dir, ring_size=ring_size)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+msd/events.py:38: in __init__
+    os.makedirs(log_dir, exist_ok=True)
+<frozen os>:216: in makedirs
+    ???
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+name = '/content', mode = 511, exist_ok = True
+
+>   ???
+E   PermissionError: [Errno 13] Permission denied: '/content'
+
+<frozen os>:226: PermissionError
+________ test_real_torrent_file_selective_download_progress_and_logger _________
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_real_torrent_file_selecti0')
+
+    def test_real_torrent_file_selective_download_progress_and_logger(tmp_path):
+        seed_root = tmp_path / "seed"
+        bundle = _create_multi_file_torrent(seed_root)
+        seeder, _sh, seed_port = _start_local_seeder(seed_root, bundle["ti"])
+    
+>       ctx = Context(token="tok-tor-1234", content_dir=str(tmp_path / "leech"), session_id="tor1")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_torrent_real.py:108: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+msd/context.py:22: in __init__
+    self.bus = EventBus(self.session_id, log_dir=log_dir, ring_size=ring_size)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+msd/events.py:38: in __init__
+    os.makedirs(log_dir, exist_ok=True)
+<frozen os>:216: in makedirs
+    ???
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+name = '/content', mode = 511, exist_ok = True
+
+>   ???
+E   PermissionError: [Errno 13] Permission denied: '/content'
+
+<frozen os>:226: PermissionError
+______________ test_real_magnet_metadata_timeout_retry_and_cancel ______________
+
+tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_real_magnet_metadata_time0')
+
+    def test_real_magnet_metadata_timeout_retry_and_cancel(tmp_path):
+        seed_root = tmp_path / "seed_mag"
+        bundle = _create_multi_file_torrent(seed_root)
+        seeder, _sh, seed_port = _start_local_seeder(seed_root, bundle["ti"])
+    
+>       ctx = Context(token="tok-mag-1234", content_dir=str(tmp_path / "leech_mag"), session_id="mag1")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_torrent_real.py:232: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+msd/context.py:22: in __init__
+    self.bus = EventBus(self.session_id, log_dir=log_dir, ring_size=ring_size)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+msd/events.py:38: in __init__
+    os.makedirs(log_dir, exist_ok=True)
+<frozen os>:216: in makedirs
+    ???
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+name = '/content', mode = 511, exist_ok = True
+
+>   ???
+E   PermissionError: [Errno 13] Permission denied: '/content'
+
+<frozen os>:226: PermissionError
+=========================== short test summary info ============================
+FAILED tests/test_inputs_http.py::test_zip_slip_blocked_and_http_batch_inspect_select - PermissionError: [Errno 13] Permission denied: '/content'
+FAILED tests/test_torrent_real.py::test_real_torrent_file_selective_download_progress_and_logger - PermissionError: [Errno 13] Permission denied: '/content'
+FAILED tests/test_torrent_real.py::test_real_magnet_metadata_timeout_retry_and_cancel - PermissionError: [Errno 13] Permission denied: '/content'
+======================== 3 failed, 180 passed in 40.16s ========================
