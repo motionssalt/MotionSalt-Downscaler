@@ -130,8 +130,8 @@ def test_release_cleanup_removes_job_and_preserves_decoy():
     }
 
     def fake_gh(args, inp=None):
-        if args[0] == "api" and args[1] != "--method":
-            p = args[1]
+        if args[0] == "api" and "--method" not in args:
+            p = args[-1]
             if p.endswith(f"/releases/5"):
                 if 5 not in releases: raise RuntimeError("404")
                 return json.dumps(releases[5])
@@ -183,7 +183,7 @@ def test_sweeper_persists_backoff_and_generation():
             if cp not in files: raise RuntimeError("404")
             return json.dumps({"sha": shas[cp], "content": base64.b64encode(files[cp]).decode()})
         if "--method" in args and "PUT" in args:
-            cp = args[3].split("/contents/", 1)[1]
+            cp = [a for a in args if "/contents/" in a][0].split("/contents/", 1)[1]
             body = json.loads(inp.decode())
             files[cp] = base64.b64decode(body["content"])
             shas[cp] = shas.get(cp, "s") + "x"
