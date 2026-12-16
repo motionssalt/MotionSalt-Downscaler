@@ -93,12 +93,15 @@ def build_router(ctx, require_auth):
         return p
 
     @r.get("/{jid}")
-    def list_files(jid: str, checksums: bool = True):
+    def list_files(jid: str, checksums: bool = True, package: bool = False):
+        """package=true lists only the ZIP built by Q7; otherwise only the job's own output files."""
         root = out_root(jid)
         files = []
         if root.exists():
             for p in sorted(root.rglob("*")):
-                if p.is_file():
+                parts = p.relative_to(root).parts
+                wanted = (parts[0] == "_packages" and len(parts) == 2 and p.suffix == ".zip") if package else parts[0] != "_packages"
+                if p.is_file() and wanted:
                     files.append({
                         "rel_path": str(p.relative_to(root)).replace("\\", "/"),
                         "filename": p.name,

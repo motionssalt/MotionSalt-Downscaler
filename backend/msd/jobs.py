@@ -11,6 +11,7 @@ import time
 from uuid import uuid4
 
 from .errors import ApiError, not_found
+from .manifest import Manifest, key_for
 from .processor import process_video_item
 
 MIN_FREE_DISK_BYTES = 256 * 1024 * 1024
@@ -21,6 +22,8 @@ class JobManager:
         self.ctx = ctx
         self.root = Path(ctx.content_dir) / f"msd-{ctx.session_id}" / "jobs"
         self.root.mkdir(parents=True, exist_ok=True)
+        # Outside the per-session folder on purpose: a restarted backend on the same runtime finds it.
+        self.manifest = Manifest(Path(ctx.content_dir) / "msd-manifest.json")
         self.lock = threading.RLock()
         self.closed = threading.Event()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="msd-jobs")
@@ -201,8 +204,17 @@ class JobManager:
                             else:
                                 j["stage"]["title"] = f"Processing ({fname}) — {item_pct:.0f}%"
 
+                key = key_for(item, config)
+                reused, why = self.manifest.reuse(key, out_root)
+                if why:
+                    self.ctx.alog.warning(f"{fname}: {why}", scope="process")
+
+                def files_now():
+                    return {str(p.relative_to(out_root)) for p in out_root.rglob("*") if p.is_file()}
+
+                before = files_now()
                 try:
-                    res = process_video_item(
+                    res = reused or process_video_item(
                         item,
                         config,
                         out_root,
@@ -212,6 +224,10 @@ class JobManager:
                         on_progress=on_item_progress,
                         alog=self.ctx.alog,
                     )
+                    if reused:
+                        self.ctx.alog.info(f"Skipped {fname}: already finished in an earlier run.", scope="process")
+                    else:
+                        self.manifest.record(key, out_root, sorted(files_now() - before), res)
                     done_cnt += 1
                     results.append({"status": "ok", **res})
                 except ApiError as exc:
