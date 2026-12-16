@@ -1,0 +1,6 @@
+fastapi>=0.115
+uvicorn[standard]>=0.29
+qrcode[pil]>=7.4
+requests>=2.31
+
+requests-toolbelt>=1.0

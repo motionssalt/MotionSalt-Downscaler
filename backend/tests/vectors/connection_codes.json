@@ -1,0 +1,106 @@
+{
+ "valid": [
+  {
+   "name": "bare code",
+   "input": "MSD1.eyJ2IjoxLCJ1cmwiOiJodHRwczovL3F1aWV0LXJpdmVyLTEyMzQudHJ5Y2xvdWRmbGFyZS5jb20iLCJ0b2tlbiI6IlprMy14WV85YUJjRGVGZ0hpSmtMbU5vUHFSc1R1VndYIiwiaWQiOiJhMWIyYzNkNGU1ZjYifQ",
+   "url": "https://quiet-river-1234.trycloudflare.com",
+   "token": "Zk3-xY_9aBcDeFgHiJkLmNoPqRsTuVwX",
+   "id": "a1b2c3d4e5f6"
+  },
+  {
+   "name": "deep link",
+   "input": "motionsalt-downscaler://connect?code=MSD1.eyJ2IjoxLCJ1cmwiOiJodHRwczovL3F1aWV0LXJpdmVyLTEyMzQudHJ5Y2xvdWRmbGFyZS5jb20iLCJ0b2tlbiI6IlprMy14WV85YUJjRGVGZ0hpSmtMbU5vUHFSc1R1VndYIiwiaWQiOiJhMWIyYzNkNGU1ZjYifQ",
+   "url": "https://quiet-river-1234.trycloudflare.com",
+   "token": "Zk3-xY_9aBcDeFgHiJkLmNoPqRsTuVwX",
+   "id": "a1b2c3d4e5f6"
+  },
+  {
+   "name": "intent link",
+   "input": "intent://connect?code=MSD1.eyJ2IjoxLCJ1cmwiOiJodHRwczovL3F1aWV0LXJpdmVyLTEyMzQudHJ5Y2xvdWRmbGFyZS5jb20iLCJ0b2tlbiI6IlprMy14WV85YUJjRGVGZ0hpSmtMbU5vUHFSc1R1VndYIiwiaWQiOiJhMWIyYzNkNGU1ZjYifQ#Intent;scheme=motionsalt-downscaler;package=com.motionsalt.downscaler;end",
+   "url": "https://quiet-river-1234.trycloudflare.com",
+   "token": "Zk3-xY_9aBcDeFgHiJkLmNoPqRsTuVwX",
+   "id": "a1b2c3d4e5f6"
+  },
+  {
+   "name": "whitespace and newline",
+   "input": "  \nMSD1.eyJ2IjoxLCJ1cmwiOiJodHRwczovL3F1aWV0LXJpdmVyLTEyMzQudHJ5Y2xvdWRmbGFyZS5jb20iLCJ0b2tlbiI6IlprMy14WV85YUJjRGVGZ0hpSmtMbU5vUHFSc1R1VndYIiwiaWQiOiJhMWIyYzNkNGU1ZjYifQ\n ",
+   "url": "https://quiet-river-1234.trycloudflare.com",
+   "token": "Zk3-xY_9aBcDeFgHiJkLmNoPqRsTuVwX",
+   "id": "a1b2c3d4e5f6"
+  },
+  {
+   "name": "quoted with trailing punctuation",
+   "input": "\"MSD1.eyJ2IjoxLCJ1cmwiOiJodHRwczovL3F1aWV0LXJpdmVyLTEyMzQudHJ5Y2xvdWRmbGFyZS5jb20iLCJ0b2tlbiI6IlprMy14WV85YUJjRGVGZ0hpSmtMbU5vUHFSc1R1VndYIiwiaWQiOiJhMWIyYzNkNGU1ZjYifQ\".",
+   "url": "https://quiet-river-1234.trycloudflare.com",
+   "token": "Zk3-xY_9aBcDeFgHiJkLmNoPqRsTuVwX",
+   "id": "a1b2c3d4e5f6"
+  },
+  {
+   "name": "embedded in sentence",
+   "input": "my code is MSD1.eyJ2IjoxLCJ1cmwiOiJodHRwczovL3F1aWV0LXJpdmVyLTEyMzQudHJ5Y2xvdWRmbGFyZS5jb20iLCJ0b2tlbiI6IlprMy14WV85YUJjRGVGZ0hpSmtMbU5vUHFSc1R1VndYIiwiaWQiOiJhMWIyYzNkNGU1ZjYifQ thanks",
+   "url": "https://quiet-river-1234.trycloudflare.com",
+   "token": "Zk3-xY_9aBcDeFgHiJkLmNoPqRsTuVwX",
+   "id": "a1b2c3d4e5f6"
+  },
+  {
+   "name": "percent encoded deep link",
+   "input": "motionsalt-downscaler://connect?code=MSD1%2EeyJ2IjoxLCJ1cmwiOiJodHRwczovL3F1aWV0LXJpdmVyLTEyMzQudHJ5Y2xvdWRmbGFyZS5jb20iLCJ0b2tlbiI6IlprMy14WV85YUJjRGVGZ0hpSmtMbU5vUHFSc1R1VndYIiwiaWQiOiJhMWIyYzNkNGU1ZjYifQ",
+   "url": "https://quiet-river-1234.trycloudflare.com",
+   "token": "Zk3-xY_9aBcDeFgHiJkLmNoPqRsTuVwX",
+   "id": "a1b2c3d4e5f6"
+  },
+  {
+   "name": "trailing slash url",
+   "input": "MSD1.eyJ2IjoxLCJ1cmwiOiJodHRwczovL3F1aWV0LXJpdmVyLTEyMzQudHJ5Y2xvdWRmbGFyZS5jb20vIiwidG9rZW4iOiJaazMteFlfOWFCY0RlRmdIaUprTG1Ob1BxUnNUdVZ3WCIsImlkIjoiYTFiMmMzZDRlNWY2In0",
+   "url": "https://quiet-river-1234.trycloudflare.com",
+   "token": "Zk3-xY_9aBcDeFgHiJkLmNoPqRsTuVwX",
+   "id": "a1b2c3d4e5f6"
+  },
+  {
+   "name": "code with rendezvous",
+   "input": "MSD1.eyJ2IjoxLCJ1cmwiOiJodHRwczovL3F1aWV0LXJpdmVyLTEyMzQudHJ5Y2xvdWRmbGFyZS5jb20iLCJ0b2tlbiI6IlprMy14WV85YUJjRGVGZ0hpSmtMbU5vUHFSc1R1VndYIiwiaWQiOiJhMWIyYzNkNGU1ZjYiLCJydiI6Imh0dHBzOi8vbXN1LXJlbmRlenZvdXMubW90aW9uc3NhbHQud29ya2Vycy5kZXYifQ",
+   "url": "https://quiet-river-1234.trycloudflare.com",
+   "token": "Zk3-xY_9aBcDeFgHiJkLmNoPqRsTuVwX",
+   "id": "a1b2c3d4e5f6",
+   "rv": "https://msd-rendezvous.motionssalt.workers.dev"
+  },
+  {
+   "name": "deep link with rendezvous",
+   "input": "motionsalt-downscaler://connect?code=MSD1.eyJ2IjoxLCJ1cmwiOiJodHRwczovL3F1aWV0LXJpdmVyLTEyMzQudHJ5Y2xvdWRmbGFyZS5jb20iLCJ0b2tlbiI6IlprMy14WV85YUJjRGVGZ0hpSmtMbU5vUHFSc1R1VndYIiwiaWQiOiJhMWIyYzNkNGU1ZjYiLCJydiI6Imh0dHBzOi8vbXN1LXJlbmRlenZvdXMubW90aW9uc3NhbHQud29ya2Vycy5kZXYifQ",
+   "url": "https://quiet-river-1234.trycloudflare.com",
+   "token": "Zk3-xY_9aBcDeFgHiJkLmNoPqRsTuVwX",
+   "id": "a1b2c3d4e5f6",
+   "rv": "https://msd-rendezvous.motionssalt.workers.dev"
+  }
+ ],
+ "invalid": [
+  {
+   "name": "empty",
+   "input": ""
+  },
+  {
+   "name": "random text",
+   "input": "hello world"
+  },
+  {
+   "name": "wrong prefix",
+   "input": "MSU2.eyJ2IjoxLCJ1cmwiOiJodHRwczovL3F1aWV0LXJpdmVyLTEyMzQudHJ5Y2xvdWRmbGFyZS5jb20iLCJ0b2tlbiI6IlprMy14WV85YUJjRGVGZ0hpSmtMbU5vUHFSc1R1VndYIiwiaWQiOiJhMWIyYzNkNGU1ZjYifQ"
+  },
+  {
+   "name": "bad base64",
+   "input": "MSD1.!!!notbase64"
+  },
+  {
+   "name": "not json",
+   "input": "MSD1.aGVsbG8"
+  },
+  {
+   "name": "missing token",
+   "input": "MSD1.eyJ2IjogMSwgInVybCI6ICJodHRwczovL3F1aWV0LXJpdmVyLTEyMzQudHJ5Y2xvdWRmbGFyZS5jb20iLCAiaWQiOiAiYTFiMmMzZDRlNWY2In0"
+  },
+  {
+   "name": "non-http url",
+   "input": "MSD1.eyJ2IjoxLCJ1cmwiOiJmdHA6Ly94LmV4YW1wbGUiLCJ0b2tlbiI6IlprMy14WV85YUJjRGVGZ0hpSmtMbU5vUHFSc1R1VndYIiwiaWQiOiJhMWIyYzNkNGU1ZjYifQ"
+  }
+ ]
+}

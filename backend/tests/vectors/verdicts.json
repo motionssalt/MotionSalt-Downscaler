@@ -1,0 +1,207 @@
+[
+ {
+  "name": "no snapshot",
+  "diag": null,
+  "silent_s": 999,
+  "verdict": "NO_SIGNAL"
+ },
+ {
+  "name": "fresh heartbeat",
+  "diag": {
+   "busy": true,
+   "ram_mb": [
+    4000,
+    13000
+   ],
+   "tunnel": {
+    "alive": true
+   },
+   "oom": false
+  },
+  "silent_s": 30,
+  "verdict": "ALIVE"
+ },
+ {
+  "name": "tunnel exited, process alive",
+  "diag": {
+   "busy": true,
+   "ram_mb": [
+    4000,
+    13000
+   ],
+   "tunnel": {
+    "alive": false
+   },
+   "oom": false
+  },
+  "silent_s": 30,
+  "verdict": "TUNNEL_DOWN"
+ },
+ {
+  "name": "silent with RAM full",
+  "diag": {
+   "busy": true,
+   "ram_mb": [
+    12500,
+    13000
+   ],
+   "tunnel": {
+    "alive": true
+   },
+   "oom": false
+  },
+  "silent_s": 800,
+  "verdict": "OUT_OF_MEMORY"
+ },
+ {
+  "name": "silent after critical level",
+  "diag": {
+   "busy": true,
+   "ram_mb": [
+    4000,
+    13000
+   ],
+   "tunnel": {
+    "alive": true
+   },
+   "oom": false,
+   "mem_level": "critical"
+  },
+  "silent_s": 800,
+  "verdict": "OUT_OF_MEMORY"
+ },
+ {
+  "name": "oom flag",
+  "diag": {
+   "busy": true,
+   "ram_mb": [
+    4000,
+    13000
+   ],
+   "tunnel": {
+    "alive": true
+   },
+   "oom": true,
+   "reason": "crash"
+  },
+  "silent_s": 10,
+  "verdict": "OUT_OF_MEMORY"
+ },
+ {
+  "name": "idle kill",
+  "diag": {
+   "busy": false,
+   "ram_mb": [
+    4000,
+    13000
+   ],
+   "tunnel": {
+    "alive": true
+   },
+   "oom": false
+  },
+  "silent_s": 800,
+  "verdict": "RUNTIME_STOPPED"
+ },
+ {
+  "name": "sigterm",
+  "diag": {
+   "busy": true,
+   "ram_mb": [
+    4000,
+    13000
+   ],
+   "tunnel": {
+    "alive": true
+   },
+   "oom": false,
+   "reason": "sigterm"
+  },
+  "silent_s": 10,
+  "verdict": "RUNTIME_STOPPED"
+ },
+ {
+  "name": "cell interrupted",
+  "diag": {
+   "busy": true,
+   "ram_mb": [
+    4000,
+    13000
+   ],
+   "tunnel": {
+    "alive": true
+   },
+   "oom": false,
+   "reason": "cell_interrupted"
+  },
+  "silent_s": 10,
+  "verdict": "CELL_STOPPED"
+ },
+ {
+  "name": "sigint",
+  "diag": {
+   "busy": true,
+   "ram_mb": [
+    4000,
+    13000
+   ],
+   "tunnel": {
+    "alive": true
+   },
+   "oom": false,
+   "reason": "sigint"
+  },
+  "silent_s": 900,
+  "verdict": "CELL_STOPPED"
+ },
+ {
+  "name": "user stopped",
+  "diag": {
+   "busy": true,
+   "ram_mb": [
+    4000,
+    13000
+   ],
+   "tunnel": {
+    "alive": true
+   },
+   "oom": false,
+   "reason": "user_stopped"
+  },
+  "silent_s": 10,
+  "verdict": "STOPPED_BY_USER"
+ },
+ {
+  "name": "crash",
+  "diag": {
+   "busy": true,
+   "ram_mb": [
+    4000,
+    13000
+   ],
+   "tunnel": {
+    "alive": true
+   },
+   "oom": false,
+   "reason": "crash"
+  },
+  "silent_s": 10,
+  "verdict": "CRASHED"
+ },
+ {
+  "name": "silent mid-job",
+  "diag": {
+   "busy": true,
+   "ram_mb": [
+    4000,
+    13000
+   ],
+   "tunnel": {
+    "alive": true
+   },
+   "oom": false
+  },
+  "silent_s": 800,
+  "verdict": "NO_SIGNAL"
+ }
+]

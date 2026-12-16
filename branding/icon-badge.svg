@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="128" height="128">
+  <defs>
+    <linearGradient id="m_silver" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#D2E4FF"/>
+      <stop offset="100%" stop-color="#5CA7FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="100" height="100" rx="24" fill="#040508"/>
+  <path fill="url(#m_silver)" d="M29.12,35.04L48.56,53.21L43.29,58.39L36.55,51.75L36.55,66.57L29.12,73.93ZM66.19,39.29L71.45,39.29L71.45,44.64L41.50,74.13L30.56,74.13ZM71.86,47.93L71.86,74.13L64.43,74.13L64.43,62.22L58.61,67.78L51.73,67.78ZM76.07,33.87L78.88,33.87L78.88,36.75L76.07,36.75ZM72.26,36.81L75.13,36.81L75.13,39.76L72.26,39.76ZM68.31,36.81L69.92,36.81L69.92,38.42L68.31,38.42ZM76.07,40.36L77.67,40.36L77.67,41.96L76.07,41.96ZM73.53,42.83L75.13,42.83L75.13,44.50L73.53,44.50Z"/>
+</svg>

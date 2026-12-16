@@ -1,0 +1,22 @@
+# FINDINGS (append-only, timestamped)
+
+## 2026-12-16T02:57:26Z  Session start: access, repo, environment
+- GitHub access works with the fine-grained PAT passed as env var GITHUB_PAT through a git credential helper (never in a URL or file). `GET /user` = 200 (login motionssalt). `GET /repos/motionssalt/MotionSalt-Upscaler` = 200. `GET /repos/motionssalt/MotionSalt-Downscaler` = 404 before creation; `POST /user/repos` = 201, so the token can create repos.
+- Build sandbox: Ubuntu, python 3.12, 1 CPU, 3 GB RAM, ~10 GB disk, ffmpeg 6.1.1 with libx264/libx265/libass/NVENC encoders compiled in, ffprobe, java, keytool. No Android SDK/Gradle (dl.google.com, services.gradle.org not allowed), so Android builds and Android tests run on GitHub Actions. pypi.org works (libtorrent 2.1.3 cp312 wheel downloads).
+- Sandbox cannot download Actions job logs (blob host blocked). Upscaler workaround reused: workflows push a log tail to orphan branch `ci-logs`; read via raw.githubusercontent.com.
+- Upscaler repo studied (read-only): backend/msu (tunnel chain cloudflared http2/quic -> pinggy -> localhost.run, supervisor, keep-alive cell, black box/rendezvous worker, vitals), Android app (colabhost module, SessionService, ColabHostManager, signing/CI). Working toolchain from there: AGP 9.4.1, Kotlin 2.4.0, compileSdk 37.1, Gradle 9.7.1, JDK 17, build-tools 37.0.0, Compose BOM 2026.11.01. Known history: Colab session died when the tab was backgrounded; embedded browser (WebView + foreground service + wake/wifi locks) is the chosen fix. Upscaler FINDINGS (K1) say free Colab may still reclaim idle runtimes; nothing in runtime code can fix that; do not fake user activity.
+
+## 2026-12-16T02:57:26Z  COLAB FAQ: restricted activities (read before building tunnel file serving) - AFFECTS DESIGN
+Sources fetched today via web search of research.google.com/colaboratory/faq.html ("Which activities are restricted in Colab?", "Why does my Colab runtime keep terminating prematurely?"). The FAQ says these are disallowed from managed runtimes (free runtimes without a positive compute-unit balance "may be terminated at any time without warning"):
+1. "file hosting, media serving, or other web service offerings not related to interactive compute with Colab"
+2. "downloading torrents or engaging in peer-to-peer file-sharing"
+3. "connecting to remote proxies"; remote desktops/SSH shells; bypassing the notebook UI; using multiple accounts to work around limits; mining; DoS; password cracking; deepfakes.
+Impact on this project (honest reading):
+- TORRENT INPUT (mandatory in the brief) is, by the FAQ's own words, a disallowed activity on managed Colab runtimes. Risk: runtime termination and possible restriction of the Google account used. This is a policy risk to the owner's account, not a technical limit. Mitigations implemented: torrent mode is OFF until the user explicitly acknowledges this risk in the app (the backend refuses torrent calls without the acknowledgement flag); libtorrent is configured for download-only behaviour (upload rate capped very low, no seeding after completion, session stopped when idle); the notice is shown in the app and in the notebook; and the whole backend runs unchanged on any Linux host (own VM, Colab local runtime, Colab Enterprise/GCP) because the notebook is only a launcher.
+- FILE SERVING through the tunnel (Q6: phone downloads results over HTTP range requests) is "media serving"/"web service" in the FAQ's wording and the tunnel is a "proxy"-like pattern. The Upscaler already used this pattern and Victor chose it; kept, but: files are served only to the authenticated app, only the job's own outputs, and only while a job result is pending; nothing public; the FAQ risk is documented in the app (About) and README.
+- The embedded keep-alive browser is legitimate use of the notebook UI (a real cell executes, a real tab is open). Nothing here simulates activity.
+- Final report must mention all of the above.
+
+## 2026-12-16T02:57:26Z  Decisions at start
+- host-frontend/: my host does not need a front-end, so none is created (brief: "Hosts that do not require a front-end: do nothing here").
+- Package/app id com.motionsalt.downscaler, deep link motionsalt-downscaler://connect?code=MSD1.<...>.
