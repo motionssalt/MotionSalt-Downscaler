@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
 package com.motionsalt.downscaler.ui
 
@@ -15,7 +15,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.motionsalt.core.AiSubtitleOptions
+import com.motionsalt.core.AiSubtitleRequest
 import com.motionsalt.core.BatchItem
+import com.motionsalt.core.JobConfigRequest
 import com.motionsalt.core.InputBatch
 import com.motionsalt.core.NotificationModel
 import com.motionsalt.core.TorrentItem
@@ -34,6 +37,7 @@ private enum class InputSourceMode { Links, TorrentFile, Magnet }
 fun NewJobScreen(
     session: SessionState,
     onOpenLogs: () -> Unit,
+    onJobStarted: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var mode by remember { mutableStateOf(InputSourceMode.Links) }
@@ -227,9 +231,16 @@ fun NewJobScreen(
             TextButton(onClick = onOpenLogs) { Text("Open Full Screen Activity Log") }
         }
 
-        // Q4 Inspect & Select Section
+        // Q4 Inspect & Select Section + Q5 Processing & AI Subtitles Config
         if (activeBatch != null && activeBatch.items.isNotEmpty()) {
             InspectAndSelectSection(batch = activeBatch)
+            if (activeBatch.selection.selectedCount > 0) {
+                ProcessConfigSection(
+                    batch = activeBatch,
+                    session = session,
+                    onJobStarted = onJobStarted,
+                )
+            }
         }
     }
 
@@ -501,5 +512,249 @@ private fun BatchItemRow(item: BatchItem, onToggle: (Boolean) -> Unit) {
                 )
             }
         }
+    }
+}
+
+
+@Composable
+private fun ProcessConfigSection(
+    batch: InputBatch,
+    session: SessionState,
+    onJobStarted: () -> Unit,
+) {
+    var downscaleEnabled by remember { mutableStateOf(true) }
+    var targetHeight by remember { mutableStateOf("720p") }
+    var preset by remember { mutableStateOf("medium") }
+    var crf by remember { mutableStateOf(23) }
+    val nvencSupported = session.setup?.capabilities?.nvenc == true
+    var useNvenc by remember(nvencSupported) { mutableStateOf(false) }
+    var outputFormat by remember { mutableStateOf("mkv") }
+
+    // AI Subtitle Generation (independent of downscaling; OFF by default)
+    var aiMode by remember { mutableStateOf("off") }
+    var aiModel by remember { mutableStateOf("medium") }
+    var aiLanguage by remember { mutableStateOf("auto") }
+    var aiOutputMode by remember { mutableStateOf("external_srt") }
+    var showLangMenu by remember { mutableStateOf(false) }
+
+    val targets = remember { listOf("144p", "240p", "360p", "480p", "540p", "720p", "1080p", "original") }
+    val presets = remember { listOf("ultrafast", "fast", "medium", "slow") }
+
+    TonalCard {
+        Text("3. Processing Configuration", style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Downscale video", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Never upscales; streams at or below target copy video untouched.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = downscaleEnabled, onCheckedChange = { downscaleEnabled = it })
+        }
+
+        if (downscaleEnabled) {
+            Text("Target resolution", style = MaterialTheme.typography.labelLarge)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                targets.forEach { t ->
+                    FilterChip(
+                        selected = targetHeight == t,
+                        onClick = { targetHeight = t },
+                        label = { Text(if (t == "original") "Original" else t) },
+                    )
+                }
+            }
+
+            Text("x264 speed preset", style = MaterialTheme.typography.labelLarge)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                presets.forEach { p ->
+                    FilterChip(
+                        selected = preset == p,
+                        onClick = { preset = p },
+                        label = { Text(p) },
+                    )
+                }
+            }
+
+            Text("Quality CRF: $crf (default 23 · lower = sharper)", style = MaterialTheme.typography.labelLarge)
+            Slider(
+                value = crf.toFloat(),
+                onValueChange = { crf = it.toInt().coerceIn(16, 32) },
+                valueRange = 16f..32f,
+                steps = 15,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("GPU NVENC acceleration", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (nvencSupported) "GPU NVENC available (${session.setup?.capabilities?.gpuName ?: "CUDA"})"
+                        else "Unavailable on CPU runtime (CPU libx264 will be used)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = useNvenc && nvencSupported,
+                    onCheckedChange = { useNvenc = it },
+                    enabled = nvencSupported,
+                )
+            }
+        }
+
+        Text("Output container", style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = outputFormat == "mkv",
+                onClick = { outputFormat = "mkv" },
+                label = { Text("MKV (Default)") },
+            )
+            FilterChip(
+                selected = outputFormat == "mp4",
+                onClick = {
+                    outputFormat = "mp4"
+                    if (aiOutputMode == "embed_mkv") aiOutputMode = "external_srt"
+                },
+                label = { Text("MP4 (External subs/fonts)") },
+            )
+        }
+        if (outputFormat == "mp4") {
+            Text(
+                "ASS/PGS subtitles & MKV font attachments will be exported alongside MP4. Files with incompatible audio (e.g. DTS) automatically stay MKV.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+
+    // Dedicated AI Subtitle Generation card (OFF by default; Faster-Whisper)
+    TonalCard {
+        Text("AI Subtitle Generation", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Powered by Faster-Whisper (runs independently of downscaling; existing subtitles are never overwritten).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Text("Enable subtitle generation", style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            AiSubtitleOptions.modes.forEach { (id, label) ->
+                FilterChip(
+                    selected = aiMode == id,
+                    onClick = { aiMode = id },
+                    label = { Text(label) },
+                )
+            }
+        }
+
+        if (aiMode != "off") {
+            Text("Faster-Whisper model", style = MaterialTheme.typography.labelLarge)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AiSubtitleOptions.models.forEach { (id, label) ->
+                    FilterChip(
+                        selected = aiModel == id,
+                        onClick = { aiModel = id },
+                        label = { Text(if (id == "medium") "$label (Default)" else label) },
+                    )
+                }
+            }
+
+            Text("Spoken language", style = MaterialTheme.typography.labelLarge)
+            val currentLangLabel = AiSubtitleOptions.languages.firstOrNull { it.first == aiLanguage }?.second ?: aiLanguage
+            Box {
+                OutlinedButton(onClick = { showLangMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Language: $currentLangLabel")
+                }
+                DropdownMenu(expanded = showLangMenu, onDismissRequest = { showLangMenu = false }) {
+                    AiSubtitleOptions.languages.forEach { (code, name) ->
+                        DropdownMenuItem(
+                            text = { Text(if (code == "auto") "$name (Default)" else name) },
+                            onClick = {
+                                aiLanguage = code
+                                showLangMenu = false
+                            },
+                        )
+                    }
+                }
+            }
+
+            Text("Subtitle output method", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = aiOutputMode == "external_srt",
+                    onClick = { aiOutputMode = "external_srt" },
+                    label = { Text("External SRT (Default)") },
+                )
+                FilterChip(
+                    selected = aiOutputMode == "embed_mkv",
+                    onClick = { aiOutputMode = "embed_mkv" },
+                    enabled = outputFormat == "mkv",
+                    label = { Text("Embed into MKV") },
+                )
+            }
+            if (outputFormat != "mkv") {
+                Text(
+                    "MKV embedding is disabled because MP4 container was selected; External SRT remains active.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (aiOutputMode == "embed_mkv") {
+                Text(
+                    "Generated SRT will be muxed into MKV without video re-encoding; existing default flags stay unchanged.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+
+    Button(
+        onClick = {
+            SessionRepository.startJob(
+                JobConfigRequest(
+                    batchId = batch.id,
+                    downscaleEnabled = downscaleEnabled,
+                    targetHeight = targetHeight,
+                    preset = preset,
+                    crf = crf,
+                    useNvenc = useNvenc && nvencSupported,
+                    outputFormat = outputFormat,
+                    aiSubtitles = AiSubtitleRequest(
+                        mode = aiMode,
+                        model = aiModel,
+                        language = aiLanguage,
+                        outputMode = if (outputFormat == "mp4") "external_srt" else aiOutputMode,
+                    ),
+                ),
+                onStarted = onJobStarted,
+            )
+        },
+        enabled = !session.inputBusy && batch.selection.selectedCount > 0,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Icon(MsIcons.Rocket, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Start Processing (${batch.selection.selectedCount} video(s))")
     }
 }

@@ -148,6 +148,204 @@ data class SetupStatus(
 
 data class JobStage(val id: String, val title: String, val state: String, val pct: Double, val tookS: Double?)
 
+
+object AiSubtitleOptions {
+    val modes = listOf(
+        "off" to "OFF",
+        "missing_only" to "Missing subtitles",
+        "all" to "All selected",
+    )
+    val models = listOf(
+        "tiny" to "Tiny",
+        "base" to "Base",
+        "small" to "Small",
+        "medium" to "Medium",
+        "large-v3" to "Large-v3",
+    )
+    val languages = listOf(
+        "auto" to "Auto-detect",
+        "en" to "English",
+        "ja" to "Japanese",
+        "ko" to "Korean",
+        "zh" to "Chinese",
+        "fr" to "French",
+        "es" to "Spanish",
+        "de" to "German",
+        "pt" to "Portuguese",
+        "it" to "Italian",
+        "ru" to "Russian",
+        "ar" to "Arabic",
+        "hi" to "Hindi",
+        "id" to "Indonesian",
+        "th" to "Thai",
+        "vi" to "Vietnamese",
+        "tr" to "Turkish",
+        "pl" to "Polish",
+        "nl" to "Dutch",
+        "uk" to "Ukrainian",
+    )
+    val outputMethods = listOf(
+        "external_srt" to "External SRT",
+        "embed_mkv" to "Embed into MKV",
+    )
+}
+
+data class AiSubtitleRequest(
+    val mode: String = "off",
+    val model: String = "medium",
+    val language: String = "auto",
+    val outputMode: String = "external_srt",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("mode", mode)
+        .put("model", model)
+        .put("language", language)
+        .put("output_mode", outputMode)
+}
+
+data class JobConfigRequest(
+    val batchId: String,
+    val downscaleEnabled: Boolean = true,
+    val targetHeight: String = "720p",
+    val preset: String = "medium",
+    val crf: Int = 23,
+    val useNvenc: Boolean = false,
+    val outputFormat: String = "mkv",
+    val aiSubtitles: AiSubtitleRequest = AiSubtitleRequest(),
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("batch_id", batchId)
+        .put("downscale_enabled", downscaleEnabled)
+        .put("target_height", targetHeight)
+        .put("preset", preset)
+        .put("crf", crf)
+        .put("use_nvenc", useNvenc)
+        .put("output_format", outputFormat)
+        .put("ai_subtitles", aiSubtitles.toJson())
+}
+
+data class JobVerification(
+    val verified: Boolean = false,
+    val sourceResolution: String = "",
+    val outputResolution: String = "",
+    val sourceSizeBytes: Long = 0L,
+    val outputSizeBytes: Long = 0L,
+    val audioPreserved: Boolean = false,
+    val subtitlesPreserved: Boolean = false,
+    val chaptersPreserved: Boolean = false,
+    val attachmentsPreserved: Boolean = false,
+    val differences: List<String> = emptyList(),
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("verified", verified)
+        .put("source_resolution", sourceResolution)
+        .put("output_resolution", outputResolution)
+        .put("source_size_bytes", sourceSizeBytes)
+        .put("output_size_bytes", outputSizeBytes)
+        .put("audio_preserved", audioPreserved)
+        .put("subtitles_preserved", subtitlesPreserved)
+        .put("chapters_preserved", chaptersPreserved)
+        .put("attachments_preserved", attachmentsPreserved)
+        .put("differences", JSONArray(differences))
+
+    companion object {
+        fun parse(r: JSONObject?): JobVerification? {
+            if (r == null) return null
+            val arr = r.optJSONArray("differences")
+            val diffs = if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotEmpty() } }
+            return JobVerification(
+                verified = r.optBoolean("verified", false),
+                sourceResolution = r.s("source_resolution").orEmpty(),
+                outputResolution = r.s("output_resolution").orEmpty(),
+                sourceSizeBytes = r.l("source_size_bytes") ?: 0L,
+                outputSizeBytes = r.l("output_size_bytes") ?: 0L,
+                audioPreserved = r.optBoolean("audio_preserved", false),
+                subtitlesPreserved = r.optBoolean("subtitles_preserved", false),
+                chaptersPreserved = r.optBoolean("chapters_preserved", false),
+                attachmentsPreserved = r.optBoolean("attachments_preserved", false),
+                differences = diffs,
+            )
+        }
+    }
+}
+
+data class JobAiSubtitleResult(
+    val skipped: Boolean = false,
+    val reason: String? = null,
+    val filename: String? = null,
+    val language: String? = null,
+    val languageName: String? = null,
+    val cues: Int = 0,
+    val model: String? = null,
+    val device: String? = null,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("skipped", skipped)
+        .put("reason", reason)
+        .put("filename", filename)
+        .put("language", language)
+        .put("language_name", languageName)
+        .put("cues", cues)
+        .put("model", model)
+        .put("device", device)
+
+    companion object {
+        fun parse(r: JSONObject?): JobAiSubtitleResult? {
+            if (r == null) return null
+            return JobAiSubtitleResult(
+                skipped = r.optBoolean("skipped", false),
+                reason = r.s("reason"),
+                filename = r.s("filename"),
+                language = r.s("language"),
+                languageName = r.s("language_name"),
+                cues = r.i("cues") ?: 0,
+                model = r.s("model"),
+                device = r.s("device"),
+            )
+        }
+    }
+}
+
+data class JobFileResult(
+    val status: String,
+    val itemId: String? = null,
+    val sourceFilename: String,
+    val outputFilename: String? = null,
+    val outputRelPath: String? = null,
+    val downscaled: Boolean = false,
+    val containerFallbackReason: String? = null,
+    val verification: JobVerification? = null,
+    val aiSubtitle: JobAiSubtitleResult? = null,
+    val error: String? = null,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("status", status)
+        .put("item_id", itemId)
+        .put("source_filename", sourceFilename)
+        .put("output_filename", outputFilename)
+        .put("output_rel_path", outputRelPath)
+        .put("downscaled", downscaled)
+        .put("container_fallback_reason", containerFallbackReason)
+        .put("verification", verification?.toJson())
+        .put("ai_subtitle", aiSubtitle?.toJson())
+        .put("error", error)
+
+    companion object {
+        fun parse(r: JSONObject) = JobFileResult(
+            status = r.s("status") ?: "ok",
+            itemId = r.s("item_id"),
+            sourceFilename = r.s("source_filename").orEmpty(),
+            outputFilename = r.s("output_filename"),
+            outputRelPath = r.s("output_rel_path"),
+            downscaled = r.optBoolean("downscaled", false),
+            containerFallbackReason = r.s("container_fallback_reason"),
+            verification = JobVerification.parse(r.o("verification")),
+            aiSubtitle = JobAiSubtitleResult.parse(r.o("ai_subtitle")),
+            error = r.s("error"),
+        )
+    }
+}
+
 data class Job(
     val id: String,
     val state: String,
@@ -165,6 +363,10 @@ data class Job(
     val doneCount: Int = 0,
     val totalCount: Int = 0,
     val failedCount: Int = 0,
+    val remainingCount: Int = 0,
+    val sourceTotalBytes: Long = 0L,
+    val outputTotalBytes: Long = 0L,
+    val results: List<JobFileResult> = emptyList(),
     val error: String? = null,
     val outputName: String? = null,
     val outputBytes: Long? = null,
@@ -172,7 +374,6 @@ data class Job(
     val finishedAt: Double? = null,
 ) {
     val active get() = state == "running" || state == "queued" || state == "paused" || state == "downloading"
-
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
         .put("state", state)
@@ -180,7 +381,9 @@ data class Job(
         .put("current_file", currentFile)
         .put("stage", JSONObject().put("id", stageId).put("title", stageTitle).put("index", stageIndex).put("total", stageTotal))
         .put("progress", JSONObject().put("pct", pct).put("speed_bps", speedBps).put("eta_s", etaS).put("elapsed_s", elapsedS))
-        .put("counts", JSONObject().put("done", doneCount).put("total", totalCount).put("failed", failedCount))
+        .put("counts", JSONObject().put("done", doneCount).put("total", totalCount).put("failed", failedCount).put("remaining", remainingCount))
+        .put("summary", JSONObject().put("total_source_bytes", sourceTotalBytes).put("total_output_bytes", outputTotalBytes))
+        .put("results", JSONArray().apply { results.forEach { put(it.toJson()) } })
         .put("error", error?.let { JSONObject().put("message", it) })
         .put("output", JSONObject().put("filename", outputName).put("size_bytes", outputBytes))
         .put("created_at", createdAt)
@@ -191,7 +394,11 @@ data class Job(
             val st = r.o("stage")
             val p = r.o("progress")
             val cnt = r.o("counts")
+            val sum = r.o("summary")
             val out = r.o("output")
+            val total = cnt?.i("total") ?: 0
+            val done = cnt?.i("done") ?: 0
+            val failed = cnt?.i("failed") ?: 0
             return Job(
                 id = r.s("id").orEmpty(),
                 state = r.s("state") ?: "queued",
@@ -208,9 +415,13 @@ data class Job(
                 speedBps = p?.d("speed_bps"),
                 etaS = p?.d("eta_s"),
                 elapsedS = p?.d("elapsed_s"),
-                doneCount = cnt?.i("done") ?: 0,
-                totalCount = cnt?.i("total") ?: 0,
-                failedCount = cnt?.i("failed") ?: 0,
+                doneCount = done,
+                totalCount = total,
+                failedCount = failed,
+                remainingCount = cnt?.i("remaining") ?: (total - done - failed).coerceAtLeast(0),
+                sourceTotalBytes = sum?.l("total_source_bytes") ?: 0L,
+                outputTotalBytes = sum?.l("total_output_bytes") ?: 0L,
+                results = r.a("results").map { JobFileResult.parse(it) },
                 error = r.o("error")?.s("message") ?: r.s("error"),
                 outputName = out?.s("filename"),
                 outputBytes = out?.l("size_bytes"),

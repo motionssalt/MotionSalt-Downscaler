@@ -7,7 +7,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.motionsalt.core.Job
 import com.motionsalt.core.LinkState
+import com.motionsalt.core.NotificationModel
+import com.motionsalt.core.formatBytes
+import com.motionsalt.core.formatDuration
 import com.motionsalt.downscaler.colab.ColabHostManager
 import com.motionsalt.downscaler.colab.ColabHostState
 import com.motionsalt.downscaler.data.SessionRepository
@@ -27,6 +31,8 @@ fun HomeScreen(
 ) {
     val health = session.health
     val setupState = health?.setupState ?: session.setup?.state ?: "idle"
+    val jobs = session.jobs.orEmpty()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -43,6 +49,7 @@ fun HomeScreen(
                 LinkState.NoSignal -> Triple("Reconnecting", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
             }
             StatusPill(linkLabel, MsIcons.Wifi, linkBg, linkFg)
+
             val gpuLabel = health?.gpu?.name ?: "CPU mode"
             StatusPill(gpuLabel, MsIcons.Bolt, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
         }
@@ -72,6 +79,13 @@ fun HomeScreen(
             }
         }
 
+        if (jobs.isNotEmpty()) {
+            Text("Processing Jobs", style = MaterialTheme.typography.titleMedium)
+            jobs.forEach { job ->
+                JobMonitorCard(job = job)
+            }
+        }
+
         if (colab.isSessionActive) {
             TonalCard {
                 Text("Embedded Colab Active", style = MaterialTheme.typography.titleMedium)
@@ -88,6 +102,118 @@ fun HomeScreen(
                 Text("Latest Activity", style = MaterialTheme.typography.titleSmall)
                 Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = onOpenLogs) { Text("Open Activity & Logs") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JobMonitorCard(job: Job) {
+    val container = when (job.state) {
+        "failed" -> MaterialTheme.colorScheme.errorContainer
+        "completed" -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.surfaceContainer
+    }
+    TonalCard(containerColor = container) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(job.title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Status: ${job.state.uppercase()} · Done ${job.doneCount} · Remaining ${job.remainingCount} · Failed ${job.failedCount}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (job.active) {
+            val pct = (job.pct ?: 0.0).toFloat()
+            Text(job.stageTitle ?: job.currentFile ?: "Processing...", style = MaterialTheme.typography.bodyMedium)
+            LinearProgressIndicator(
+                progress = { (pct / 100f).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            val spd = NotificationModel.speedText(job.speedBps)
+            val eta = job.etaS?.let { formatDuration(it) } ?: "--"
+            val el = job.elapsedS?.let { formatDuration(it) } ?: "0:00"
+            Text(
+                buildString {
+                    append("${pct.toInt()}%")
+                    if (spd != null) append(" · $spd")
+                    append(" · Elapsed: $el · ETA: $eta")
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(onClick = { SessionRepository.cancelJob(job.id) }) {
+                Icon(MsIcons.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Cancel Job")
+            }
+        } else {
+            if (job.sourceTotalBytes > 0L && job.outputTotalBytes > 0L) {
+                Text(
+                    "Total size: ${formatBytes(job.sourceTotalBytes)} -> ${formatBytes(job.outputTotalBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+
+        job.error?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+
+        if (job.results.isNotEmpty()) {
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            job.results.forEach { res ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (res.status == "ok") {
+                        val v = res.verification
+                        Text(
+                            "${res.outputFilename ?: res.sourceFilename} (${v?.outputResolution ?: ""})",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        if (v != null) {
+                            Text(
+                                "${formatBytes(v.sourceSizeBytes)} -> ${formatBytes(v.outputSizeBytes)} · " +
+                                    "Audio ${if (v.audioPreserved) "OK" else "DIFF"} · " +
+                                    "Subs ${if (v.subtitlesPreserved) "OK" else "DIFF"} · " +
+                                    "Chapters ${if (v.chaptersPreserved) "OK" else "DIFF"} · " +
+                                    "Fonts ${if (v.attachmentsPreserved) "OK" else "DIFF"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Ms.colors.success,
+                            )
+                            if (v.differences.isNotEmpty()) {
+                                Text(
+                                    "FFprobe check: ${v.differences.joinToString("; ")}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        res.containerFallbackReason?.let { fb ->
+                            Text(fb, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                        }
+                        res.aiSubtitle?.let { ai ->
+                            if (!ai.skipped && ai.filename != null) {
+                                Text(
+                                    "AI Subtitles: ${ai.languageName ?: ai.language ?: ""} (${ai.cues} cues · ${ai.model ?: ""}) -> ${ai.filename}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            "FAILED: ${res.sourceFilename} — ${res.error ?: "Unknown error"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
         }
     }

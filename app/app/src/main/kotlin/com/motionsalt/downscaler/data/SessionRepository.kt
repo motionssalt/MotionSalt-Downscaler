@@ -12,6 +12,7 @@ import com.motionsalt.core.InputBatch
 import com.motionsalt.core.TorrentItem
 import com.motionsalt.core.Health
 import com.motionsalt.core.Job
+import com.motionsalt.core.JobConfigRequest
 import com.motionsalt.core.LinkState
 import com.motionsalt.core.LossVerdict
 import com.motionsalt.core.LossVerdicts
@@ -653,6 +654,34 @@ object SessionRepository {
             } catch (e: Exception) {
                 _state.update { it.copy(inputError = e.message ?: "Selection update failed") }
             }
+        }
+    }
+
+    fun startJob(config: JobConfigRequest, onStarted: (() -> Unit)? = null) {
+        val pair = _state.value.pairing ?: return
+        scope.launch {
+            _state.update { it.copy(inputBusy = true, inputError = null) }
+            try {
+                val created = Job.parse(Api.call(pair, "/jobs", "POST", config.toJson()))
+                _state.update { s ->
+                    s.copy(
+                        inputBusy = false,
+                        jobs = listOf(created) + (s.jobs ?: emptyList()).filterNot { it.id == created.id },
+                    )
+                }
+                kick()
+                onStarted?.invoke()
+            } catch (e: Exception) {
+                _state.update { it.copy(inputBusy = false, inputError = e.message ?: "Failed to start processing job") }
+            }
+        }
+    }
+
+    fun cancelJob(jid: String) {
+        val pair = _state.value.pairing ?: return
+        scope.launch {
+            runCatching { Api.call(pair, "/jobs/$jid/cancel", "POST") }
+            kick()
         }
     }
 }
