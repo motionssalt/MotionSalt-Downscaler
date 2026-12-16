@@ -792,31 +792,44 @@ def _output_display_name(raw_name: str | None, fallback: str, container: str) ->
     return _sanitize_display_name(f"{stem}.{container}")
 
 
+_STORE_LOCK = threading.Lock()
+
+
 def _cas_state(store, fn):
     if store is None:
         return None
-    for _ in range(4):
-        try:
-            st = store.read()
-            updated = fn(st)
-            if updated is None:
-                return st
-            return store.write(updated, st.get("version"))
-        except storage.CASConflict:
-            continue
+    with _STORE_LOCK:
+        for attempt in range(6):
+            try:
+                st = store.read()
+                updated = fn(st)
+                if updated is None:
+                    return st
+                return store.write(updated, st.get("version"))
+            except storage.CASConflict:
+                time.sleep(min(2.0, 0.25 * (attempt + 1)))
+                continue
     return None
 
 
 def _safe_transition(store, task_id: str, new_status: str, runner_id: str):
     if store is None or not runner_id:
-        return
-    for _ in range(3):
-        try:
-            return storage.transition(store, task_id, new_status, runner_id)
-        except storage.CASConflict as e:
-            if "illegal" in str(e) or "claimed by another" in str(e):
-                return
-            continue
+        return None
+    with _STORE_LOCK:
+        for attempt in range(5):
+            try:
+                return storage.transition(store, task_id, new_status, runner_id)
+            except storage.CASConflict as e:
+                if "illegal" in str(e) or "claimed by another" in str(e):
+                    return None
+                time.sleep(min(2.0, 0.25 * (attempt + 1)))
+                continue
+    return None
+
+
+def _claim_task_locked(store, task_id: str, runner_id: str):
+    with _STORE_LOCK:
+        return storage.claim_task(store, task_id, runner_id)
 
 
 def _log_df(work: Path, label: str):
@@ -998,7 +1011,7 @@ def process(
             claimed_ok = False
             for _ca in range(3):
                 try:
-                    storage.claim_task(store, name, runner_id)
+                    (_claim_task_locked(store, name, runner_id))
                     claimed_ok = True
                     break
                 except storage.CASConflict as ce:
@@ -1179,6 +1192,13 @@ def process(
                 def _persist_progress(st):
                     st["progress"] = len(done_files)
                     st["ledger"] = list(ledger)
+                    tasks = dict(st.get("tasks") or {})
+                    tasks[name] = {
+                        "status": "done",
+                        "owner": runner_id or "",
+                        "lease_expiry": time.time() + 300,
+                    }
+                    st["tasks"] = tasks
                     return st
                 _cas_state(store, _persist_progress)
 
@@ -1716,11 +1736,12 @@ def main(job_id: str):
         while not hb_stop.wait(60):
             try:
                 if store:
-                    st = store.read()
-                    if st.get("lease_owner") == runner_id:
-                        st["lease_expiry"] = time.time() + 300
-                        st["last_heartbeat"] = time.time()
-                        store.write(st, st.get("version"))
+                    with _STORE_LOCK:
+                        st = store.read()
+                        if st.get("lease_owner") == runner_id:
+                            st["lease_expiry"] = time.time() + 300
+                            st["last_heartbeat"] = time.time()
+                            store.write(st, st.get("version"))
             except Exception:
                 pass  # lost CAS: re-read next tick
 
@@ -1841,6 +1862,12 @@ def main(job_id: str):
     if store is not None:
         def _finish_state(st):
             st["ledger"] = list(ledger)
+            tasks = dict(st.get("tasks") or {})
+            for entry in ledger:
+                fid = entry.get("source_file_id")
+                if fid and entry.get("status") == "verified" and tasks.get(fid, {}).get("status") != "done":
+                    tasks[fid] = {**tasks.get(fid, {}), "status": "done"}
+            st["tasks"] = tasks
             st["progress"] = run_state.get("completed_count", 0)
             st["status"] = term_status
             st["lease_owner"] = None

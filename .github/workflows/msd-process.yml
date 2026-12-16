@@ -117,14 +117,16 @@ jobs:
           JOB_ID: ${{ inputs.job_id }}
         run: |
           set -euo pipefail
-          sim="$(gh api "repos/$STORE_REPO/contents/jobs/$JOB_ID.json" -H "Accept: application/vnd.github.raw+json" \
-            | python -c "import json,sys; j=json.load(sys.stdin); print('true' if j.get('sim_fixture') else 'false')" 2>/dev/null || echo false)"
-          if [ "$sim" = "true" ]; then
+          sim_info="$(gh api "repos/$STORE_REPO/contents/jobs/$JOB_ID.json" -H "Accept: application/vnd.github.raw+json" \
+            | python -c "import json,sys; j=json.load(sys.stdin); print('copy' if j.get('sim_fixture') and j.get('sim_copy', True) else ('encode' if j.get('sim_fixture') else 'none'))" 2>/dev/null || echo none)"
+          if [ "$sim_info" != "none" ]; then
             nohup setsid python scripts/sim_fixture.py 8765 >/dev/null 2>&1 &
             sleep 2
             echo "MSD_ALLOW_PRIVATE=1" >> "$GITHUB_ENV"
-            echo "MSD_SIM_COPY_VIDEO=1" >> "$GITHUB_ENV"
-            echo "sim fixture started (test job)"
+            if [ "$sim_info" = "copy" ]; then
+              echo "MSD_SIM_COPY_VIDEO=1" >> "$GITHUB_ENV"
+            fi
+            echo "sim fixture started (test job, mode=$sim_info)"
           fi
 
       - name: Run private media pipeline
