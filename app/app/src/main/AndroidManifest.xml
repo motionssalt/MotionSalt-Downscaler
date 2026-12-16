@@ -29,6 +29,15 @@
                 android:value="Keeps a user-started Colab session connected and shows setup, download, and downscale job progress while the app is in the background." />
         </service>
 
+        <service
+            android:name=".dl.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Runs user-started, resumable file downloads with progress and pause and cancel controls." />
+        </service>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

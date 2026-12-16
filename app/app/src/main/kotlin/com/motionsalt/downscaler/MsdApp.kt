@@ -9,7 +9,7 @@ class MsdApp : Application() {
         super.onCreate()
         SessionRepository.init(this)
         ColabHostManager.init(this)
-        SessionService.ensureChannels(this)
+        com.motionsalt.downscaler.dl.DownloadService.ensureChannels(this)
         SessionRepository.restoreOnStartup()
     }
 }

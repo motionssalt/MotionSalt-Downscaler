@@ -15,11 +15,17 @@ import com.motionsalt.downscaler.ui.AppRoot
 import com.motionsalt.downscaler.ui.theme.MsTheme
 
 class MainActivity : ComponentActivity() {
+    private var showDownloads by mutableStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleIntent(intent)
+        // Restart an interrupted queue now that the app is in the foreground.
+        if (com.motionsalt.downscaler.dl.Downloads.store(this).next() != null) {
+            com.motionsalt.downscaler.dl.DownloadService.send(this, com.motionsalt.downscaler.dl.DownloadService.ACTION_RUN)
+        }
         setContent {
             var theme by remember { mutableStateOf(SessionRepository.prefs.theme) }
             var navStyle by remember { mutableStateOf(SessionRepository.prefs.navStyle) }
@@ -27,6 +33,7 @@ class MainActivity : ComponentActivity() {
                 AppRoot(
                     themeChoice = theme,
                     onThemeChange = { theme = it; SessionRepository.prefs.theme = it },
+                    showDownloads = showDownloads,
                     navStyle = navStyle,
                     onNavStyleChange = { navStyle = it; SessionRepository.prefs.navStyle = it },
                 )
@@ -40,6 +47,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(com.motionsalt.downscaler.dl.DownloadService.EXTRA_SHOW_DOWNLOADS, false) == true) showDownloads++
         val data = intent?.data ?: return
         if (data.scheme == "motionsalt-downscaler" && data.host == "connect") {
             val code = data.getQueryParameter("code") ?: data.toString()

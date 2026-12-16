@@ -18,6 +18,7 @@ import com.motionsalt.downscaler.ui.theme.ThemeChoice
 enum class Tab(val label: String, val icon: ImageVector) {
     Home("Home", MsIcons.Home),
     NewJob("New job", MsIcons.AddCircle),
+    Downloads("Downloads", MsIcons.Download),
     Logs("Activity", MsIcons.Terminal),
     Settings("Settings", MsIcons.Settings),
 }
@@ -28,11 +29,13 @@ fun AppRoot(
     onThemeChange: (ThemeChoice) -> Unit,
     navStyle: NavStyle,
     onNavStyleChange: (NavStyle) -> Unit,
+    showDownloads: Int = 0,
 ) {
     val session by SessionRepository.state.collectAsState()
     val colab by ColabHostManager.state.collectAsState()
     var tab by remember { mutableStateOf(Tab.Home) }
     var showSetup by remember { mutableStateOf(false) }
+    LaunchedEffect(showDownloads) { if (showDownloads > 0) tab = Tab.Downloads }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Keep WebView attached at non-zero size when session active & minimized so timers never throttle
@@ -42,7 +45,15 @@ fun AppRoot(
             }
         }
 
-        if (session.phase != Phase.Connected) {
+        if (session.phase != Phase.Connected && tab == Tab.Downloads) {
+            // Downloads stay controllable while disconnected: paused and waiting files must never be hidden.
+            Surface(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                Column {
+                    TextButton(onClick = { tab = Tab.Home }) { Text("Back to connect") }
+                    DownloadsScreen(session)
+                }
+            }
+        } else if (session.phase != Phase.Connected) {
             ConnectScreen(session, colab)
         } else if (showSetup) {
             Surface(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -74,6 +85,7 @@ fun AppRoot(
                             onOpenLogs = { tab = Tab.Logs },
                         )
                         Tab.NewJob -> NewJobScreen(session = session, onOpenLogs = { tab = Tab.Logs }, onJobStarted = { tab = Tab.Home })
+                        Tab.Downloads -> DownloadsScreen(session)
                         Tab.Logs -> LogsScreen(session = session)
                         Tab.Settings -> SettingsScreen(themeChoice, onThemeChange, navStyle, onNavStyleChange)
                     }
