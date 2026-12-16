@@ -20,3 +20,6 @@ Impact on this project (honest reading):
 ## 2026-12-16T02:57:26Z  Decisions at start
 - host-frontend/: my host does not need a front-end, so none is created (brief: "Hosts that do not require a front-end: do nothing here").
 - Package/app id com.motionsalt.downscaler, deep link motionsalt-downscaler://connect?code=MSD1.<...>.
+
+## 2026-12-16T03:03:44Z  Incident: a real PAT literal was put into a test file (caught before it left the machine)
+GitHub push protection rejected my first backend commit: backend/tests/test_dlog.py contained the real token as a test string. The commit had not been pushed; I replaced it with a synthetic fake token, amended the local commit and verified the real token is absent from the tree and from `git log -p`. Rule going forward: tests use only synthetic secrets (`github_pat_FAKE...`). Nothing was exposed (push was declined by the server).
