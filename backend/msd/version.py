@@ -1,6 +1,6 @@
-API_VERSION = "1.0.0"
-MIN_APP_VERSION = "1.0.0"
-BACKEND_VERSION = "1.0.0"
+API_VERSION = "2.0.0"
+MIN_APP_VERSION = "2.0.0"
+BACKEND_VERSION = "2.0.0"
 
 
 def parse_semver(v: str):

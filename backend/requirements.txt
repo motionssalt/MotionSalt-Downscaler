@@ -1,10 +1,4 @@
-fastapi>=0.115
-uvicorn[standard]>=0.29
-python-multipart>=0.0.9
-qrcode[pil]>=7.4
-requests>=2.31
-requests-toolbelt>=1.0
-libtorrent>=2.0
+urllib3>=2.0
 faster-whisper>=1.0
-# PyAV 17+ removed the metadata_errors kwarg that faster-whisper 1.2.x passes to av.open (CI runs 49716816230, 49718272041)
+# PyAV 17+ removed the metadata_errors kwarg that faster-whisper 1.2.x passes to av.open
 av>=11,<17

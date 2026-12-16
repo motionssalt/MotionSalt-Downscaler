@@ -2,7 +2,7 @@ name: backend-tests
 on:
   push:
     branches: [main]
-    paths: ['backend/**', 'github-runner/**', 'notebooks/**', 'docs/API.md', 'actions/**', '.github/workflows/backend-tests.yml', 'scripts/**']
+    paths: ['backend/**', 'actions/**', '.github/workflows/backend-tests.yml', '.github/workflows/msd-process.yml']
   pull_request:
   workflow_dispatch:
 
@@ -18,17 +18,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install ffmpeg
-        run: command -v ffmpeg && command -v ffprobe || (sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq && sudo apt-get install -y -qq ffmpeg)
-      - name: Install deps
-        run: pip install -r backend/requirements-dev.txt
-      - name: Run tests
+      - name: Install media tools
+        run: |
+          command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && command -v aria2c >/dev/null || (
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq
+            sudo apt-get install -y -qq ffmpeg aria2
+          )
+      - name: Install Python deps
+        run: pip install -q -r backend/requirements-dev.txt
+      - name: Run pipeline and media tests
         working-directory: backend
         run: |
           set -o pipefail
           timeout 240 python -m pytest -v --maxfail=5 2>&1 | tee "$RUNNER_TEMP/pytest.log"
-          echo "=== BENCHMARK_BACKENDS ===" | tee -a "$RUNNER_TEMP/pytest.log"
-          python ../scripts/benchmark_backends.py 2>&1 | tee -a "$RUNNER_TEMP/pytest.log"
       - name: Publish test log to ci-logs
         if: always()
         env:
