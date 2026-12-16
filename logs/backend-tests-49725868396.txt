@@ -1,0 +1,30 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 206 items
+
+tests/test_auth.py ...........                                           [  5%]
+tests/test_colab.py .............                                        [ 11%]
+tests/test_connection.py .............................                   [ 25%]
+tests/test_dlog.py ...........                                           [ 31%]
+tests/test_events.py .......                                             [ 34%]
+tests/test_files_q6.py ......                                            [ 37%]
+tests/test_heartbeat.py .......                                          [ 40%]
+tests/test_inputs_http.py ....                                           [ 42%]
+tests/test_keepalive.py ..............                                   [ 49%]
+tests/test_memguard.py .............                                     [ 55%]
+tests/test_misc.py ..                                                    [ 56%]
+tests/test_notebook.py .                                                 [ 57%]
+tests/test_package_q7_q8.py .....                                        [ 59%]
+tests/test_processor_q5.py .......                                       [ 63%]
+tests/test_setup.py ..                                                   [ 64%]
+tests/test_subtitles.py .............                                    [ 70%]
+tests/test_subtitles_ai.py .....                                         [ 72%]
+tests/test_torrent_real.py ..                                            [ 73%]
+tests/test_tunnel.py ............................................        [ 95%]
+tests/test_vitals.py ..........                                          [100%]
+
+======================== 206 passed in 60.82s (0:01:00) ========================
