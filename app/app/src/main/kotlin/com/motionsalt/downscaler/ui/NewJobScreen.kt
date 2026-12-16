@@ -531,39 +531,23 @@ private fun InspectAndSelectSection(batch: InputBatch) {
         }
         Column(
             modifier = Modifier.fillMaxWidth().pointerInput(items) {
-                var from = 0
+                var gesture: com.motionsalt.core.RangeSelection? = null
                 var to = 0
-                var on = true
-                var base: Set<String> = emptySet()
                 fun indexAt(y: Float): Int? =
                     spans.entries.firstOrNull { y >= it.value.first && y <= it.value.first + it.value.second }?.key
-                fun apply() {
-                    val lo = minOf(from, to)
-                    val hi = maxOf(from, to)
-                    val ids = items.subList(lo.coerceAtLeast(0), (hi + 1).coerceAtMost(items.size)).map { it.id }
-                    live = if (on) base + ids else base - ids.toSet()
-                }
                 detectDragGesturesAfterLongPress(
                     onDragStart = { off ->
                         val idx = indexAt(off.y) ?: return@detectDragGesturesAfterLongPress
-                        base = live ?: selectedIds
-                        val a = anchor
-                        if (a != null && a != idx && a in items.indices) {
-                            on = items[a].id in base
-                            from = a
-                        } else {
-                            on = items[idx].id !in base
-                            from = idx
-                        }
+                        gesture = com.motionsalt.core.RangeSelection(items.map { it.id }, live ?: selectedIds, anchor, idx)
                         to = idx
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        apply()
+                        live = gesture!!.result()
                     },
                     onDrag = { change, _ ->
                         val idx = indexAt(change.position.y)
                         if (idx != null && idx != to) {
                             to = idx
-                            apply()
+                            live = gesture?.moveTo(idx)
                         }
                     },
                     onDragEnd = {
