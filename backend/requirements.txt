@@ -1,6 +1,8 @@
 fastapi>=0.115
 uvicorn[standard]>=0.29
+python-multipart>=0.0.9
 qrcode[pil]>=7.4
 requests>=2.31
-
 requests-toolbelt>=1.0
+libtorrent>=2.0
+faster-whisper>=1.0

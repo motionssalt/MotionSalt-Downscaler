@@ -1,0 +1,248 @@
+"""Unified input, inspection, and selection manager (HTTP(S), Google Drive, Torrent)."""
+from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor
+import copy
+import os
+from pathlib import Path
+import shutil
+import threading
+import time
+from uuid import uuid4
+
+from .errors import ApiError, busy, not_found
+from .fetcher import download_url
+from .media import SUBTITLES, VIDEOS, inspect_video
+from .subtitles import match_subtitles
+
+
+class SourceManager:
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.root = Path(ctx.content_dir) / f"msd-{ctx.session_id}"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.closed = threading.Event()
+        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="msd-src")
+        self.batches: dict[str, dict] = {}
+        self._cancel_events: dict[str, threading.Event] = {}
+
+    def close(self):
+        self.closed.set()
+        for ev in self._cancel_events.values():
+            ev.set()
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+    def create_preview(self, *_args, **_kwargs):
+        if getattr(self.ctx, "memguard", None) and not self.ctx.memguard.optional_load_allowed():
+            raise busy("Memory is tight; optional previews paused")
+        return {}
+
+    def shed_optional(self):
+        return 0
+
+    def list(self):
+        with self.lock:
+            return [self.get_batch(bid) for bid in reversed(list(self.batches))]
+
+    def delete(self, bid: str):
+        with self.lock:
+            b = self.batches.pop(bid, None)
+            if not b:
+                raise not_found("Batch")
+        shutil.rmtree(self.root / "batches" / bid, ignore_errors=True)
+
+    def add_links(self, urls: list[str], connections: int = 4) -> dict:
+        clean = [u.strip() for u in urls if u and u.strip()]
+        if not clean:
+            raise ApiError(422, "empty_links", "Paste at least one HTTP(S) or Google Drive link.")
+        bid = uuid4().hex[:12]
+        cancel_ev = threading.Event()
+        batch_dir = self.root / "batches" / bid
+        batch_dir.mkdir(parents=True, exist_ok=True)
+        batch = {
+            "id": bid,
+            "source_type": "links",
+            "state": "downloading",
+            "urls": clean,
+            "connections": max(1, min(16, int(connections))),
+            "items": [],
+            "unmatched_subtitles": [],
+            "ambiguous_subtitles": [],
+            "errors": [],
+            "progress": {"done_links": 0, "total_links": len(clean), "current_file": None, "pct": 0.0, "speed_bps": 0.0},
+            "created_at": time.time(),
+            "_dir": str(batch_dir),
+        }
+        with self.lock:
+            self.batches[bid] = batch
+            self._cancel_events[bid] = cancel_ev
+        self.ctx.alog.info(f"Queued {len(clean)} link(s) for download", scope="http")
+        self.pool.submit(self._run_links_batch, bid, clean, batch_dir, batch["connections"], cancel_ev)
+        return self.get_batch(bid)
+
+    def _run_links_batch(self, bid: str, urls: list[str], batch_dir: Path, connections: int, cancel_ev: threading.Event):
+        downloaded_files = []
+        errors = []
+        for idx, url in enumerate(urls):
+            if cancel_ev.is_set() or self.closed.is_set():
+                break
+            def on_p(p):
+                with self.lock:
+                    b = self.batches.get(bid)
+                    if b:
+                        b["progress"].update({
+                            "current_file": p["filename"],
+                            "pct": p["pct"],
+                            "speed_bps": p["speed_bps"],
+                            "bytes": p["bytes"],
+                            "total_bytes": p["total"],
+                        })
+            try:
+                res = download_url(
+                    url,
+                    batch_dir,
+                    connections=connections,
+                    allow_private=getattr(self.ctx, "allow_private_urls", False),
+                    cancel_event=cancel_ev,
+                    on_progress=on_p,
+                    alog=self.ctx.alog,
+                )
+                if res["extracted"]:
+                    downloaded_files.extend(Path(p) for p in res["extracted"])
+                else:
+                    downloaded_files.append(Path(res["path"]))
+            except ApiError as exc:
+                errors.append({"url": url, "message": exc.message, "code": exc.code})
+                self.ctx.alog.error(f"Link failed: {exc.message}", scope="http", detail=url)
+            except Exception as exc:
+                errors.append({"url": url, "message": str(exc), "code": "download_failed"})
+                self.ctx.alog.error(f"Link failed: {exc}", scope="http", exc=exc)
+            with self.lock:
+                if bid in self.batches:
+                    self.batches[bid]["progress"]["done_links"] = idx + 1
+
+        self._finalize_batch_files(bid, batch_dir, downloaded_files, errors, source_type="links")
+
+    def import_torrent_selection(self, tid: str) -> dict:
+        tor = self.ctx.torrents.get(tid)
+        if tor["status"] != "completed":
+            raise ApiError(409, "torrent_not_ready", "Wait for selected torrent files to finish downloading.")
+        save_dir = Path(tor["save_dir"])
+        files = [save_dir / f["path"] for f in tor["files"] if f["selected"] and (save_dir / f["path"]).is_file()]
+        bid = f"tor-{tid}"
+        with self.lock:
+            self.batches[bid] = {
+                "id": bid,
+                "source_type": "torrent",
+                "torrent_id": tid,
+                "state": "inspecting",
+                "items": [],
+                "unmatched_subtitles": [],
+                "ambiguous_subtitles": [],
+                "errors": [],
+                "progress": {"done_links": len(files), "total_links": len(files), "pct": 100.0},
+                "created_at": time.time(),
+                "_dir": str(save_dir),
+            }
+        self._finalize_batch_files(bid, save_dir, files, [], source_type="torrent")
+        return self.get_batch(bid)
+
+    def _finalize_batch_files(self, bid: str, root_dir: Path, files: list[Path], errors: list[dict], source_type: str):
+        videos = []
+        subs = []
+        for p in files:
+            if not p.is_file():
+                continue
+            rel = str(p.relative_to(root_dir)).replace("\\", "/")
+            ext = p.suffix.lower()
+            if ext in VIDEOS:
+                videos.append((rel, p))
+            elif ext in SUBTITLES:
+                subs.append((rel, p))
+
+        sub_rels = [rel for rel, _ in subs]
+        vid_rels = [rel for rel, _ in videos]
+        sub_map = {rel: str(p) for rel, p in subs}
+        matched = match_subtitles(vid_rels, sub_rels)
+
+        items = []
+        for rel, p in videos:
+            try:
+                probe = inspect_video(p)
+                ext_subs = []
+                for m in matched["matches"].get(rel, []):
+                    ext_subs.append({**m, "filename": os.path.basename(m["path"]), "abs_path": sub_map.get(m["path"]), "companion_abs_path": sub_map.get(m.get("companion")) if m.get("companion") else None})
+                items.append({
+                    "id": uuid4().hex[:10],
+                    "filename": p.name,
+                    "rel_path": rel,
+                    "abs_path": str(p),
+                    "source_type": source_type,
+                    "selected": True,
+                    "probe": probe,
+                    "external_subtitles": ext_subs,
+                })
+            except ApiError as exc:
+                errors.append({"file": rel, "message": exc.message, "code": exc.code})
+                self.ctx.alog.warning(f"Skipped non-video file {p.name}: {exc.message}", scope="inspect")
+
+        with self.lock:
+            b = self.batches.get(bid)
+            if not b:
+                return
+            b["items"] = items
+            b["unmatched_subtitles"] = matched["unmatched"]
+            b["ambiguous_subtitles"] = matched["ambiguous"]
+            b["errors"] = errors
+            b["state"] = "ready" if items else ("failed" if errors else "empty")
+            b["progress"]["pct"] = 100.0
+        self.ctx.alog.success(f"Inspected {len(items)} video(s) with FFprobe", scope="inspect")
+
+    def select_items(self, bid: str, *, selected_ids: list[str] | None = None, select_all: bool | None = None) -> dict:
+        with self.lock:
+            b = self.batches.get(bid)
+            if not b:
+                raise not_found("Batch")
+            if select_all is not None:
+                for it in b["items"]:
+                    it["selected"] = bool(select_all)
+            elif selected_ids is not None:
+                wanted = set(selected_ids)
+                for it in b["items"]:
+                    it["selected"] = it["id"] in wanted
+            return self.get_batch(bid)
+
+    def cancel_batch(self, bid: str) -> dict:
+        with self.lock:
+            b = self.batches.get(bid)
+            if not b:
+                raise not_found("Batch")
+            ev = self._cancel_events.get(bid)
+            if ev:
+                ev.set()
+            if b["state"] in ("downloading", "inspecting"):
+                b["state"] = "cancelled"
+        self.ctx.alog.warning(f"Cancelled download batch {bid}", scope="http")
+        return self.get_batch(bid)
+
+    def get_batch(self, bid: str) -> dict:
+        with self.lock:
+            b = self.batches.get(bid)
+            if not b:
+                raise not_found("Batch")
+            out = copy.deepcopy({k: v for k, v in b.items() if not k.startswith("_")})
+            selected = [it for it in out["items"] if it.get("selected")]
+            out["selection"] = {
+                "selected_count": len(selected),
+                "total_count": len(out["items"]),
+                "selected_bytes": sum(it["probe"]["size_bytes"] for it in selected),
+                "total_bytes": sum(it["probe"]["size_bytes"] for it in out["items"]),
+            }
+            return out
+
+    def selected_items(self, bid: str) -> list[dict]:
+        with self.lock:
+            b = self.batches.get(bid)
+            if not b:
+                raise not_found("Batch")
+            return [copy.deepcopy(it) for it in b["items"] if it.get("selected")]

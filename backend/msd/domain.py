@@ -1,7 +1,8 @@
 """Wires the domain managers onto a Context."""
-from .errors import busy
 from .selftest import SelfTestManager
 from .setup import SetupManager
+from .sources import SourceManager
+from .torrent import TorrentManager
 
 
 class _NoJobs:
@@ -21,22 +22,6 @@ class _NoJobs:
         pass
 
 
-class _NoSources:
-    def __init__(self, ctx):
-        self.ctx = ctx
-
-    def create_preview(self, *_args, **_kwargs):
-        if getattr(self.ctx, "memguard", None) and not self.ctx.memguard.optional_load_allowed():
-            raise busy("Memory is tight; optional previews paused")
-        return {}
-
-    def shed_optional(self):
-        return 0
-
-    def close(self):
-        pass
-
-
 def attach(ctx):
     ctx.features = {
         "torrent": True,
@@ -50,7 +35,8 @@ def attach(ctx):
     }
     ctx.setup = SetupManager(ctx)
     ctx.selftest = SelfTestManager(ctx)
+    ctx.torrents = TorrentManager(ctx)
+    ctx.sources = SourceManager(ctx)
     ctx.jobs = _NoJobs()
-    ctx.sources = _NoSources(ctx)
     ctx.engine = None
-    ctx.managers.append(ctx.setup)
+    ctx.managers.extend([ctx.setup, ctx.torrents, ctx.sources])
