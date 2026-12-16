@@ -4,6 +4,7 @@ Status words: VERIFIED = executed in CI or locally with a result recorded here. 
 
 ## 2026-12-16 — Actions-only processor migration (partial, not an app release)
 
+- Added an isolated Android Actions preview and verified a real synthetic private release round trip. The processor now verifies uploaded bytes, retries transient release failures, and requires the terminal status write. No Colab removal or APK release.
 - Processor now validates private manifests, sanitizes errors, isolates credentials from media subprocesses, reports HTTP/encode progress, handles MP4 text subtitles, supports ZIP output, and skips reprocessing terminal successful jobs.
 - Production dispatch now requires private storage access and a restricted processing runner; Colab is unchanged in the released app. See [setup and limits](docs/ACTIONS_SETUP.md).
 

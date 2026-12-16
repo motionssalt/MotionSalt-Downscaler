@@ -1,6 +1,7 @@
 # GitHub Actions processor: deployment and verification
 
 This is the backend deployment guide, not an Android cutover announcement. The released app still uses Colab. Use media you are authorized to process, and use synthetic media for hosted CI.
+The debug preview on `migration/actions-android-client` checks the existing repositories and active workflow, rather than writing workflows or provisioning deployment through the app PAT. `MSD_STORE_TOKEN` is an operator credential, not something the app should prompt for. Synthetic CI passed private release download and cleanup using a repository-scoped Actions token; that does not validate the production cross-repository credential or self-hosted runner.
 
 ## Repositories and credentials
 

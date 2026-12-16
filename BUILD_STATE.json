@@ -2,8 +2,8 @@
   "project": "MotionSalt Downscaler",
   "repo": "motionssalt/MotionSalt-Downscaler",
   "goal": "Replace the Android app Colab backend with GitHub Actions and private job/output storage after equivalent functionality is verified.",
-  "status": "in_progress",
-  "current_phase": "Actions migration: backend hardening and deployment verification",
+  "status": "blocked_production_cutover",
+  "current_phase": "Actions migration: preview and synthetic round trip; production deployment blocked",
   "queue": [
     {
       "id": "Q1",
@@ -81,7 +81,8 @@
     "S1"
   ],
   "next_steps": [
-    "Provision restricted runner and fresh storage-only MSD_STORE_TOKEN; keep Colab until replacements pass end-to-end."
+    "Provide an authorized isolated Linux host restricted to the trusted production workflow and a new Contents read/write credential scoped only to private storage. Do not use the client PAT as a workflow secret.",
+    "Run synthetic production smoke after provisioning, then complete parity and verify the Android cutover before publishing a signed release."
   ],
   "decisions": [
     "Repo created via REST API",
@@ -115,8 +116,8 @@
       "ANDROID_KEY_PASSWORD"
     ]
   },
-  "last_updated": "2026-12-16T12:48:00Z",
-  "last_session_note": "Fixed CI failures on 82286f6 (GitHubSecurityAndStoreTest API mismatch and msd_gh_downloader.py 00_ filename bug), added transient retry + Content-Length integrity check, upgraded DownloadsScreen live per-file progress bars/indeterminate states, expanded backend tests, and updated CHANGELOG.md & FINDINGS.md.",
+  "last_updated": "2026-12-16",
+  "last_session_note": "Implemented the Android Actions preview in migration/actions-android-client and verified a real, synthetic private-release round trip on GitHub Actions. Production preflight still fails closed; legacy release and Colab remain unchanged.",
   "actions_migration": {
     "done": [
       "actions/pipeline.py",
@@ -128,23 +129,28 @@
       "Actions deployment preflight verified fail-closed",
       "Android private processing protocol pushed to separate branch",
       "deployment/setup and limits documented",
-      "real Faster-Whisper SRT and MKV embed pipeline tests"
+      "real Faster-Whisper SRT and MKV embed pipeline tests",
+      "Android debug preview: PAT verification and Keystore storage, replace/disconnect, private job staging, opaque dispatch, history and polling, cancel/retry controls, private release asset streaming with integrity checks",
+      "Processor: bounded event buffer, mandatory terminal event persistence, verified private uploads with retries and same-bytes reuse",
+      "Private-repository Actions synthetic smoke: actual HTTP fetch, HEVC downscale with audio, private MKV/ZIP upload and retrieval, integrity and replay checks, cleanup"
     ],
-    "blocked": "Public repository has no MSD_STORE_TOKEN and no registered self-hosted runner. Production needs a fresh storage-only credential and an isolated runner restricted to the processing workflow.",
+    "blocked": "GET /actions/runners reports zero registered runners; public repo lacks MSD_STORE_TOKEN and MSD_PROCESS_RUNNER_READY. Production preflight 49833450011 confirmed both missing and skipped processing. No durable isolated runner host or fresh storage-only credential was supplied. Do not put the broad supplied PAT into workflow secrets or move production media onto GitHub-hosted runners.",
     "todo": [
-      "production Actions end-to-end deployment run",
-      "wire Android processing client into first-launch, jobs and output/history screens",
-      "complete and verify torrent selection, generated subtitles, cancel/retry/resume/checkpoints and upload recovery",
-      "remove Colab only after parity",
-      "publish signed migration APK after cutover"
+      "Provision restricted runner and storage-only token; production Actions end-to-end run with approved synthetic inputs.",
+      "Complete and verify torrent file picker and per-file selection, Drive variants, production Android UI and authenticated downloads, cancel/retry and history across devices.",
+      "Implement and verify persistent checkpoints/continuation, resume across runner expiry, and non-duplicate submission recovery.",
+      "Cut over the release app, remove legacy Colab code and packages after parity, and publish the signed APK."
     ],
     "verification": {
-      "production_preflight": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49825571080",
+      "production_preflight": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49833450011",
       "android_branch": "migration/actions-android-client",
-      "android_ci": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49825860436",
-      "private_release": "Synthetic real GitHub API smoke passed from sandbox; not an Actions-hosted processing run.",
-      "android_ci_result": "Passed JVM and app unit tests on branch; APK intentionally skipped.",
-      "backend_ci": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49825573744"
+      "android_ci": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49834240923",
+      "private_release": "Real GitHub Actions synthetic smoke run 49833888786 passed (private repo, repository-scoped GITHUB_TOKEN). No user media used. Release, tag and live fixture cleaned up. This is not production cross-repository/self-hosted evidence.",
+      "android_ci_result": "Preview and private-download security tests passed in runs 49833384444 and 49834106694; exact latest branch rerun 49834240923 was still running when this audit was recorded. No APK published.",
+      "backend_ci": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49833605935",
+      "production_preflight_result": "Failed as designed; processing skipped.",
+      "backend_ci_result": "Passed: 259 tests, 1 skipped, on the migration branch before the upload-reliability change; the main rerun of that change is 49834451256.",
+      "backend_local": "Full local suite reached 100% without failures (one skip); the focused pipeline tests also passed."
     }
   }
 }
