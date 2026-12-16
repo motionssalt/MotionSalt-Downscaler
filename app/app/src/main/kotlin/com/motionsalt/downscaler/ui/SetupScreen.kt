@@ -7,6 +7,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.motionsalt.core.Recovery
+import com.motionsalt.core.RuntimeReadiness
+import com.motionsalt.downscaler.data.Phase
 import com.motionsalt.downscaler.data.SessionRepository
 import com.motionsalt.downscaler.data.SessionState
 import com.motionsalt.downscaler.ui.components.StepRow
@@ -50,14 +53,31 @@ fun SetupScreen(
                 StepRow(title = st.title, state = st.state, message = st.errorMessage ?: st.message, percent = st.percent)
             }
 
-            if (setup == null || setup.state == "idle") {
-                Button(onClick = { SessionRepository.startSetup(retry = false) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Run Setup Checks")
-                }
-            } else if (setup.state == "failed") {
-                Button(onClick = { SessionRepository.startSetup(retry = true, step = setup.failed?.id) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Retry Failed Step")
-                }
+            val view = RuntimeReadiness.evaluate(session.phase == Phase.Connected && session.reachable, setup)
+            Text(view.title, style = MaterialTheme.typography.titleSmall)
+            Text(view.detail, style = MaterialTheme.typography.bodySmall)
+            view.recovery?.let { recovery ->
+                Button(
+                    onClick = {
+                        if (recovery == Recovery.Reconnect) SessionRepository.tryReconnect()
+                        else SessionRepository.startSetup(
+                            retry = setup?.state == "done" || setup?.state == "failed",
+                            step = setup?.failed?.id,
+                        )
+                    },
+                    enabled = !(recovery == Recovery.Reconnect && session.reconnecting),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(recovery.label) }
+            }
+        }
+
+        TonalCard {
+            Text("Runtime Diagnostics", style = MaterialTheme.typography.titleMedium)
+            session.runtimeDiagnostics?.forEach { (label, value) ->
+                Text("$label: $value", style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton(onClick = { SessionRepository.loadDiagnostics() }) {
+                Text(if (session.runtimeDiagnostics == null) "Check runtime" else "Refresh")
             }
         }
 
@@ -66,7 +86,7 @@ fun SetupScreen(
                 TonalCard {
                     Text("Detected Toolchain", style = MaterialTheme.typography.titleMedium)
                     Text("FFmpeg: ${caps.ffmpegVersion}", style = MaterialTheme.typography.bodySmall)
-                    Text("GPU / NVENC: ${if (caps.gpu) "${caps.gpuName ?: "Yes"} (NVENC=${caps.nvenc})" else "CPU mode"}", style = MaterialTheme.typography.bodySmall)
+                    Text("GPU / NVENC: ${if (caps.gpu) "${caps.gpuName ?: "Yes"} (${if (caps.nvenc) "NVENC encode verified" else "encoding on CPU"})" else "CPU mode"}", style = MaterialTheme.typography.bodySmall)
                     Text("libtorrent: ${caps.libtorrentVersion ?: "Pending"}", style = MaterialTheme.typography.bodySmall)
                     Text("Faster-Whisper: ${caps.fasterWhisperVersion ?: "Pending"}", style = MaterialTheme.typography.bodySmall)
                 }

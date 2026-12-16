@@ -1,0 +1,22 @@
+{
+ "api_version": "1.0.0",
+ "min_app_version": "1.0.0",
+ "session_id": "fresh",
+ "runtime_id": "",
+ "uptime_s": 12.4,
+ "server_time": 1797419643.9478607,
+ "gpu": null,
+ "setup": {
+  "state": "done",
+  "percent": 100.0,
+  "current_step": null,
+  "ready": true,
+  "dependency_state": "installed"
+ },
+ "active_job": null,
+ "queue_length": 0,
+ "disk_free_gb": 9.3,
+ "watchdog": "idle",
+ "last_seq": 120,
+ "activity_rev": 4
+}

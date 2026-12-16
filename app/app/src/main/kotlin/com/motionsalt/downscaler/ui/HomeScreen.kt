@@ -30,7 +30,9 @@ fun HomeScreen(
     onOpenLogs: () -> Unit,
 ) {
     val health = session.health
-    val setupState = health?.setupState ?: session.setup?.state ?: "idle"
+    val reported = health?.setupState ?: session.setup?.state ?: "idle"
+    // "done" alone is not readiness: every required package must also be verified in the backend.
+    val setupState = if (reported == "done" && health?.ready == false) "idle" else reported
     val jobs = session.jobs.orEmpty()
 
     Column(
@@ -51,7 +53,12 @@ fun HomeScreen(
             }
             StatusPill(linkLabel, MsIcons.Wifi, linkBg, linkFg)
 
-            val gpuLabel = health?.gpu?.name ?: "CPU mode"
+            val gpuName = health?.gpu?.name
+            val gpuLabel = when {
+                gpuName == null -> "CPU mode"
+                session.setup?.state == "done" && session.setup?.capabilities?.nvenc == false -> "$gpuName · CPU encode"
+                else -> gpuName
+            }
             StatusPill(gpuLabel, MsIcons.Bolt, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
         }
 

@@ -22,6 +22,7 @@ import com.motionsalt.core.Pairing
 import com.motionsalt.core.PersistedSessionState
 import com.motionsalt.core.Protocol
 import com.motionsalt.core.ReconnectPolicy
+import com.motionsalt.core.RuntimeDiagnostics
 import com.motionsalt.core.RvAnswer
 import com.motionsalt.core.SessionSnapshot
 import com.motionsalt.core.SessionStateStore
@@ -65,6 +66,7 @@ data class SessionState(
     val pairing: Pairing? = null,
     val health: Health? = null,
     val setup: SetupStatus? = null,
+    val runtimeDiagnostics: List<Pair<String, String>>? = null,
     val jobs: List<Job>? = null,
     val torrents: List<TorrentItem> = emptyList(),
     val batches: List<InputBatch> = emptyList(),
@@ -429,6 +431,15 @@ object SessionRepository {
                 _state.update { it.copy(setup = SetupStatus.parse(res)) }
                 kick()
             }
+        }
+    }
+
+    fun loadDiagnostics() {
+        val pair = _state.value.pairing ?: return
+        scope.launch {
+            val rows = runCatching { RuntimeDiagnostics.rows(Api.call(pair, "/setup/diagnostics"), true) }
+                .getOrElse { listOf("Connection" to "Diagnostics request failed: ${it.message}") }
+            _state.update { it.copy(runtimeDiagnostics = rows) }
         }
     }
 

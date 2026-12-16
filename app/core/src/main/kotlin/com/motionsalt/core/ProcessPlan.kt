@@ -11,7 +11,8 @@ data class ProcessPlan(
     val targetHeight: String = "720p",
     val preset: String = "medium",
     val crf: Int = 23,
-    val useNvenc: Boolean = false,
+    /** Use the GPU encoder whenever the backend proved it works; `normalized` turns it off otherwise. */
+    val useNvenc: Boolean = true,
     val outputFormat: String = "mkv",
     val aiMode: String = "off",
     val aiModel: String = "medium",
@@ -47,7 +48,7 @@ data class ProcessPlan(
 
     fun toStoredJson(): String = JSONObject()
         .put("downscale", downscaleEnabled).put("height", targetHeight).put("preset", preset).put("crf", crf)
-        .put("nvenc", useNvenc).put("format", outputFormat).put("ai_mode", aiMode).put("ai_model", aiModel)
+        .put("gpu_encode", useNvenc).put("format", outputFormat).put("ai_mode", aiMode).put("ai_model", aiModel)
         .put("ai_lang", aiLanguage).put("ai_out", aiOutputMode).put("auto", autoProcess).put("parallel", parallelDownloads)
         .toString()
 
@@ -64,7 +65,7 @@ data class ProcessPlan(
                 targetHeight = j.optString("height", d.targetHeight),
                 preset = j.optString("preset", d.preset),
                 crf = j.optInt("crf", d.crf),
-                useNvenc = j.optBoolean("nvenc", d.useNvenc),
+                useNvenc = j.optBoolean("gpu_encode", d.useNvenc),
                 outputFormat = j.optString("format", d.outputFormat),
                 aiMode = j.optString("ai_mode", d.aiMode),
                 aiModel = j.optString("ai_model", d.aiModel),

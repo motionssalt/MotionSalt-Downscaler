@@ -34,6 +34,7 @@ data class Health(
     val watchdog: String,
     val lastSeq: Long,
     val activityRev: Long,
+    val ready: Boolean = false,
 ) {
     companion object {
         fun parse(r: JSONObject): Health {
@@ -51,6 +52,7 @@ data class Health(
                 r.s("watchdog") ?: "idle",
                 r.l("last_seq") ?: 0L,
                 r.l("activity_rev") ?: 0L,
+                setup?.optBoolean("ready", false) ?: false,
             )
         }
     }
@@ -104,6 +106,10 @@ data class SetupStatus(
     val currentStep: String?,
     val steps: List<SetupStep>,
     val capabilities: SetupCapabilities = SetupCapabilities(),
+    val ready: Boolean = false,
+    /** null when the backend predates dependency reporting. */
+    val dependencyState: String? = null,
+    val dependencies: List<Dependency> = emptyList(),
 ) {
     val doneCount get() = steps.count { it.state == "done" || it.state == "skipped" }
     val running get() = steps.firstOrNull { it.state == "running" } ?: steps.firstOrNull { it.id == currentStep }
@@ -142,6 +148,9 @@ data class SetupStatus(
                 )
             },
             SetupCapabilities.parse(r.o("capabilities")),
+            r.optBoolean("ready", false),
+            r.o("dependencies")?.s("state"),
+            Dependency.parseAll(r.o("dependencies")),
         )
     }
 }

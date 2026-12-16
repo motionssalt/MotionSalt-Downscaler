@@ -1,0 +1,138 @@
+{
+ "state": "idle",
+ "ready": false,
+ "dependencies": {
+  "state": "needs_verification",
+  "python": "/usr/bin/python3",
+  "packages": {
+   "libtorrent": {
+    "state": "needs_verification",
+    "version": null,
+    "error": null
+   },
+   "faster_whisper": {
+    "state": "needs_verification",
+    "version": null,
+    "error": null
+   }
+  }
+ },
+ "percent": 0.0,
+ "current_step": null,
+ "started_at": null,
+ "finished_at": null,
+ "steps": [
+  {
+   "id": "python",
+   "title": "Detect Python",
+   "state": "pending",
+   "percent": 0,
+   "message": "",
+   "bytes": null,
+   "total_bytes": null,
+   "speed_bps": null,
+   "started_at": null,
+   "took_s": null,
+   "sub": [],
+   "error": null
+  },
+  {
+   "id": "gpu_check",
+   "title": "Detect hardware and GPU",
+   "state": "pending",
+   "percent": 0,
+   "message": "",
+   "bytes": null,
+   "total_bytes": null,
+   "speed_bps": null,
+   "started_at": null,
+   "took_s": null,
+   "sub": [],
+   "error": null
+  },
+  {
+   "id": "ffmpeg",
+   "title": "Verify FFmpeg and NVENC",
+   "state": "pending",
+   "percent": 0,
+   "message": "",
+   "bytes": null,
+   "total_bytes": null,
+   "speed_bps": null,
+   "started_at": null,
+   "took_s": null,
+   "sub": [],
+   "error": null
+  },
+  {
+   "id": "dependencies",
+   "title": "Install missing packages",
+   "state": "pending",
+   "percent": 0,
+   "message": "",
+   "bytes": null,
+   "total_bytes": null,
+   "speed_bps": null,
+   "started_at": null,
+   "took_s": null,
+   "sub": [],
+   "error": null
+  },
+  {
+   "id": "verify",
+   "title": "Verify toolchain",
+   "state": "pending",
+   "percent": 0,
+   "message": "",
+   "bytes": null,
+   "total_bytes": null,
+   "speed_bps": null,
+   "started_at": null,
+   "took_s": null,
+   "sub": [],
+   "error": null
+  },
+  {
+   "id": "download_engine",
+   "title": "Initialize download engine",
+   "state": "pending",
+   "percent": 0,
+   "message": "",
+   "bytes": null,
+   "total_bytes": null,
+   "speed_bps": null,
+   "started_at": null,
+   "took_s": null,
+   "sub": [],
+   "error": null
+  },
+  {
+   "id": "processing_engine",
+   "title": "Initialize processing engine",
+   "state": "pending",
+   "percent": 0,
+   "message": "",
+   "bytes": null,
+   "total_bytes": null,
+   "speed_bps": null,
+   "started_at": null,
+   "took_s": null,
+   "sub": [],
+   "error": null
+  }
+ ],
+ "capabilities": {
+  "gpu": false,
+  "gpu_name": null,
+  "nvenc": false,
+  "ffmpeg_version": null,
+  "ffprobe_version": null,
+  "libtorrent_version": null,
+  "faster_whisper_version": null,
+  "gpu_mem_total_mb": null,
+  "gpu_mem_free_mb": null,
+  "nvenc_reason": null,
+  "cuda": false,
+  "gpu_hint": null
+ }
+}

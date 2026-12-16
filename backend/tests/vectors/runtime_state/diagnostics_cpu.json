@@ -1,0 +1,52 @@
+{
+ "python": {
+  "version": "3.12.3",
+  "path": "/usr/bin/python3"
+ },
+ "gpus": [],
+ "cuda": {
+  "ctranslate2_devices": 0,
+  "ctranslate2_error": null,
+  "torch": "not used by this backend"
+ },
+ "ffmpeg": {
+  "version": "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers",
+  "nvenc_listed": [
+   "av1_nvenc",
+   "h264_nvenc",
+   "hevc_nvenc"
+  ]
+ },
+ "nvenc_usable": false,
+ "nvenc_reason": "no GPU allocated",
+ "hint": "No GPU is allocated to this runtime, so everything runs on CPU. In Colab open Runtime > Change runtime type, pick a GPU (T4 is the usual free option), Save, run the cell again and pair the app again. Colab may have no free GPU at times.",
+ "libtorrent": {
+  "version": "2.1.3.0",
+  "import_ok": true,
+  "error": null
+ },
+ "dependencies": {
+  "state": "installed",
+  "python": "/usr/bin/python3",
+  "packages": {
+   "libtorrent": {
+    "state": "installed",
+    "version": "2.1.3.0",
+    "error": null,
+    "checked_at": 1797419632.8337572
+   },
+   "faster_whisper": {
+    "state": "installed",
+    "version": "1.2.1",
+    "error": null,
+    "checked_at": 1797419643.4451468
+   }
+  }
+ },
+ "setup_state": "done",
+ "ready": true,
+ "connection": {
+  "session_id": "fresh",
+  "uptime_s": 12.4
+ }
+}
