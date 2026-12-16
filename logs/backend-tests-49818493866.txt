@@ -1,0 +1,34 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/backend
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 251 items
+
+tests/test_auth.py ...........                                           [  4%]
+tests/test_colab.py ..............                                       [  9%]
+tests/test_connection.py .............................                   [ 21%]
+tests/test_deps.py .......                                               [ 24%]
+tests/test_dlog.py ...........                                           [ 28%]
+tests/test_events.py .......                                             [ 31%]
+tests/test_files_q6.py ......                                            [ 33%]
+tests/test_fresh_env.py .                                                [ 34%]
+tests/test_github_backend.py ...........                                 [ 38%]
+tests/test_github_bridge.py ..                                           [ 39%]
+tests/test_github_torrent_selection.py ..                                [ 40%]
+tests/test_hardware.py .....s.                                           [ 43%]
+tests/test_heartbeat.py .......                                          [ 45%]
+tests/test_inputs_http.py ....                                           [ 47%]
+tests/test_keepalive.py ..............                                   [ 52%]
+tests/test_memguard.py .............                                     [ 58%]
+tests/test_misc.py ..                                                    [ 58%]
+tests/test_notebook.py ..                                                [ 59%]
+tests/test_package_q7_q8.py .....                                        [ 61%]
+tests/test_processor_q5.py .......                                       [ 64%]
+tests/test_resilience.py ......                                          [ 66%]
+tests/test_setup.py ....                                                 [ 68%]
+tests/test_streaming_pipeline.py ...                                     [ 69%]
+tests/test_subtitles.py .............                                    [ 74%]
+tests/test_subtitles_ai.py .....                                         [ 76%]
+tests/test_torrent_real.py .
