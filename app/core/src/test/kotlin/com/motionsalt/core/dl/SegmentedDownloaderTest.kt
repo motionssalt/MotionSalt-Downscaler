@@ -286,4 +286,84 @@ class SegmentedDownloaderTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `resume after simulated app kill and network change produces byte-identical file`() = runBlocking {
+        val size = 3 * 1024 * 1024
+        val data = Random(31415).nextBytes(size)
+        fun makeServer(): MockWebServer = MockWebServer().apply {
+            dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val range = request.getHeader("Range")
+                        ?: return MockResponse().setResponseCode(200).addHeader("ETag", "\"etag-kill\"").setBody(Buffer().write(data))
+                    val spec = range.removePrefix("bytes=").split("-", limit = 2)
+                    val start = spec[0].toInt()
+                    val end = spec[1].toInt().coerceAtMost(size - 1)
+                    return MockResponse()
+                        .setResponseCode(206)
+                        .addHeader("Accept-Ranges", "bytes")
+                        .addHeader("ETag", "\"etag-kill\"")
+                        .addHeader("Content-Range", "bytes $start-$end/$size")
+                        .setBody(Buffer().write(data, start, end - start + 1))
+                        .throttleBody(128 * 1024L, 80, TimeUnit.MILLISECONDS)
+                }
+            }
+            start()
+        }
+
+        val server1 = makeServer()
+        val storeDir = tmp.newFolder("kill_resume")
+        val outFile = File(storeDir, "film.mkv")
+        try {
+            // Process 1: starts downloading, pauses (simulating app kill leaving persisted metadata + partial file)
+            val c1 = HttpClientFactory.createTransferClient(maxConnections = 4)
+            val p1 = LinkProber(HttpClientFactory.createApiClient(), c1, allowLocalhostForTests = true)
+            val d1 = SegmentedDownloader(c1, p1, DownloadMetadataStore(storeDir), minSplitBytes = 256L * 1024L)
+            val handle = DownloadControlHandle()
+            val j = launch {
+                delay(300L)
+                handle.pause()
+            }
+            val res1 = d1.download(
+                DownloadMetadata(
+                    id = "kill-1",
+                    jobId = "j1",
+                    sourceKind = DownloadSourceKind.DirectUrl,
+                    saveName = "film.mkv",
+                    sourceUrl = server1.url("/film.mkv").toString(),
+                    expectedSha256 = sha256(data),
+                    partialFilePath = outFile.absolutePath,
+                    connections = 4,
+                ),
+                handle,
+            )
+            j.join()
+            assertTrue(res1 is DownloadOutcome.Paused)
+        } finally {
+            server1.shutdown()
+        }
+
+        // Process 2 on a new network / endpoint (new server port, new OkHttpClient, fresh DownloadMetadataStore)
+        val server2 = makeServer()
+        try {
+            val freshStore = DownloadMetadataStore(storeDir)
+            val restored = freshStore.load("kill-1")!!
+            assertEquals(DownloadStatus.Paused, restored.status)
+            assertTrue(restored.bytesDownloaded > 0L)
+
+            val c2 = HttpClientFactory.createTransferClient(maxConnections = 4)
+            val p2 = LinkProber(HttpClientFactory.createApiClient(), c2, allowLocalhostForTests = true)
+            val d2 = SegmentedDownloader(c2, p2, freshStore, minSplitBytes = 256L * 1024L)
+            val res2 = d2.download(
+                restored.copy(
+                    sourceUrl = server2.url("/film.mkv").toString(),
+                    resolvedUrl = server2.url("/film.mkv").toString(),
+                ),
+            )
+            assertTrue("Expected Completed after kill+network change, got $res2", res2 is DownloadOutcome.Completed)
+            assertArrayEquals(data, outFile.readBytes())
+        } finally {
+            server2.shutdown()
+        }
+    }
 }

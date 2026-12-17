@@ -7,6 +7,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -34,6 +38,7 @@ import com.motionsalt.core.dl.DownloadControlHandle
 import com.motionsalt.core.dl.DownloadMetadata
 import com.motionsalt.core.dl.DownloadMetadataStore
 import com.motionsalt.core.dl.DownloadOutcome
+import com.motionsalt.core.dl.DownloadStatus
 import com.motionsalt.core.dl.DownloadSourceKind
 import com.motionsalt.core.dl.HttpClientFactory
 import com.motionsalt.core.dl.LinkProber
@@ -85,7 +90,7 @@ data class ActionsUiState(
     val isConnected: Boolean get() = hasPat && connection != null
     val selectedJob: JobRecord? get() = selectedJobId?.let { id -> jobs.firstOrNull { it.jobId == id } }
     val activeJobsCount: Int get() = jobs.count { it.isActive && !it.isInspect }
-    val activeDownloadsCount: Int get() = downloads.count { it.state == DownloadItemState.Downloading || it.state == DownloadItemState.Queued }
+    val activeDownloadsCount: Int get() = downloads.count { it.state == DownloadItemState.Downloading || it.state == DownloadItemState.Queued || it.state == DownloadItemState.WaitingForNetwork }
     val activeInspectJob: JobRecord? get() = activeInspectJobId?.let { id -> jobs.firstOrNull { it.jobId == id } }
 }
 
@@ -105,6 +110,7 @@ object ActionsRepository {
     private val dlTransferClient by lazy { HttpClientFactory.createTransferClient(maxConnections = DownloadMetadata.MAX_CONNECTIONS) }
     private lateinit var metadataStore: DownloadMetadataStore
     private val activeControlHandles = ConcurrentHashMap<String, DownloadControlHandle>()
+    private var networkCallbackRegistered = false
     private var pollJob: Job? = null
     private val activeDownloadJobs = ConcurrentHashMap<String, Pair<Job, AtomicBoolean>>()
     private val autoQueuedAssets = ConcurrentHashMap.newKeySet<String>()
@@ -127,7 +133,37 @@ object ActionsRepository {
         val hasPat = creds.hasPat()
         val conn = if (hasPat) prefs.connection else null
         val cachedJobs = if (conn != null) prefs.loadJobsCache().sortedByDescending { it.createdAtMs } else emptyList()
-        val cachedDownloads = prefs.loadDownloadsCache().sortedByDescending { it.updatedAtMs }
+        val metaById = metadataStore.loadAll().associateBy { it.id }
+        val cachedDownloads = prefs.loadDownloadsCache().map { item ->
+            val meta = metaById[item.id]
+            val base = if (item.state == DownloadItemState.Downloading) {
+                item.copy(state = DownloadItemState.Paused, speedBps = 0L, activeConnections = 0)
+            } else item
+            if (meta != null) {
+                val restoredState = when (meta.status) {
+                    DownloadStatus.Downloading, DownloadStatus.Paused -> DownloadItemState.Paused
+                    DownloadStatus.WaitingForNetwork -> DownloadItemState.WaitingForNetwork
+                    DownloadStatus.LinkExpired -> DownloadItemState.LinkExpired
+                    DownloadStatus.Queued -> DownloadItemState.Queued
+                    DownloadStatus.Done -> DownloadItemState.Done
+                    DownloadStatus.Failed -> DownloadItemState.Failed
+                    DownloadStatus.Cancelled -> DownloadItemState.Cancelled
+                }
+                base.copy(
+                    state = restoredState,
+                    downloadedBytes = meta.bytesDownloaded.coerceAtLeast(base.downloadedBytes),
+                    sizeBytes = if (meta.totalBytes > 0L) meta.totalBytes else base.sizeBytes,
+                    segments = meta.segments,
+                    supportsRanges = meta.supportsRanges,
+                    maxConnections = meta.connections,
+                    needsUserLinkUpdate = meta.needsUserLinkUpdate,
+                    error = meta.expiryReason ?: meta.errorMessage ?: base.error,
+                    speedBps = 0L,
+                    activeConnections = 0,
+                )
+            } else base
+        }.sortedByDescending { it.updatedAtMs }
+        registerNetworkCallback(ctx)
         _state.value = ActionsUiState(
             initialized = true,
             hasPat = hasPat,
@@ -873,8 +909,12 @@ object ActionsRepository {
                         initial.copy(
                             state = DownloadItemState.Downloading,
                             downloadedBytes = snap.downloadedBytes,
-                            sizeBytes = snap.totalBytes,
+                            sizeBytes = if (snap.totalBytes > 0L) snap.totalBytes else initial.sizeBytes,
                             speedBps = snap.speedBps,
+                            etaSeconds = snap.etaSeconds,
+                            activeConnections = snap.activeConnections,
+                            segments = snap.segments,
+                            maxConnections = meta.connections,
                             updatedAtMs = System.currentTimeMillis(),
                         ),
                         persist = false,
@@ -903,16 +943,63 @@ object ActionsRepository {
                         upsertDownload(initial.copy(state = DownloadItemState.Cancelled, speedBps = 0L, updatedAtMs = System.currentTimeMillis()))
                     }
                     is DownloadOutcome.Paused -> {
-                        upsertDownload(initial.copy(state = DownloadItemState.Cancelled, downloadedBytes = outcome.metadata.bytesDownloaded, sizeBytes = outcome.metadata.totalBytes, speedBps = 0L, updatedAtMs = System.currentTimeMillis()))
+                        upsertDownload(
+                            initial.copy(
+                                state = DownloadItemState.Paused,
+                                downloadedBytes = outcome.metadata.bytesDownloaded,
+                                sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
+                                segments = outcome.metadata.segments,
+                                supportsRanges = outcome.metadata.supportsRanges,
+                                maxConnections = outcome.metadata.connections,
+                                speedBps = 0L,
+                                activeConnections = 0,
+                                updatedAtMs = System.currentTimeMillis(),
+                            ),
+                        )
                     }
                     is DownloadOutcome.LinkExpired -> {
-                        upsertDownload(initial.copy(state = DownloadItemState.Failed, downloadedBytes = outcome.metadata.bytesDownloaded, sizeBytes = outcome.metadata.totalBytes, speedBps = 0L, error = outcome.reason, updatedAtMs = System.currentTimeMillis()))
+                        upsertDownload(
+                            initial.copy(
+                                state = DownloadItemState.LinkExpired,
+                                downloadedBytes = outcome.metadata.bytesDownloaded,
+                                sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
+                                segments = outcome.metadata.segments,
+                                needsUserLinkUpdate = true,
+                                speedBps = 0L,
+                                activeConnections = 0,
+                                error = outcome.reason,
+                                updatedAtMs = System.currentTimeMillis(),
+                            ),
+                        )
                     }
                     is DownloadOutcome.LinkChanged -> {
-                        upsertDownload(initial.copy(state = DownloadItemState.Failed, downloadedBytes = outcome.metadata.bytesDownloaded, sizeBytes = outcome.metadata.totalBytes, speedBps = 0L, error = outcome.reason, updatedAtMs = System.currentTimeMillis()))
+                        upsertDownload(
+                            initial.copy(
+                                state = DownloadItemState.LinkExpired,
+                                downloadedBytes = outcome.metadata.bytesDownloaded,
+                                sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
+                                segments = outcome.metadata.segments,
+                                needsUserLinkUpdate = true,
+                                speedBps = 0L,
+                                activeConnections = 0,
+                                error = outcome.reason,
+                                updatedAtMs = System.currentTimeMillis(),
+                            ),
+                        )
                     }
                     is DownloadOutcome.Failed -> {
-                        upsertDownload(initial.copy(state = DownloadItemState.Failed, downloadedBytes = outcome.metadata.bytesDownloaded, sizeBytes = outcome.metadata.totalBytes, speedBps = 0L, error = outcome.error, updatedAtMs = System.currentTimeMillis()))
+                        upsertDownload(
+                            initial.copy(
+                                state = if (outcome.isNetworkError) DownloadItemState.WaitingForNetwork else DownloadItemState.Failed,
+                                downloadedBytes = outcome.metadata.bytesDownloaded,
+                                sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
+                                segments = outcome.metadata.segments,
+                                speedBps = 0L,
+                                activeConnections = 0,
+                                error = outcome.error,
+                                updatedAtMs = System.currentTimeMillis(),
+                            ),
+                        )
                     }
                 }
             } catch (t: Throwable) {
@@ -1055,7 +1142,7 @@ object ActionsRepository {
                     when (partOutcome) {
                         is DownloadOutcome.Completed -> metadataStore.delete(partMetaId)
                         is DownloadOutcome.Cancelled -> throw CancellationException("Download cancelled")
-                        is DownloadOutcome.Paused -> throw CancellationException("Download paused")
+                        is DownloadOutcome.Paused -> throw PauseSignalException()
                         is DownloadOutcome.LinkExpired -> throw IOException(partOutcome.reason)
                         is DownloadOutcome.LinkChanged -> throw IOException(partOutcome.reason)
                         is DownloadOutcome.Failed -> throw IOException(partOutcome.error)
@@ -1086,14 +1173,20 @@ object ActionsRepository {
                 log("INFO", "Downloaded, verified, and reassembled ${pkg.displayName} (${manifest.parts.size} parts).")
                 notifyUser("Reassembled ${pkg.displayName}", "Saved to $displayPath", openDownloads = true)
             } catch (t: Throwable) {
-                val cancelled = cancelFlag.get() || t is CancellationException
+                val paused = t is PauseSignalException || activeControlHandles[id]?.paused?.get() == true
+                val cancelled = !paused && (cancelFlag.get() || t is CancellationException)
                 reassembledTemp.delete()
-                // Note: keep verified parts in splitDir on cancel/failure so retry resumes cleanly!
+                // Note: keep verified parts in splitDir on pause/cancel/failure so resume skips verified parts!
                 upsertDownload(
                     initial.copy(
-                        state = if (cancelled) DownloadItemState.Cancelled else DownloadItemState.Failed,
+                        state = when {
+                            paused -> DownloadItemState.Paused
+                            cancelled -> DownloadItemState.Cancelled
+                            else -> DownloadItemState.Failed
+                        },
                         speedBps = 0L,
-                        error = if (cancelled) null else safeErr(t),
+                        activeConnections = 0,
+                        error = if (paused || cancelled) null else safeErr(t),
                         updatedAtMs = System.currentTimeMillis(),
                     ),
                 )
@@ -1163,6 +1256,10 @@ object ActionsRepository {
                             state = DownloadItemState.Downloading,
                             downloadedBytes = snap.downloadedBytes,
                             speedBps = snap.speedBps,
+                            etaSeconds = snap.etaSeconds,
+                            activeConnections = snap.activeConnections,
+                            segments = snap.segments,
+                            maxConnections = meta.connections,
                             updatedAtMs = System.currentTimeMillis(),
                         ),
                         persist = false,
@@ -1190,16 +1287,59 @@ object ActionsRepository {
                         upsertDownload(initial.copy(state = DownloadItemState.Cancelled, speedBps = 0L, updatedAtMs = System.currentTimeMillis()))
                     }
                     is DownloadOutcome.Paused -> {
-                        upsertDownload(initial.copy(state = DownloadItemState.Cancelled, downloadedBytes = outcome.metadata.bytesDownloaded, speedBps = 0L, updatedAtMs = System.currentTimeMillis()))
+                        upsertDownload(
+                            initial.copy(
+                                state = DownloadItemState.Paused,
+                                downloadedBytes = outcome.metadata.bytesDownloaded,
+                                segments = outcome.metadata.segments,
+                                supportsRanges = outcome.metadata.supportsRanges,
+                                maxConnections = outcome.metadata.connections,
+                                speedBps = 0L,
+                                activeConnections = 0,
+                                updatedAtMs = System.currentTimeMillis(),
+                            ),
+                        )
                     }
                     is DownloadOutcome.LinkExpired -> {
-                        upsertDownload(initial.copy(state = DownloadItemState.Failed, downloadedBytes = outcome.metadata.bytesDownloaded, speedBps = 0L, error = outcome.reason, updatedAtMs = System.currentTimeMillis()))
+                        upsertDownload(
+                            initial.copy(
+                                state = DownloadItemState.LinkExpired,
+                                downloadedBytes = outcome.metadata.bytesDownloaded,
+                                segments = outcome.metadata.segments,
+                                needsUserLinkUpdate = true,
+                                speedBps = 0L,
+                                activeConnections = 0,
+                                error = outcome.reason,
+                                updatedAtMs = System.currentTimeMillis(),
+                            ),
+                        )
                     }
                     is DownloadOutcome.LinkChanged -> {
-                        upsertDownload(initial.copy(state = DownloadItemState.Failed, downloadedBytes = outcome.metadata.bytesDownloaded, speedBps = 0L, error = outcome.reason, updatedAtMs = System.currentTimeMillis()))
+                        upsertDownload(
+                            initial.copy(
+                                state = DownloadItemState.LinkExpired,
+                                downloadedBytes = outcome.metadata.bytesDownloaded,
+                                segments = outcome.metadata.segments,
+                                needsUserLinkUpdate = true,
+                                speedBps = 0L,
+                                activeConnections = 0,
+                                error = outcome.reason,
+                                updatedAtMs = System.currentTimeMillis(),
+                            ),
+                        )
                     }
                     is DownloadOutcome.Failed -> {
-                        upsertDownload(initial.copy(state = DownloadItemState.Failed, downloadedBytes = outcome.metadata.bytesDownloaded, speedBps = 0L, error = outcome.error, updatedAtMs = System.currentTimeMillis()))
+                        upsertDownload(
+                            initial.copy(
+                                state = if (outcome.isNetworkError) DownloadItemState.WaitingForNetwork else DownloadItemState.Failed,
+                                downloadedBytes = outcome.metadata.bytesDownloaded,
+                                segments = outcome.metadata.segments,
+                                speedBps = 0L,
+                                activeConnections = 0,
+                                error = outcome.error,
+                                updatedAtMs = System.currentTimeMillis(),
+                            ),
+                        )
                         log("ERROR", "Download failed for $saveName: ${outcome.error}")
                     }
                 }
@@ -1274,11 +1414,81 @@ object ActionsRepository {
         downloadAsset(job, asset)
     }
 
+    private fun registerNetworkCallback(ctx: Context) {
+        if (networkCallbackRegistered) return
+        val cm = runCatching { ctx.getSystemService(ConnectivityManager::class.java) }.getOrNull() ?: return
+        runCatching {
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(
+                req,
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        resumeWaitingForNetwork()
+                    }
+                },
+            )
+            networkCallbackRegistered = true
+        }
+    }
+
+    fun handleBootCompleted(@Suppress("UNUSED_PARAMETER") ctx: Context) {
+        val waiting = _state.value.downloads.filter {
+            it.state == DownloadItemState.WaitingForNetwork || it.state == DownloadItemState.Queued
+        }
+        waiting.forEach { resumeDownload(it.id) }
+    }
+
+    fun resumeWaitingForNetwork() {
+        val waiting = _state.value.downloads.filter { it.state == DownloadItemState.WaitingForNetwork }
+        waiting.forEach { resumeDownload(it.id) }
+    }
+
+    fun pauseDownload(id: String) {
+        val handle = activeControlHandles[id]
+        if (handle != null) {
+            handle.pause()
+        }
+        _state.value.downloads.firstOrNull { it.id == id }?.let { cur ->
+            if (cur.state == DownloadItemState.Downloading || cur.state == DownloadItemState.Queued || cur.state == DownloadItemState.WaitingForNetwork) {
+                upsertDownload(cur.copy(state = DownloadItemState.Paused, speedBps = 0L, activeConnections = 0, updatedAtMs = System.currentTimeMillis()))
+            }
+        }
+    }
+
+    fun resumeDownload(id: String) {
+        val item = _state.value.downloads.firstOrNull { it.id == id } ?: return
+        if (item.state == DownloadItemState.Downloading || item.state == DownloadItemState.Done) return
+        retryDownload(item)
+    }
+
+    fun pauseAllDownloads() {
+        val toPause = _state.value.downloads.filter {
+            it.state == DownloadItemState.Downloading || it.state == DownloadItemState.Queued || it.state == DownloadItemState.WaitingForNetwork
+        }
+        toPause.forEach { pauseDownload(it.id) }
+    }
+
+    fun resumeAllDownloads() {
+        val toResume = _state.value.downloads.filter {
+            it.state == DownloadItemState.Paused || it.state == DownloadItemState.WaitingForNetwork
+        }
+        toResume.forEach { resumeDownload(it.id) }
+    }
+
     fun cancelDownload(id: String) {
         activeControlHandles[id]?.cancel()
         activeDownloadJobs[id]?.let { (j, flag) ->
             flag.set(true)
             j.cancel()
+        }
+        metadataStore.load(id)?.let { meta ->
+            runCatching { File(meta.partialFilePath).delete() }
+        }
+        metadataStore.delete(id)
+        _state.value.downloads.firstOrNull { it.id == id }?.let { cur ->
+            upsertDownload(cur.copy(state = DownloadItemState.Cancelled, speedBps = 0L, activeConnections = 0, updatedAtMs = System.currentTimeMillis()))
         }
     }
 
@@ -1293,7 +1503,7 @@ object ActionsRepository {
 
     fun clearFinishedDownloads() {
         _state.update { s ->
-            val next = s.downloads.filter { it.state == DownloadItemState.Downloading || it.state == DownloadItemState.Queued }
+            val next = s.downloads.filter { it.isActiveOrPaused }
             prefs.saveDownloadsCache(next)
             s.copy(downloads = next)
         }
@@ -1361,3 +1571,5 @@ object ActionsRepository {
 }
 
 class DuplicateJobException(val existingJobId: String, message: String) : Exception(message)
+
+private class PauseSignalException : Exception("Download paused")
