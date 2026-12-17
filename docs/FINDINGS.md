@@ -328,3 +328,15 @@ Verified current code in `main` (`121cd6a`) against `fix_round_2` and user-repor
 - **Root Causes:** `actions/pipeline.py` contained an optional `package == "zip"` step generating `outputs.zip`, `JobConfig` / `NewJobScreen` / `HomeScreen` exposed ZIP options and buttons, and `ActionsFormat.sanitizeFileName` + `Destinations.createInTree` stripped parent folder segments.
 - **Fix:** Removed all ZIP/archive creation code, config, UI, and tests across backend and Android (`actions/pipeline.py`, `ActionsModels.kt`, `NewJobScreen.kt`, `HomeScreen.kt`). Added `ActionsFormat.sanitizeRelativePath`, `JobRecord.savePathForAsset`, `JobRecord.subtitleAssetFor`, and nested subfolder creation in `Destinations.kt` so videos and external `.srt` files save individually with original names and paths, while split single large videos reassemble automatically into just that video.
 - **Verified:** `backend-tests` passed and `android-build-release` run `50141607337` (`NoZipIndividualDeliveryTest`, `:core:test`, `:app:testDebugUnitTest`) passed.
+
+### R6: Select & Serial One-by-One Download Queue with Subtitles (2026-12-17)
+- **Root Causes:**
+  1. `HomeScreen` (`JobDetailScreen`) only showed checkboxes when `outputs.size > 1`, omitted `SplitPackage`s from selection, lacked explicit `Select All` / `Deselect All` + selected byte size summary + single `Download` button, and listed `.srt` files separately instead of pairing them with their videos.
+  2. `ActionsRepository.downloadAssets` launched all files concurrently via `forEach { downloadAsset(...) }`, and `Queued` items were not immediately persisted to `DownloadMetadataStore`.
+- **Fix:** Added `core/ResultSelection.kt` (`JobResultSelectionState` + `buildSelectableResults` pairing videos and split packages with companion subtitles in list order), updated `HomeScreen.kt` results UI, and replaced parallel launches with a unified serial queue (`pumpQueueLocked`, monotonic `queueOrder`, `DownloadMetadataStore` persistence on enqueue, `Failed`/`LinkExpired` non-blocking advancement, and restart survival).
+- **Tests:** `ResultSelectionTest` and `SelectAndSerialQueueTest`.
+
+### R7: Download Monitor UI & End-to-End Multi-Fault Flow (2026-12-17)
+- **Root Causes:** `DownloadsScreen.kt` showed only a basic progress bar without a segment map, omitted connection counts outside active state, and lacked `Pause` on `Queued` / `Update link` on `Paused`. `SettingsScreen.kt` also did not expose `downloadConnections`.
+- **Fix:** Added `SegmentMapSection` (proportional multi-segment bar + expandable per-segment status/range/worker breakdown), explicit status/percent/speed/ETA/connections readout and all action controls (`Pause`, `Resume`, `Cancel`, `Retry`, `Update link`) in `DownloadsScreen.kt`, and connection-count selector chips in `SettingsScreen.kt`.
+- **Tests:** `DownloadFlowEndToEndTest` (3-video + subtitle queue with pause/resume, socket drop + network recovery, 403 link expiry + replacement asset verification, and mid-transfer app kill + restart).

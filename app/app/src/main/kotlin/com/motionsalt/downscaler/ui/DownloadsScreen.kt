@@ -1,19 +1,24 @@
 package com.motionsalt.downscaler.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -33,6 +38,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,6 +49,8 @@ import com.motionsalt.core.DownloadItem
 import com.motionsalt.core.DownloadItemState
 import com.motionsalt.core.JobRecord
 import com.motionsalt.core.ReleaseAsset
+import com.motionsalt.core.dl.SegmentState
+import com.motionsalt.core.dl.SegmentStatus
 import com.motionsalt.downscaler.data.ActionsRepository
 import com.motionsalt.downscaler.data.ActionsUiState
 import com.motionsalt.downscaler.dl.Destinations
@@ -63,6 +73,17 @@ fun DownloadsScreen(state: ActionsUiState) {
     val hasResumable = state.downloads.any {
         it.state == DownloadItemState.Paused ||
             it.state == DownloadItemState.WaitingForNetwork
+    }
+    val liveQueueIds = remember(state.downloads) {
+        state.downloads
+            .filter {
+                it.state == DownloadItemState.Downloading ||
+                    it.state == DownloadItemState.Queued ||
+                    it.state == DownloadItemState.Paused ||
+                    it.state == DownloadItemState.WaitingForNetwork
+            }
+            .sortedBy { it.queueOrder }
+            .map { it.id }
     }
 
     LazyColumn(
@@ -108,7 +129,7 @@ fun DownloadsScreen(state: ActionsUiState) {
                     Icon(MsIcons.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
                     Text("No downloads yet", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Open any job and tap Download on finished videos or subtitles. Files are verified before saving.",
+                        "Open any job, select videos in Results, and tap Download. Selected items download one by one using parallel connections.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -116,17 +137,28 @@ fun DownloadsScreen(state: ActionsUiState) {
             }
         } else {
             items(state.downloads, key = { it.id }) { item ->
-                DownloadRowCard(item, state.jobs)
+                val qIdx = liveQueueIds.indexOf(item.id)
+                DownloadRowCard(
+                    item = item,
+                    jobs = state.jobs,
+                    queuePos = if (qIdx >= 0 && liveQueueIds.size > 1) (qIdx + 1) to liveQueueIds.size else null,
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DownloadRowCard(item: DownloadItem, jobs: List<JobRecord>) {
+private fun DownloadRowCard(
+    item: DownloadItem,
+    jobs: List<JobRecord>,
+    queuePos: Pair<Int, Int>?,
+) {
     val ctx = LocalContext.current
     var showUpdateLinkDialog by remember(item.id) { mutableStateOf(false) }
     var showRestartDialog by remember(item.id) { mutableStateOf(false) }
+    var showSegments by remember(item.id) { mutableStateOf(false) }
     var updateStatusMsg by remember(item.id) { mutableStateOf<String?>(null) }
 
     if (item.linkMismatchMessage != null) {
@@ -192,6 +224,15 @@ private fun DownloadRowCard(item: DownloadItem, jobs: List<JobRecord>) {
         )
     }
 
+    val pct = (item.progress * 100f).toInt().coerceIn(0, 100)
+    val connSummary = if (!item.supportsRanges) {
+        "1 conn (no Range)"
+    } else if (item.state == DownloadItemState.Downloading) {
+        "${item.activeConnections}/${item.maxConnections} conn"
+    } else {
+        "0/${item.maxConnections} conn"
+    }
+
     TonalCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -206,24 +247,38 @@ private fun DownloadRowCard(item: DownloadItem, jobs: List<JobRecord>) {
             }
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(item.saveName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val statusText = when (item.state) {
-                    DownloadItemState.Queued -> "Queued"
-                    DownloadItemState.Downloading -> buildString {
-                        append(String.format(Locale.US, "%.0f%%", item.progress * 100f))
-                        if (item.speedBps > 0L) append(" · ${ActionsFormat.formatSpeed(item.speedBps)}")
-                        item.etaSeconds?.let { append(" · ETA ${ActionsFormat.formatEta(it)}") }
-                        if (item.activeConnections > 0) append(" · ${item.activeConnections} conn")
+                Text(
+                    item.relPath.ifBlank { item.saveName },
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val statusText = buildString {
+                    when (item.state) {
+                        DownloadItemState.Queued -> {
+                            append("Queued · $pct% · $connSummary")
+                            queuePos?.let { (p, n) -> append(" · #$p of $n") }
+                        }
+                        DownloadItemState.Downloading -> {
+                            append("Downloading · $pct%")
+                            append(" · ${ActionsFormat.formatSpeed(item.speedBps)}")
+                            item.etaSeconds?.let { append(" · ETA ${ActionsFormat.formatEta(it)}") }
+                            append(" · $connSummary")
+                            queuePos?.let { (p, n) -> append(" · #$p of $n") }
+                        }
+                        DownloadItemState.Paused -> {
+                            append("Paused · $pct% · $connSummary")
+                            if (!item.supportsRanges) append(" · No resume support")
+                        }
+                        DownloadItemState.WaitingForNetwork -> append("Waiting for network · $pct% · $connSummary")
+                        DownloadItemState.LinkExpired -> append(item.error ?: "Link expired · $pct%")
+                        DownloadItemState.Done -> append("Saved to ${item.savedDisplayPath ?: "device"}")
+                        DownloadItemState.Cancelled -> append("Cancelled")
+                        DownloadItemState.Failed -> append(item.error ?: "Download failed")
                     }
-                    DownloadItemState.Paused -> buildString {
-                        append("Paused · ${String.format(Locale.US, "%.0f%%", item.progress * 100f)}")
-                        if (!item.supportsRanges) append(" · No resume support")
+                    if (item.isSubtitle && item.state != DownloadItemState.Done) {
+                        append(" · Subtitle")
                     }
-                    DownloadItemState.WaitingForNetwork -> "Waiting for network · ${String.format(Locale.US, "%.0f%%", item.progress * 100f)}"
-                    DownloadItemState.LinkExpired -> item.error ?: "Link expired"
-                    DownloadItemState.Done -> "Saved to ${item.savedDisplayPath ?: "device"}"
-                    DownloadItemState.Cancelled -> "Cancelled"
-                    DownloadItemState.Failed -> item.error ?: "Download failed"
                 }
                 Text(
                     statusText,
@@ -239,75 +294,209 @@ private fun DownloadRowCard(item: DownloadItem, jobs: List<JobRecord>) {
                 Icon(MsIcons.Close, contentDescription = "Remove")
             }
         }
-        if (item.state == DownloadItemState.Downloading) {
+
+        if (item.state != DownloadItemState.Done && item.state != DownloadItemState.Cancelled) {
             LinearProgressIndicator(progress = { item.progress }, modifier = Modifier.fillMaxWidth())
-            Text(
-                "${ActionsFormat.formatBytes(item.downloadedBytes)} / ${ActionsFormat.formatBytes(item.sizeBytes)}",
-                style = MsMonoSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { ActionsRepository.pauseDownload(item.id) }) {
-                    Text("Pause")
-                }
-                OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) {
-                    Text("Cancel")
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    "${ActionsFormat.formatBytes(item.downloadedBytes)} / ${ActionsFormat.formatBytes(item.sizeBytes)} ($pct%)",
+                    style = MsMonoSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    connSummary,
+                    style = MsMonoSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-        } else if (item.state == DownloadItemState.Paused || item.state == DownloadItemState.WaitingForNetwork || item.state == DownloadItemState.Queued) {
-            LinearProgressIndicator(progress = { item.progress }, modifier = Modifier.fillMaxWidth())
-            Text(
-                "${ActionsFormat.formatBytes(item.downloadedBytes)} / ${ActionsFormat.formatBytes(item.sizeBytes)}",
-                style = MsMonoSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (item.state != DownloadItemState.Queued) {
+            if (item.segments.isNotEmpty()) {
+                SegmentMapSection(
+                    segments = item.segments,
+                    totalBytes = item.sizeBytes,
+                    expanded = showSegments,
+                    onToggleExpand = { showSegments = !showSegments },
+                )
+            }
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            when (item.state) {
+                DownloadItemState.Downloading -> {
+                    OutlinedButton(onClick = { ActionsRepository.pauseDownload(item.id) }) {
+                        Text("Pause")
+                    }
+                    OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) {
+                        Text("Cancel")
+                    }
+                }
+                DownloadItemState.Queued -> {
+                    OutlinedButton(onClick = { ActionsRepository.pauseDownload(item.id) }) {
+                        Text("Pause")
+                    }
+                    OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) {
+                        Text("Cancel")
+                    }
+                }
+                DownloadItemState.Paused -> {
                     Button(onClick = { ActionsRepository.resumeDownload(item.id) }) {
                         Text("Resume")
                     }
-                }
-                OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) {
-                    Text("Cancel")
-                }
-            }
-        } else if (item.state == DownloadItemState.LinkExpired) {
-            LinearProgressIndicator(progress = { item.progress }, modifier = Modifier.fillMaxWidth())
-            Text(
-                "Link expired · ${ActionsFormat.formatBytes(item.downloadedBytes)} / ${ActionsFormat.formatBytes(item.sizeBytes)} kept",
-                style = MsMonoSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { showUpdateLinkDialog = true }) { Text("Update link") }
-                OutlinedButton(onClick = { ActionsRepository.retryDownload(item) }) { Text("Retry") }
-                OutlinedButton(onClick = { showRestartDialog = true }) { Text("Restart") }
-                OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) { Text("Cancel") }
-            }
-        } else if (item.state == DownloadItemState.Done) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { ActionsRepository.openDownloaded(ctx, item) }) {
-                    Icon(MsIcons.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Open")
-                }
-                OutlinedButton(onClick = { ActionsRepository.shareDownloaded(ctx, item) }) {
-                    Icon(MsIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Share")
-                }
-            }
-        } else if (item.state == DownloadItemState.Failed || item.state == DownloadItemState.Cancelled) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { ActionsRepository.retryDownload(item) }) {
-                    Icon(MsIcons.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Retry")
-                }
-                if (item.state == DownloadItemState.Failed) {
                     OutlinedButton(onClick = { showUpdateLinkDialog = true }) {
                         Text("Update link")
                     }
+                    OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) {
+                        Text("Cancel")
+                    }
+                }
+                DownloadItemState.WaitingForNetwork -> {
+                    Button(onClick = { ActionsRepository.resumeDownload(item.id) }) {
+                        Text("Resume")
+                    }
+                    OutlinedButton(onClick = { ActionsRepository.pauseDownload(item.id) }) {
+                        Text("Pause")
+                    }
+                    OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) {
+                        Text("Cancel")
+                    }
+                }
+                DownloadItemState.LinkExpired -> {
+                    Button(onClick = { showUpdateLinkDialog = true }) { Text("Update link") }
+                    OutlinedButton(onClick = { ActionsRepository.retryDownload(item) }) { Text("Retry") }
+                    OutlinedButton(onClick = { showRestartDialog = true }) { Text("Restart") }
+                    OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) { Text("Cancel") }
+                }
+                DownloadItemState.Done -> {
+                    Button(onClick = { ActionsRepository.openDownloaded(ctx, item) }) {
+                        Icon(MsIcons.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Open")
+                    }
+                    OutlinedButton(onClick = { ActionsRepository.shareDownloaded(ctx, item) }) {
+                        Icon(MsIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Share")
+                    }
+                }
+                DownloadItemState.Failed -> {
+                    Button(onClick = { ActionsRepository.retryDownload(item) }) {
+                        Icon(MsIcons.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Retry")
+                    }
+                    OutlinedButton(onClick = { showUpdateLinkDialog = true }) {
+                        Text("Update link")
+                    }
+                    OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) {
+                        Text("Cancel")
+                    }
+                }
+                DownloadItemState.Cancelled -> {
+                    OutlinedButton(onClick = { ActionsRepository.retryDownload(item) }) {
+                        Icon(MsIcons.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Retry")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SegmentMapSection(
+    segments: List<SegmentState>,
+    totalBytes: Long,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+) {
+    val ordered = remember(segments) { segments.sortedBy { it.startByte } }
+    val doneCount = ordered.count { it.isComplete }
+    val activeCount = ordered.count { it.status == SegmentStatus.Active && !it.isComplete }
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val successColor = Ms.colors.success
+    val warningColor = Ms.colors.warning
+    val errorColor = MaterialTheme.colorScheme.error
+    val dividerColor = MaterialTheme.colorScheme.surface
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+                .clip(RoundedCornerShape(5.dp)),
+        ) {
+            drawRect(color = trackColor, topLeft = Offset.Zero, size = size)
+            val span = maxOf(totalBytes, ordered.maxOfOrNull { it.endByteExclusive } ?: 0L).coerceAtLeast(1L)
+            for (seg in ordered) {
+                val left = (seg.startByte.toDouble() / span.toDouble()).toFloat() * size.width
+                val right = (seg.endByteExclusive.toDouble() / span.toDouble()).toFloat() * size.width
+                val segWidth = (right - left).coerceAtLeast(1f)
+                val ratio = if (seg.length > 0L) {
+                    (seg.downloadedBytes.toDouble() / seg.length.toDouble()).toFloat().coerceIn(0f, 1f)
+                } else 0f
+                val fillColor = when {
+                    seg.isComplete || seg.status == SegmentStatus.Done -> successColor
+                    seg.status == SegmentStatus.Active -> primaryColor
+                    seg.status == SegmentStatus.Failed -> errorColor
+                    else -> warningColor
+                }
+                if (ratio > 0f) {
+                    drawRect(
+                        color = fillColor,
+                        topLeft = Offset(left, 0f),
+                        size = Size((segWidth * ratio).coerceAtLeast(1f), size.height),
+                    )
+                }
+                if (left > 1f) {
+                    drawLine(
+                        color = dividerColor,
+                        start = Offset(left, 0f),
+                        end = Offset(left, size.height),
+                        strokeWidth = 1.5f,
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleExpand),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Segments: $doneCount/${ordered.size} done" + if (activeCount > 0) " · $activeCount active" else "",
+                style = MsMonoSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                if (expanded) "Hide map" else "Details",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        if (expanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ordered.forEach { seg ->
+                    val segPct = if (seg.length > 0L) ((seg.downloadedBytes * 100L) / seg.length).toInt().coerceIn(0, 100) else 0
+                    val tag = when {
+                        seg.isComplete -> "Done"
+                        seg.status == SegmentStatus.Active -> "Active${seg.activeWorkerId?.let { " (conn ${it + 1})" } ?: ""}"
+                        seg.status == SegmentStatus.Failed -> "Failed"
+                        else -> "Paused"
+                    }
+                    Text(
+                        "#${seg.index + 1} · ${ActionsFormat.formatBytes(seg.startByte)}–${ActionsFormat.formatBytes(seg.endByteExclusive)} · $segPct% · $tag",
+                        style = MsMonoSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

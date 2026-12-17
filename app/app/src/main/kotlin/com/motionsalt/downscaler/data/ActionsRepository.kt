@@ -27,7 +27,10 @@ import com.motionsalt.core.JobRecord
 import com.motionsalt.core.LocalLogEntry
 import com.motionsalt.core.ParsedTorrent
 import com.motionsalt.core.Redaction
+import com.motionsalt.core.JobResultSelectionState
 import com.motionsalt.core.ReleaseAsset
+import com.motionsalt.core.ResultTarget
+import com.motionsalt.core.SelectableResult
 import com.motionsalt.core.SplitManifest
 import com.motionsalt.core.SplitPackage
 import com.motionsalt.core.SplitStorage
@@ -59,6 +62,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -129,6 +133,8 @@ object ActionsRepository {
     private val pendingLinkUpdates = ConcurrentHashMap<String, PendingLinkUpdate>()
     private var networkCallbackRegistered = false
     private var pollJob: Job? = null
+    private val queueLock = Any()
+    private val nextQueueSeq = AtomicLong(0L)
     private val activeDownloadJobs = ConcurrentHashMap<String, Pair<Job, AtomicBoolean>>()
     private val autoQueuedAssets = ConcurrentHashMap.newKeySet<String>()
     private var pendingSubmission: PendingSubmission? = null
@@ -137,22 +143,33 @@ object ActionsRepository {
     val state: StateFlow<ActionsUiState> = _state.asStateFlow()
 
     @Synchronized
-    fun init(context: Context, customClient: GitHubClient? = null) {
+    fun init(
+        context: Context,
+        customClient: GitHubClient? = null,
+        keyProvider: KeyProvider? = null,
+    ) {
         val ctx = context.applicationContext
-        if (appContext != null && customClient == null) return
+        if (appContext != null && customClient == null && keyProvider == null) return
         appContext = ctx
         if (customClient != null) client = customClient
         prefs = AppPrefs(ctx)
         metadataStore = DownloadMetadataStore(File(ctx.filesDir, "dl_store"))
-        creds = SecureCredentialStore(ctx)
+        creds = if (keyProvider != null) {
+            SecureCredentialStore(ctx.getSharedPreferences("msd_secure_creds", Context.MODE_PRIVATE), keyProvider)
+        } else {
+            SecureCredentialStore(ctx)
+        }
         ensureNotificationChannel(ctx)
         startNotificationSupervisor()
 
         val hasPat = creds.hasPat()
         val conn = if (hasPat) prefs.connection else null
         val cachedJobs = if (conn != null) prefs.loadJobsCache().sortedByDescending { it.createdAtMs } else emptyList()
-        val metaById = metadataStore.loadAll().associateBy { it.id }
-        val cachedDownloads = prefs.loadDownloadsCache().map { item ->
+        val allMeta = metadataStore.loadAll()
+        val metaById = allMeta.associateBy { it.id }
+        val seenIds = HashSet<String>()
+        val reconciled = prefs.loadDownloadsCache().map { item ->
+            seenIds += item.id
             val meta = metaById[item.id]
             val base = if (item.state == DownloadItemState.Downloading) {
                 item.copy(state = DownloadItemState.Paused, speedBps = 0L, activeConnections = 0)
@@ -175,12 +192,56 @@ object ActionsRepository {
                     supportsRanges = meta.supportsRanges,
                     maxConnections = meta.connections,
                     needsUserLinkUpdate = meta.needsUserLinkUpdate,
+                    queueOrder = if (meta.queueOrder > 0L) meta.queueOrder else base.queueOrder,
+                    isSubtitle = meta.isSubtitle || base.isSubtitle,
+                    parentVideoId = meta.parentVideoId ?: base.parentVideoId,
+                    relPath = meta.relPath.ifBlank { base.relPath },
+                    sourceUrl = meta.sourceUrl ?: base.sourceUrl,
                     error = meta.expiryReason ?: meta.errorMessage ?: base.error,
                     speedBps = 0L,
                     activeConnections = 0,
                 )
             } else base
-        }.sortedByDescending { it.updatedAtMs }
+        }.toMutableList()
+        for (meta in allMeta) {
+            if (meta.id in seenIds) continue
+            if (meta.id.contains("_part_")) continue // internal split-part metadata
+            val restoredState = when (meta.status) {
+                DownloadStatus.Downloading, DownloadStatus.Paused -> DownloadItemState.Paused
+                DownloadStatus.WaitingForNetwork -> DownloadItemState.WaitingForNetwork
+                DownloadStatus.LinkExpired -> DownloadItemState.LinkExpired
+                DownloadStatus.Queued -> DownloadItemState.Queued
+                DownloadStatus.Done -> DownloadItemState.Done
+                DownloadStatus.Failed -> DownloadItemState.Failed
+                DownloadStatus.Cancelled -> DownloadItemState.Cancelled
+            }
+            reconciled += DownloadItem(
+                id = meta.id,
+                jobId = meta.jobId,
+                assetId = meta.assetId,
+                assetName = meta.assetName,
+                saveName = meta.saveName,
+                relPath = meta.relPath.ifBlank { meta.saveName },
+                sizeBytes = meta.totalBytes,
+                digest = meta.expectedSha256,
+                state = restoredState,
+                downloadedBytes = meta.bytesDownloaded,
+                maxConnections = meta.connections,
+                supportsRanges = meta.supportsRanges,
+                segments = meta.segments,
+                needsUserLinkUpdate = meta.needsUserLinkUpdate,
+                queueOrder = meta.queueOrder,
+                isSubtitle = meta.isSubtitle,
+                parentVideoId = meta.parentVideoId,
+                savedUri = meta.savedUri,
+                savedDisplayPath = meta.savedDisplayPath,
+                error = meta.expiryReason ?: meta.errorMessage,
+                sourceUrl = meta.sourceUrl,
+                updatedAtMs = meta.updatedAtMs,
+            )
+        }
+        val cachedDownloads = sortDownloadsForQueue(reconciled)
+        nextQueueSeq.set(cachedDownloads.maxOfOrNull { it.queueOrder } ?: 0L)
         registerNetworkCallback(ctx)
         DownloadNotifications.ensureChannels(ctx)
         _state.value = ActionsUiState(
@@ -199,6 +260,30 @@ object ActionsRepository {
             startPolling()
             scope.launch { syncHistory(showSpinner = false) }
         }
+        synchronized(queueLock) {
+            pumpQueueLocked()
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    fun simulateProcessKillForTest() {
+        pollJob?.cancel()
+        pollJob = null
+        notifJob?.cancel()
+        notifJob = null
+        synchronized(queueLock) {
+            activeDownloadJobs.values.forEach { (j, flag) ->
+                flag.set(true)
+                j.cancel()
+            }
+            activeDownloadJobs.clear()
+            activeControlHandles.clear()
+        }
+        pendingLinkUpdates.clear()
+        autoQueuedAssets.clear()
+        appContext = null
+        networkCallbackRegistered = false
+        _state.value = ActionsUiState()
     }
 
     private var notifJob: Job? = null
@@ -863,33 +948,41 @@ object ActionsRepository {
 
     private fun checkAutoDownloads(jobs: List<JobRecord>) {
         if (!_state.value.autoDownloadFinished) return
+        val toQueue = ArrayList<Pair<JobRecord, SelectableResult>>()
         for (j in jobs) {
             if (j.isInspect) continue
-            for (asset in j.outputAssets) {
-                val key = "${j.jobId}:${asset.id}"
+            val results = JobResultSelectionState.buildSelectableResults(j)
+            for (res in results) {
+                if (!res.isReady) continue
+                val key = "${j.jobId}:${res.key}"
                 if (autoQueuedAssets.add(key)) {
-                    val already = _state.value.downloads.any {
-                        it.jobId == j.jobId && it.assetId == asset.id &&
-                            it.state in setOf(DownloadItemState.Done, DownloadItemState.Downloading, DownloadItemState.Queued)
+                    val primaryId = when (val t = res.target) {
+                        is ResultTarget.SingleAsset -> "${j.jobId}:${t.asset.id}"
+                        is ResultTarget.SplitVideo -> "${j.jobId}:split:${t.pkg.baseName}"
                     }
-                    if (!already) downloadAsset(j, asset)
+                    val already = _state.value.downloads.any {
+                        it.id == primaryId && it.state in setOf(
+                            DownloadItemState.Done,
+                            DownloadItemState.Downloading,
+                            DownloadItemState.Queued,
+                            DownloadItemState.Paused,
+                            DownloadItemState.WaitingForNetwork,
+                            DownloadItemState.LinkExpired,
+                        )
+                    }
+                    if (!already) toQueue += j to res
                 }
             }
-            for (pkg in j.splitPackages) {
-                if (!pkg.isComplete) continue
-                val key = "${j.jobId}:split:${pkg.baseName}"
-                if (autoQueuedAssets.add(key)) {
-                    val already = _state.value.downloads.any {
-                        it.id == key &&
-                            it.state in setOf(DownloadItemState.Done, DownloadItemState.Downloading, DownloadItemState.Queued)
-                    }
-                    if (!already) downloadSplitPackage(j, pkg)
-                }
+        }
+        if (toQueue.isNotEmpty()) {
+            synchronized(queueLock) {
+                toQueue.forEach { (j, res) -> enqueueResultLocked(j, res) }
+                pumpQueueLocked()
             }
         }
     }
 
-    /** Direct Download-only mode: download HTTP(S) URLs straight to device with zero GitHub Release storage. */
+    /** Direct Download-only mode: download HTTP(S) URLs one by one in list order without GitHub Release storage. */
     fun submitDirectDownloadOnly(links: List<String>, onResult: (Result<Int>) -> Unit) {
         val ctx = appContext ?: return onResult(Result.failure(IllegalStateException("App not initialized")))
         val clean = links.map(String::trim).filter(String::isNotBlank).distinct()
@@ -897,10 +990,13 @@ object ActionsRepository {
         if (httpLinks.isEmpty()) {
             return onResult(Result.failure(IllegalArgumentException("Direct download-only mode supports HTTP(S) links; torrents require Actions processing.")))
         }
-        httpLinks.forEach { url ->
-            val saveName = ActionsFormat.sanitizeFileName(url.substringBefore('?').substringAfterLast('/'))
-            val dlId = "direct:${ActionsFormat.sha256Hex(url.toByteArray()).take(16)}"
-            startDirectDownload(ctx, dlId, url, saveName)
+        synchronized(queueLock) {
+            httpLinks.forEach { url ->
+                val saveName = ActionsFormat.sanitizeFileName(url.substringBefore('?').substringAfterLast('/'))
+                val dlId = "direct:${ActionsFormat.sha256Hex(url.toByteArray()).take(16)}"
+                enqueueDirectLocked(ctx, dlId, url, saveName)
+            }
+            pumpQueueLocked()
         }
         _state.update { it.copy(notice = "Queued ${httpLinks.size} direct download(s) without GitHub storage.") }
         onResult(Result.success(httpLinks.size))
@@ -948,349 +1044,89 @@ object ActionsRepository {
         )
     }
 
-    private fun startDirectDownload(ctx: Context, dlId: String, url: String, saveName: String) {
-        val existing = _state.value.downloads.firstOrNull { it.id == dlId && it.state == DownloadItemState.Downloading }
-        if (existing != null) return
-        val initial = DownloadItem(
+    private fun enqueueDirectLocked(ctx: Context, dlId: String, url: String, saveName: String) {
+        val existing = _state.value.downloads.firstOrNull { it.id == dlId }
+        if (existing?.state == DownloadItemState.Downloading || existing?.state == DownloadItemState.Queued) return
+        val order = if (existing != null && existing.queueOrder > 0L && existing.state != DownloadItemState.Done && existing.state != DownloadItemState.Cancelled) {
+            existing.queueOrder
+        } else {
+            nextQueueSeq.incrementAndGet()
+        }
+        val partDir = File(ctx.filesDir, "dl_store/partial").apply { mkdirs() }
+        val tempFile = File(partDir, "${dlId.replace(':', '_')}.part")
+        val existingMeta = metadataStore.load(dlId)
+        val meta = (existingMeta?.copy(
+            sourceUrl = url,
+            status = DownloadStatus.Queued,
+            queueOrder = order,
+            connections = prefs.downloadConnections,
+            errorMessage = null,
+            updatedAtMs = System.currentTimeMillis(),
+        ) ?: DownloadMetadata(
+            id = dlId,
+            jobId = "direct",
+            sourceKind = DownloadSourceKind.DirectUrl,
+            saveName = saveName,
+            relPath = saveName,
+            sourceUrl = url,
+            partialFilePath = tempFile.absolutePath,
+            connections = prefs.downloadConnections,
+            status = DownloadStatus.Queued,
+            queueOrder = order,
+        ))
+        metadataStore.save(meta)
+        val item = (existing ?: DownloadItem(
             id = dlId,
             jobId = "direct",
             assetId = 0L,
             assetName = saveName,
             saveName = saveName,
-            sizeBytes = 0L,
+            relPath = saveName,
+            sizeBytes = meta.totalBytes,
+        )).copy(
             sourceUrl = url,
-            state = DownloadItemState.Downloading,
+            state = DownloadItemState.Queued,
+            queueOrder = order,
+            downloadedBytes = meta.bytesDownloaded,
+            sizeBytes = if (meta.totalBytes > 0L) meta.totalBytes else (existing?.sizeBytes ?: 0L),
+            segments = meta.segments,
+            supportsRanges = meta.supportsRanges,
+            maxConnections = meta.connections,
+            speedBps = 0L,
+            activeConnections = 0,
+            error = null,
+            needsUserLinkUpdate = false,
+            updatedAtMs = System.currentTimeMillis(),
         )
-        upsertDownload(initial)
-        val cancelFlag = AtomicBoolean(false)
-        val control = DownloadControlHandle()
-        activeControlHandles[dlId] = control
-        val dlJob = scope.launch {
-            val partDir = File(ctx.filesDir, "dl_store/partial").apply { mkdirs() }
-            val tempFile = File(partDir, "${dlId.replace(':', '_')}.part")
-            try {
-                val meta = metadataStore.load(dlId)?.copy(sourceUrl = url) ?: DownloadMetadata(
-                    id = dlId,
-                    jobId = "direct",
-                    sourceKind = DownloadSourceKind.DirectUrl,
-                    saveName = saveName,
-                    sourceUrl = url,
-                    partialFilePath = tempFile.absolutePath,
-                    connections = prefs.downloadConnections,
-                )
-                val outcome = makeDownloader().download(meta, control) { snap ->
-                    upsertDownload(
-                        initial.copy(
-                            state = DownloadItemState.Downloading,
-                            downloadedBytes = snap.downloadedBytes,
-                            sizeBytes = if (snap.totalBytes > 0L) snap.totalBytes else initial.sizeBytes,
-                            speedBps = snap.speedBps,
-                            etaSeconds = snap.etaSeconds,
-                            activeConnections = snap.activeConnections,
-                            segments = snap.segments,
-                            maxConnections = meta.connections,
-                            updatedAtMs = System.currentTimeMillis(),
-                        ),
-                        persist = false,
-                    )
-                }
-                when (outcome) {
-                    is DownloadOutcome.Completed -> {
-                        val mime = ActionsFormat.mimeForFileName(saveName)
-                        val (savedUri, displayPath) = saveVerifiedFile(ctx, tempFile, saveName, mime)
-                        tempFile.delete()
-                        metadataStore.delete(dlId)
-                        upsertDownload(
-                            initial.copy(
-                                state = DownloadItemState.Done,
-                                sizeBytes = outcome.metadata.totalBytes,
-                                downloadedBytes = outcome.metadata.totalBytes,
-                                speedBps = 0L,
-                                savedUri = savedUri.toString(),
-                                savedDisplayPath = displayPath,
-                                updatedAtMs = System.currentTimeMillis(),
-                            ),
-                        )
-                        log("INFO", "Direct downloaded $saveName (${ActionsFormat.formatBytes(outcome.metadata.totalBytes)}) with zero GitHub storage.")
-                    }
-                    is DownloadOutcome.Cancelled -> {
-                        upsertDownload(initial.copy(state = DownloadItemState.Cancelled, speedBps = 0L, updatedAtMs = System.currentTimeMillis()))
-                    }
-                    is DownloadOutcome.Paused -> {
-                        upsertDownload(
-                            initial.copy(
-                                state = DownloadItemState.Paused,
-                                downloadedBytes = outcome.metadata.bytesDownloaded,
-                                sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
-                                segments = outcome.metadata.segments,
-                                supportsRanges = outcome.metadata.supportsRanges,
-                                maxConnections = outcome.metadata.connections,
-                                speedBps = 0L,
-                                activeConnections = 0,
-                                updatedAtMs = System.currentTimeMillis(),
-                            ),
-                        )
-                    }
-                    is DownloadOutcome.LinkExpired -> {
-                        upsertDownload(
-                            initial.copy(
-                                state = DownloadItemState.LinkExpired,
-                                downloadedBytes = outcome.metadata.bytesDownloaded,
-                                sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
-                                segments = outcome.metadata.segments,
-                                needsUserLinkUpdate = true,
-                                speedBps = 0L,
-                                activeConnections = 0,
-                                error = outcome.reason,
-                                updatedAtMs = System.currentTimeMillis(),
-                            ),
-                        )
-                    }
-                    is DownloadOutcome.LinkChanged -> {
-                        upsertDownload(
-                            initial.copy(
-                                state = DownloadItemState.LinkExpired,
-                                downloadedBytes = outcome.metadata.bytesDownloaded,
-                                sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
-                                segments = outcome.metadata.segments,
-                                needsUserLinkUpdate = true,
-                                speedBps = 0L,
-                                activeConnections = 0,
-                                error = outcome.reason,
-                                updatedAtMs = System.currentTimeMillis(),
-                            ),
-                        )
-                    }
-                    is DownloadOutcome.Failed -> {
-                        upsertDownload(
-                            initial.copy(
-                                state = if (outcome.isNetworkError) DownloadItemState.WaitingForNetwork else DownloadItemState.Failed,
-                                downloadedBytes = outcome.metadata.bytesDownloaded,
-                                sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
-                                segments = outcome.metadata.segments,
-                                speedBps = 0L,
-                                activeConnections = 0,
-                                error = outcome.error,
-                                updatedAtMs = System.currentTimeMillis(),
-                            ),
-                        )
-                    }
-                }
-            } catch (t: Throwable) {
-                val cancelled = cancelFlag.get() || control.cancelled.get() || t is CancellationException
-                upsertDownload(
-                    initial.copy(
-                        state = if (cancelled) DownloadItemState.Cancelled else DownloadItemState.Failed,
-                        speedBps = 0L,
-                        error = if (cancelled) null else safeErr(t),
-                        updatedAtMs = System.currentTimeMillis(),
-                    ),
-                )
-            } finally {
-                activeControlHandles.remove(dlId)
-                activeDownloadJobs.remove(dlId)
-            }
-        }
-        activeDownloadJobs[dlId] = dlJob to cancelFlag
+        upsertDownload(item)
     }
 
-    /**
-     * Download a split output: fetch manifest with auth, verify all parts exist on the release,
-     * resume/skip any already hash-verified cached parts, download remaining parts with auth,
-     * verify each part's SHA-256, reassemble in order, verify final SHA-256, save, and delete parts.
-     */
-    fun downloadSplitPackage(job: JobRecord, pkg: SplitPackage) {
-        val ctx = appContext ?: return
-        val conn = _state.value.connection ?: return
-        val id = "${job.jobId}:split:${pkg.baseName}"
-        val existing = _state.value.downloads.firstOrNull { it.id == id && it.state == DownloadItemState.Downloading }
-        if (existing != null) return
-        val manAsset = pkg.manifestAsset
-        if (manAsset == null) {
-            upsertDownload(
-                DownloadItem(
-                    id = id,
-                    jobId = job.jobId,
-                    assetId = 0L,
-                    assetName = "${pkg.baseName}.manifest.json",
-                    saveName = pkg.savePath,
-                    sizeBytes = pkg.totalBytes,
-                    state = DownloadItemState.Failed,
-                    error = "Missing manifest asset (${pkg.baseName}.manifest.json). Upload may still be in progress.",
-                ),
-            )
-            return
-        }
-        val initial = DownloadItem(
-            id = id,
-            jobId = job.jobId,
-            assetId = manAsset.id,
-            assetName = manAsset.name,
-            saveName = pkg.savePath,
-            sizeBytes = pkg.totalBytes,
-            digest = manAsset.digest,
-            state = DownloadItemState.Downloading,
-        )
-        upsertDownload(initial)
-        val cancelFlag = AtomicBoolean(false)
-        val dlJob = scope.launch {
-            val splitDir = File(ctx.cacheDir, "msd_split/${job.jobId}/${ActionsFormat.sanitizeFileName(pkg.baseName)}").apply { mkdirs() }
-            val manFile = File(splitDir, manAsset.name)
-            val reassembledTemp = File(splitDir, "${ActionsFormat.sanitizeFileName(pkg.baseName)}.reassembled")
-            try {
-                val pat = currentPat()
-                manFile.outputStream().use { out ->
-                    client.downloadProcessingAsset(
-                        pat = pat,
-                        owner = conn.storageOwner,
-                        repo = conn.storageRepo,
-                        assetId = manAsset.id,
-                        size = manAsset.sizeBytes,
-                        digest = manAsset.digest,
-                        target = out,
-                        isCancelled = { cancelFlag.get() },
-                    )
-                }
-                val manifest = SplitManifest.fromJson(JSONObject(manFile.readText(Charsets.UTF_8)))
-                val latestRel = runCatching { client.readProcessingRelease(pat, conn.storageOwner, conn.storageRepo, job.jobId) }.getOrNull()
-                val liveAssets = (latestRel?.let { job.withRelease(it).assets } ?: job.assets)
-                    .filter { it.state == "uploaded" }
-                    .associateBy { it.name }
-                val missing = manifest.parts.map { it.name }.filter { it !in liveAssets }
-                if (missing.isNotEmpty()) {
-                    throw IOException("Missing split part(s) on GitHub Release: ${missing.joinToString(", ")}")
-                }
-                var completedBytes = 0L
-                val totalBytes = manifest.originalSize
-                for (part in manifest.parts) {
-                    if (cancelFlag.get()) throw IOException("Download cancelled")
-                    val partFile = File(splitDir, part.name)
-                    if (SplitStorage.isPartAlreadyVerified(partFile, part.size, part.sha256)) {
-                        completedBytes += part.size
-                        upsertDownload(
-                            initial.copy(
-                                state = DownloadItemState.Downloading,
-                                sizeBytes = totalBytes,
-                                downloadedBytes = completedBytes,
-                                updatedAtMs = System.currentTimeMillis(),
-                            ),
-                            persist = false,
-                        )
-                        continue
-                    }
-                    partFile.delete()
-                    val asset = liveAssets.getValue(part.name)
-                    val partMetaId = "${id}_part_${part.name}"
-                    val partControl = DownloadControlHandle()
-                    activeControlHandles[id] = partControl
-                    val partMeta = metadataStore.load(partMetaId)?.copy(
-                        expectedSha256 = "sha256:${part.sha256}",
-                        connections = prefs.downloadConnections,
-                    ) ?: DownloadMetadata(
-                        id = partMetaId,
-                        jobId = job.jobId,
-                        sourceKind = DownloadSourceKind.GitHubReleaseAsset,
-                        assetId = asset.id,
-                        assetName = asset.name,
-                        saveName = part.name,
-                        owner = conn.storageOwner,
-                        repo = conn.storageRepo,
-                        totalBytes = part.size,
-                        expectedSha256 = "sha256:${part.sha256}",
-                        partialFilePath = partFile.absolutePath,
-                        connections = prefs.downloadConnections,
-                    )
-                    val dl = makeDownloader(patProvider = { currentPat() }, connOwner = conn.storageOwner, connRepo = conn.storageRepo)
-                    val partOutcome = dl.download(partMeta, partControl) { snap ->
-                        upsertDownload(
-                            initial.copy(
-                                state = DownloadItemState.Downloading,
-                                sizeBytes = totalBytes,
-                                downloadedBytes = completedBytes + snap.downloadedBytes,
-                                speedBps = snap.speedBps,
-                                updatedAtMs = System.currentTimeMillis(),
-                            ),
-                            persist = false,
-                        )
-                    }
-                    when (partOutcome) {
-                        is DownloadOutcome.Completed -> metadataStore.delete(partMetaId)
-                        is DownloadOutcome.Cancelled -> throw CancellationException("Download cancelled")
-                        is DownloadOutcome.Paused -> throw PauseSignalException()
-                        is DownloadOutcome.LinkExpired -> throw IOException(partOutcome.reason)
-                        is DownloadOutcome.LinkChanged -> throw IOException(partOutcome.reason)
-                        is DownloadOutcome.Failed -> throw IOException(partOutcome.error)
-                    }
-                    if (!SplitStorage.isPartAlreadyVerified(partFile, part.size, part.sha256)) {
-                        partFile.delete()
-                        throw IOException("Downloaded split part ${part.name} failed SHA-256 verification.")
-                    }
-                    completedBytes += part.size
-                }
-                SplitStorage.reassembleParts(manifest, splitDir, reassembledTemp, removeParts = true)
-                manFile.delete()
-                val mime = ActionsFormat.mimeForFileName(pkg.savePath)
-                val (savedUri, displayPath) = saveVerifiedFile(ctx, reassembledTemp, pkg.savePath, mime)
-                reassembledTemp.delete()
-                splitDir.deleteRecursively()
-                upsertDownload(
-                    initial.copy(
-                        state = DownloadItemState.Done,
-                        sizeBytes = totalBytes,
-                        downloadedBytes = totalBytes,
-                        speedBps = 0L,
-                        savedUri = savedUri.toString(),
-                        savedDisplayPath = displayPath,
-                        updatedAtMs = System.currentTimeMillis(),
-                    ),
-                )
-                log("INFO", "Downloaded, verified, and reassembled ${pkg.displayName} (${manifest.parts.size} parts).")
-            } catch (t: Throwable) {
-                val paused = t is PauseSignalException || activeControlHandles[id]?.paused?.get() == true
-                val cancelled = !paused && (cancelFlag.get() || t is CancellationException)
-                reassembledTemp.delete()
-                // Note: keep verified parts in splitDir on pause/cancel/failure so resume skips verified parts!
-                upsertDownload(
-                    initial.copy(
-                        state = when {
-                            paused -> DownloadItemState.Paused
-                            cancelled -> DownloadItemState.Cancelled
-                            else -> DownloadItemState.Failed
-                        },
-                        speedBps = 0L,
-                        activeConnections = 0,
-                        error = if (paused || cancelled) null else safeErr(t),
-                        updatedAtMs = System.currentTimeMillis(),
-                    ),
-                )
-                if (!cancelled) log("ERROR", "Split download failed for ${pkg.displayName}: ${safeErr(t)}")
-            } finally {
-                activeControlHandles.remove(id)
-                activeDownloadJobs.remove(id)
-            }
-        }
-        activeDownloadJobs[id] = dlJob to cancelFlag
-    }
-
-    fun downloadAssets(job: JobRecord, assets: List<ReleaseAsset>) {
-        assets.forEach { downloadAsset(job, it) }
-    }
-
-    fun downloadAsset(job: JobRecord, asset: ReleaseAsset, overrideId: String? = null) {
-        val ctx = appContext ?: return
+    private fun enqueueSingleAssetLocked(
+        ctx: Context,
+        job: JobRecord,
+        asset: ReleaseAsset,
+        isSubtitle: Boolean,
+        parentVideoId: String?,
+        overrideId: String? = null,
+    ) {
         val id = overrideId ?: "${job.jobId}:${asset.id}"
+        val existing = _state.value.downloads.firstOrNull { it.id == id }
+        if (existing?.state == DownloadItemState.Downloading || existing?.state == DownloadItemState.Queued) return
         val conn = _state.value.connection
+        val saveName = job.savePathForAsset(asset.name)
         if (conn == null) {
-            val cur = _state.value.downloads.firstOrNull { it.id == id }
             upsertDownload(
-                (cur ?: DownloadItem(
+                (existing ?: DownloadItem(
                     id = id,
                     jobId = job.jobId,
                     assetId = asset.id,
                     assetName = asset.name,
-                    saveName = job.savePathForAsset(asset.name),
+                    saveName = saveName,
+                    relPath = saveName,
                     sizeBytes = asset.sizeBytes,
                     digest = asset.digest,
+                    isSubtitle = isSubtitle,
+                    parentVideoId = parentVideoId,
                 )).copy(
                     state = DownloadItemState.Failed,
                     speedBps = 0L,
@@ -1301,158 +1137,689 @@ object ActionsRepository {
             )
             return
         }
-        val existing = _state.value.downloads.firstOrNull {
-            it.id == id && it.state == DownloadItemState.Downloading
+        val order = if (existing != null && existing.queueOrder > 0L && existing.state != DownloadItemState.Done && existing.state != DownloadItemState.Cancelled) {
+            existing.queueOrder
+        } else {
+            nextQueueSeq.incrementAndGet()
         }
-        if (existing != null) return
-        val saveName = job.savePathForAsset(asset.name)
-        val initial = DownloadItem(
+        val partDir = File(ctx.filesDir, "dl_store/partial").apply { mkdirs() }
+        val tempFile = File(partDir, "${job.jobId}_${asset.id}.part")
+        val existingMeta = metadataStore.load(id)
+        val meta = (existingMeta?.copy(
+            assetId = asset.id,
+            assetName = asset.name,
+            saveName = saveName,
+            relPath = saveName,
+            owner = conn.storageOwner,
+            repo = conn.storageRepo,
+            totalBytes = if (asset.sizeBytes > 0L) asset.sizeBytes else existingMeta.totalBytes,
+            expectedSha256 = asset.digest ?: existingMeta.expectedSha256,
+            connections = prefs.downloadConnections,
+            status = DownloadStatus.Queued,
+            queueOrder = order,
+            isSubtitle = isSubtitle,
+            parentVideoId = parentVideoId,
+            errorMessage = null,
+            updatedAtMs = System.currentTimeMillis(),
+        ) ?: DownloadMetadata(
+            id = id,
+            jobId = job.jobId,
+            sourceKind = DownloadSourceKind.GitHubReleaseAsset,
+            assetId = asset.id,
+            assetName = asset.name,
+            saveName = saveName,
+            relPath = saveName,
+            owner = conn.storageOwner,
+            repo = conn.storageRepo,
+            totalBytes = asset.sizeBytes,
+            expectedSha256 = asset.digest,
+            partialFilePath = tempFile.absolutePath,
+            connections = prefs.downloadConnections,
+            status = DownloadStatus.Queued,
+            queueOrder = order,
+            isSubtitle = isSubtitle,
+            parentVideoId = parentVideoId,
+        ))
+        metadataStore.save(meta)
+        val item = (existing ?: DownloadItem(
             id = id,
             jobId = job.jobId,
             assetId = asset.id,
             assetName = asset.name,
             saveName = saveName,
+            relPath = saveName,
             sizeBytes = asset.sizeBytes,
             digest = asset.digest,
+        )).copy(
+            assetId = asset.id,
+            assetName = asset.name,
+            saveName = saveName,
+            relPath = saveName,
+            sizeBytes = if (asset.sizeBytes > 0L) asset.sizeBytes else meta.totalBytes,
+            digest = asset.digest ?: existing?.digest,
+            state = DownloadItemState.Queued,
+            downloadedBytes = meta.bytesDownloaded,
+            segments = meta.segments,
+            supportsRanges = meta.supportsRanges,
+            maxConnections = meta.connections,
+            queueOrder = order,
+            isSubtitle = isSubtitle,
+            parentVideoId = parentVideoId,
+            speedBps = 0L,
+            activeConnections = 0,
+            error = null,
+            needsUserLinkUpdate = false,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        upsertDownload(item)
+    }
+
+    private fun enqueueSplitLocked(ctx: Context, job: JobRecord, pkg: SplitPackage) {
+        val id = "${job.jobId}:split:${pkg.baseName}"
+        val existing = _state.value.downloads.firstOrNull { it.id == id }
+        if (existing?.state == DownloadItemState.Downloading || existing?.state == DownloadItemState.Queued) return
+        val manAsset = pkg.manifestAsset
+        if (manAsset == null) {
+            upsertDownload(
+                DownloadItem(
+                    id = id,
+                    jobId = job.jobId,
+                    assetId = 0L,
+                    assetName = "${pkg.baseName}.manifest.json",
+                    saveName = pkg.savePath,
+                    relPath = pkg.savePath,
+                    sizeBytes = pkg.totalBytes,
+                    state = DownloadItemState.Failed,
+                    error = "Missing manifest asset (${pkg.baseName}.manifest.json). Upload may still be in progress.",
+                ),
+            )
+            return
+        }
+        val conn = _state.value.connection ?: return
+        val order = if (existing != null && existing.queueOrder > 0L && existing.state != DownloadItemState.Done && existing.state != DownloadItemState.Cancelled) {
+            existing.queueOrder
+        } else {
+            nextQueueSeq.incrementAndGet()
+        }
+        val splitDir = File(ctx.cacheDir, "msd_split/${job.jobId}/${ActionsFormat.sanitizeFileName(pkg.baseName)}")
+        val existingMeta = metadataStore.load(id)
+        val meta = (existingMeta?.copy(
+            assetId = manAsset.id,
+            assetName = manAsset.name,
+            saveName = pkg.savePath,
+            relPath = pkg.savePath,
+            owner = conn.storageOwner,
+            repo = conn.storageRepo,
+            totalBytes = pkg.totalBytes,
+            expectedSha256 = manAsset.digest ?: existingMeta.expectedSha256,
+            connections = prefs.downloadConnections,
+            status = DownloadStatus.Queued,
+            queueOrder = order,
+            errorMessage = null,
+            updatedAtMs = System.currentTimeMillis(),
+        ) ?: DownloadMetadata(
+            id = id,
+            jobId = job.jobId,
+            sourceKind = DownloadSourceKind.GitHubReleaseAsset,
+            assetId = manAsset.id,
+            assetName = manAsset.name,
+            saveName = pkg.savePath,
+            relPath = pkg.savePath,
+            owner = conn.storageOwner,
+            repo = conn.storageRepo,
+            totalBytes = pkg.totalBytes,
+            expectedSha256 = manAsset.digest,
+            partialFilePath = File(splitDir, manAsset.name).absolutePath,
+            connections = prefs.downloadConnections,
+            status = DownloadStatus.Queued,
+            queueOrder = order,
+        ))
+        metadataStore.save(meta)
+        val item = (existing ?: DownloadItem(
+            id = id,
+            jobId = job.jobId,
+            assetId = manAsset.id,
+            assetName = manAsset.name,
+            saveName = pkg.savePath,
+            relPath = pkg.savePath,
+            sizeBytes = pkg.totalBytes,
+            digest = manAsset.digest,
+        )).copy(
+            state = DownloadItemState.Queued,
+            queueOrder = order,
+            speedBps = 0L,
+            activeConnections = 0,
+            error = null,
+            needsUserLinkUpdate = false,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        upsertDownload(item)
+    }
+
+    private fun enqueueResultLocked(job: JobRecord, res: SelectableResult) {
+        val ctx = appContext ?: return
+        val primaryId = when (val t = res.target) {
+            is ResultTarget.SingleAsset -> {
+                enqueueSingleAssetLocked(ctx, job, t.asset, isSubtitle = false, parentVideoId = null)
+                "${job.jobId}:${t.asset.id}"
+            }
+            is ResultTarget.SplitVideo -> {
+                enqueueSplitLocked(ctx, job, t.pkg)
+                "${job.jobId}:split:${t.pkg.baseName}"
+            }
+        }
+        val sub = res.subtitleAsset
+        if (sub != null) {
+            enqueueSingleAssetLocked(ctx, job, sub, isSubtitle = true, parentVideoId = primaryId)
+        }
+    }
+
+    /** R6: Enqueues selected results (videos + companion subtitles) in list order for serial execution. */
+    fun enqueueSelectedResults(job: JobRecord, results: List<SelectableResult>) {
+        if (results.isEmpty()) return
+        synchronized(queueLock) {
+            results.filter { it.isReady }.forEach { enqueueResultLocked(job, it) }
+            pumpQueueLocked()
+        }
+    }
+
+    fun downloadAssets(job: JobRecord, assets: List<ReleaseAsset>) {
+        val ctx = appContext ?: return
+        if (assets.isEmpty()) return
+        synchronized(queueLock) {
+            val includedIds = assets.mapTo(HashSet()) { it.id }
+            assets.forEach { asset ->
+                val isSub = asset.name.lowercase().substringAfterLast('.', "") in setOf("srt", "vtt", "ass", "ssa")
+                enqueueSingleAssetLocked(ctx, job, asset, isSubtitle = isSub, parentVideoId = null)
+                if (!isSub) {
+                    val sub = job.subtitleAssetFor(asset.name)
+                    if (sub != null && sub.id !in includedIds) {
+                        enqueueSingleAssetLocked(
+                            ctx,
+                            job,
+                            sub,
+                            isSubtitle = true,
+                            parentVideoId = "${job.jobId}:${asset.id}",
+                        )
+                    }
+                }
+            }
+            pumpQueueLocked()
+        }
+    }
+
+    fun downloadAsset(job: JobRecord, asset: ReleaseAsset, overrideId: String? = null) {
+        val ctx = appContext ?: return
+        synchronized(queueLock) {
+            val isSub = asset.name.lowercase().substringAfterLast('.', "") in setOf("srt", "vtt", "ass", "ssa")
+            enqueueSingleAssetLocked(ctx, job, asset, isSubtitle = isSub, parentVideoId = null, overrideId = overrideId)
+            pumpQueueLocked()
+        }
+    }
+
+    fun downloadSplitPackage(job: JobRecord, pkg: SplitPackage) {
+        val ctx = appContext ?: return
+        synchronized(queueLock) {
+            enqueueSplitLocked(ctx, job, pkg)
+            pumpQueueLocked()
+        }
+    }
+
+    private fun pumpQueueLocked() {
+        if (activeDownloadJobs.isNotEmpty()) return
+        val ctx = appContext ?: return
+        val next = _state.value.downloads
+            .filter { it.state == DownloadItemState.Queued }
+            .minByOrNull { it.queueOrder }
+            ?: return
+        launchQueuedItemLocked(ctx, next)
+    }
+
+    private fun launchQueuedItemLocked(ctx: Context, item: DownloadItem) {
+        val initial = item.copy(
             state = DownloadItemState.Downloading,
+            error = null,
+            speedBps = 0L,
+            updatedAtMs = System.currentTimeMillis(),
         )
         upsertDownload(initial)
         val cancelFlag = AtomicBoolean(false)
         val control = DownloadControlHandle()
-        activeControlHandles[id] = control
+        activeControlHandles[item.id] = control
+
         val dlJob = scope.launch {
-            val partDir = File(ctx.filesDir, "dl_store/partial").apply { mkdirs() }
-            val tempFile = File(partDir, "${job.jobId}_${asset.id}.part")
             try {
-                val pat = currentPat()
-                val existingMeta = metadataStore.load(id)
-                val meta = existingMeta?.copy(
-                    expectedSha256 = asset.digest ?: existingMeta.expectedSha256,
-                    connections = prefs.downloadConnections,
-                ) ?: DownloadMetadata(
-                    id = id,
-                    jobId = job.jobId,
-                    sourceKind = DownloadSourceKind.GitHubReleaseAsset,
-                    assetId = asset.id,
-                    assetName = asset.name,
-                    saveName = saveName,
-                    owner = conn.storageOwner,
-                    repo = conn.storageRepo,
-                    totalBytes = asset.sizeBytes,
-                    expectedSha256 = asset.digest,
-                    partialFilePath = tempFile.absolutePath,
-                    connections = prefs.downloadConnections,
+                when {
+                    item.id.startsWith("direct:") -> runDirectDownload(ctx, initial, control, cancelFlag)
+                    item.id.contains(":split:") -> runSplitDownload(ctx, initial, control, cancelFlag)
+                    else -> runAssetDownload(ctx, initial, control, cancelFlag)
+                }
+            } finally {
+                synchronized(queueLock) {
+                    activeControlHandles.remove(item.id)
+                    activeDownloadJobs.remove(item.id)
+                    pumpQueueLocked()
+                }
+            }
+        }
+        activeDownloadJobs[item.id] = dlJob to cancelFlag
+    }
+
+    private suspend fun runDirectDownload(
+        ctx: Context,
+        initial: DownloadItem,
+        control: DownloadControlHandle,
+        cancelFlag: AtomicBoolean,
+    ) {
+        val dlId = initial.id
+        val url = initial.sourceUrl ?: metadataStore.load(dlId)?.sourceUrl
+        if (url.isNullOrBlank()) {
+            upsertDownload(initial.copy(state = DownloadItemState.Failed, speedBps = 0L, activeConnections = 0, error = "Download URL missing.", updatedAtMs = System.currentTimeMillis()))
+            return
+        }
+        val partDir = File(ctx.filesDir, "dl_store/partial").apply { mkdirs() }
+        val existingMeta = metadataStore.load(dlId)
+        val tempFile = existingMeta?.partialFilePath?.takeIf { it.isNotBlank() }?.let(::File)
+            ?: File(partDir, "${dlId.replace(':', '_')}.part")
+        try {
+            val meta = existingMeta?.copy(
+                sourceUrl = url,
+                connections = prefs.downloadConnections,
+                queueOrder = initial.queueOrder,
+            ) ?: DownloadMetadata(
+                id = dlId,
+                jobId = "direct",
+                sourceKind = DownloadSourceKind.DirectUrl,
+                saveName = initial.saveName,
+                relPath = initial.relPath,
+                sourceUrl = url,
+                partialFilePath = tempFile.absolutePath,
+                connections = prefs.downloadConnections,
+                queueOrder = initial.queueOrder,
+            )
+            val outcome = makeDownloader().download(meta, control) { snap ->
+                upsertDownload(
+                    initial.copy(
+                        state = DownloadItemState.Downloading,
+                        downloadedBytes = snap.downloadedBytes,
+                        sizeBytes = if (snap.totalBytes > 0L) snap.totalBytes else initial.sizeBytes,
+                        speedBps = snap.speedBps,
+                        etaSeconds = snap.etaSeconds,
+                        activeConnections = snap.activeConnections,
+                        segments = snap.segments,
+                        maxConnections = meta.connections,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                    persist = false,
                 )
-                val downloader = makeDownloader(patProvider = { currentPat() }, connOwner = conn.storageOwner, connRepo = conn.storageRepo)
-                when (val outcome = downloader.download(meta, control) { snap ->
+            }
+            applySegmentedOutcome(ctx, initial, meta, tempFile, outcome)
+        } catch (t: Throwable) {
+            val cancelled = cancelFlag.get() || control.cancelled.get() || t is CancellationException
+            upsertDownload(
+                initial.copy(
+                    state = if (cancelled) DownloadItemState.Cancelled else DownloadItemState.Failed,
+                    speedBps = 0L,
+                    activeConnections = 0,
+                    error = if (cancelled) null else safeErr(t),
+                    updatedAtMs = System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    private suspend fun runAssetDownload(
+        ctx: Context,
+        initial: DownloadItem,
+        control: DownloadControlHandle,
+        cancelFlag: AtomicBoolean,
+    ) {
+        val conn = _state.value.connection
+        if (conn == null) {
+            upsertDownload(initial.copy(state = DownloadItemState.Failed, speedBps = 0L, activeConnections = 0, error = "Not connected to GitHub.", updatedAtMs = System.currentTimeMillis()))
+            return
+        }
+        val partDir = File(ctx.filesDir, "dl_store/partial").apply { mkdirs() }
+        val existingMeta = metadataStore.load(initial.id)
+        val tempFile = existingMeta?.partialFilePath?.takeIf { it.isNotBlank() }?.let(::File)
+            ?: File(partDir, "${initial.jobId}_${initial.assetId}.part")
+        try {
+            val meta = existingMeta?.copy(
+                expectedSha256 = initial.digest ?: existingMeta.expectedSha256,
+                connections = prefs.downloadConnections,
+                queueOrder = initial.queueOrder,
+                relPath = initial.relPath,
+                saveName = initial.saveName,
+                isSubtitle = initial.isSubtitle,
+                parentVideoId = initial.parentVideoId,
+            ) ?: DownloadMetadata(
+                id = initial.id,
+                jobId = initial.jobId,
+                sourceKind = DownloadSourceKind.GitHubReleaseAsset,
+                assetId = initial.assetId,
+                assetName = initial.assetName,
+                saveName = initial.saveName,
+                relPath = initial.relPath,
+                owner = conn.storageOwner,
+                repo = conn.storageRepo,
+                totalBytes = initial.sizeBytes,
+                expectedSha256 = initial.digest,
+                partialFilePath = tempFile.absolutePath,
+                connections = prefs.downloadConnections,
+                queueOrder = initial.queueOrder,
+                isSubtitle = initial.isSubtitle,
+                parentVideoId = initial.parentVideoId,
+            )
+            val downloader = makeDownloader(patProvider = { currentPat() }, connOwner = conn.storageOwner, connRepo = conn.storageRepo)
+            val outcome = downloader.download(meta, control) { snap ->
+                upsertDownload(
+                    initial.copy(
+                        state = DownloadItemState.Downloading,
+                        downloadedBytes = snap.downloadedBytes,
+                        sizeBytes = if (snap.totalBytes > 0L) snap.totalBytes else initial.sizeBytes,
+                        speedBps = snap.speedBps,
+                        etaSeconds = snap.etaSeconds,
+                        activeConnections = snap.activeConnections,
+                        segments = snap.segments,
+                        maxConnections = meta.connections,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                    persist = false,
+                )
+            }
+            applySegmentedOutcome(ctx, initial, meta, tempFile, outcome)
+        } catch (t: Throwable) {
+            val cancelled = cancelFlag.get() || control.cancelled.get() || t is CancellationException
+            upsertDownload(
+                initial.copy(
+                    state = if (cancelled) DownloadItemState.Cancelled else DownloadItemState.Failed,
+                    speedBps = 0L,
+                    activeConnections = 0,
+                    error = if (cancelled) null else safeErr(t),
+                    updatedAtMs = System.currentTimeMillis(),
+                ),
+            )
+            if (!cancelled) log("ERROR", "Download failed for ${initial.saveName}: ${safeErr(t)}")
+        }
+    }
+
+    private fun applySegmentedOutcome(
+        ctx: Context,
+        initial: DownloadItem,
+        meta: DownloadMetadata,
+        tempFile: File,
+        outcome: DownloadOutcome,
+    ) {
+        when (outcome) {
+            is DownloadOutcome.Completed -> {
+                val saveTarget = initial.relPath.ifBlank { initial.saveName }
+                val mime = ActionsFormat.mimeForFileName(saveTarget)
+                val (savedUri, displayPath) = saveVerifiedFile(ctx, tempFile, saveTarget, mime)
+                tempFile.delete()
+                metadataStore.delete(initial.id)
+                val finalTotal = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes
+                upsertDownload(
+                    initial.copy(
+                        state = DownloadItemState.Done,
+                        sizeBytes = finalTotal,
+                        downloadedBytes = finalTotal,
+                        speedBps = 0L,
+                        activeConnections = 0,
+                        segments = outcome.metadata.segments,
+                        supportsRanges = outcome.metadata.supportsRanges,
+                        savedUri = savedUri.toString(),
+                        savedDisplayPath = displayPath,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                log("INFO", "Downloaded and verified $saveTarget (${ActionsFormat.formatBytes(finalTotal)}).")
+            }
+            is DownloadOutcome.Cancelled -> {
+                upsertDownload(initial.copy(state = DownloadItemState.Cancelled, speedBps = 0L, activeConnections = 0, updatedAtMs = System.currentTimeMillis()))
+            }
+            is DownloadOutcome.Paused -> {
+                upsertDownload(
+                    initial.copy(
+                        state = DownloadItemState.Paused,
+                        downloadedBytes = outcome.metadata.bytesDownloaded,
+                        sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
+                        segments = outcome.metadata.segments,
+                        supportsRanges = outcome.metadata.supportsRanges,
+                        maxConnections = outcome.metadata.connections,
+                        speedBps = 0L,
+                        activeConnections = 0,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            is DownloadOutcome.LinkExpired -> {
+                upsertDownload(
+                    initial.copy(
+                        state = DownloadItemState.LinkExpired,
+                        downloadedBytes = outcome.metadata.bytesDownloaded,
+                        sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
+                        segments = outcome.metadata.segments,
+                        supportsRanges = outcome.metadata.supportsRanges,
+                        needsUserLinkUpdate = true,
+                        speedBps = 0L,
+                        activeConnections = 0,
+                        error = outcome.reason,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            is DownloadOutcome.LinkChanged -> {
+                upsertDownload(
+                    initial.copy(
+                        state = DownloadItemState.LinkExpired,
+                        downloadedBytes = outcome.metadata.bytesDownloaded,
+                        sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
+                        segments = outcome.metadata.segments,
+                        supportsRanges = outcome.metadata.supportsRanges,
+                        needsUserLinkUpdate = true,
+                        speedBps = 0L,
+                        activeConnections = 0,
+                        error = outcome.reason,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            is DownloadOutcome.Failed -> {
+                upsertDownload(
+                    initial.copy(
+                        state = if (outcome.isNetworkError) DownloadItemState.WaitingForNetwork else DownloadItemState.Failed,
+                        downloadedBytes = outcome.metadata.bytesDownloaded,
+                        sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
+                        segments = outcome.metadata.segments,
+                        supportsRanges = outcome.metadata.supportsRanges,
+                        speedBps = 0L,
+                        activeConnections = 0,
+                        error = outcome.error,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                if (!outcome.isNetworkError) log("ERROR", "Download failed for ${initial.saveName}: ${outcome.error}")
+            }
+        }
+    }
+
+    /**
+     * Download a split output: fetch manifest with auth, verify all parts exist on the release,
+     * resume/skip any already hash-verified cached parts, download remaining parts with auth,
+     * verify each part's SHA-256, reassemble in order, verify final SHA-256, save, and delete parts.
+     */
+    private suspend fun runSplitDownload(
+        ctx: Context,
+        initial: DownloadItem,
+        control: DownloadControlHandle,
+        cancelFlag: AtomicBoolean,
+    ) {
+        val conn = _state.value.connection
+        if (conn == null) {
+            upsertDownload(initial.copy(state = DownloadItemState.Failed, speedBps = 0L, activeConnections = 0, error = "Not connected to GitHub.", updatedAtMs = System.currentTimeMillis()))
+            return
+        }
+        val id = initial.id
+        val baseName = id.substringAfter(":split:")
+        val job = _state.value.jobs.firstOrNull { it.jobId == initial.jobId } ?: JobRecord(jobId = initial.jobId)
+        val splitDir = File(ctx.cacheDir, "msd_split/${initial.jobId}/${ActionsFormat.sanitizeFileName(baseName)}").apply { mkdirs() }
+        val manFile = File(splitDir, initial.assetName.ifBlank { "$baseName.manifest.json" })
+        val reassembledTemp = File(splitDir, "${ActionsFormat.sanitizeFileName(baseName)}.reassembled")
+        try {
+            val pat = currentPat()
+            if (!manFile.isFile || manFile.length() == 0L) {
+                manFile.outputStream().use { out ->
+                    client.downloadProcessingAsset(
+                        pat = pat,
+                        owner = conn.storageOwner,
+                        repo = conn.storageRepo,
+                        assetId = initial.assetId,
+                        size = initial.sizeBytes,
+                        digest = initial.digest,
+                        target = out,
+                        isCancelled = { cancelFlag.get() || control.cancelled.get() || control.paused.get() },
+                    )
+                }
+            }
+            val manifest = SplitManifest.fromJson(JSONObject(manFile.readText(Charsets.UTF_8)))
+            val latestRel = runCatching { client.readProcessingRelease(pat, conn.storageOwner, conn.storageRepo, initial.jobId) }.getOrNull()
+            val liveAssets = (latestRel?.let { job.withRelease(it).assets } ?: job.assets)
+                .filter { it.state == "uploaded" }
+                .associateBy { it.name }
+            val missing = manifest.parts.map { it.name }.filter { it !in liveAssets }
+            if (missing.isNotEmpty()) {
+                throw IOException("Missing split part(s) on GitHub Release: ${missing.joinToString(", ")}")
+            }
+            var completedBytes = 0L
+            val totalBytes = manifest.originalSize
+            for (part in manifest.parts) {
+                if (cancelFlag.get() || control.cancelled.get()) throw CancellationException("Download cancelled")
+                if (control.paused.get()) throw PauseSignalException()
+                val partFile = File(splitDir, part.name)
+                if (SplitStorage.isPartAlreadyVerified(partFile, part.size, part.sha256)) {
+                    completedBytes += part.size
                     upsertDownload(
                         initial.copy(
                             state = DownloadItemState.Downloading,
-                            downloadedBytes = snap.downloadedBytes,
-                            speedBps = snap.speedBps,
-                            etaSeconds = snap.etaSeconds,
-                            activeConnections = snap.activeConnections,
-                            segments = snap.segments,
-                            maxConnections = meta.connections,
+                            sizeBytes = totalBytes,
+                            downloadedBytes = completedBytes,
                             updatedAtMs = System.currentTimeMillis(),
                         ),
                         persist = false,
                     )
-                }) {
-                    is DownloadOutcome.Completed -> {
-                        val mime = ActionsFormat.mimeForFileName(saveName)
-                        val (savedUri, displayPath) = saveVerifiedFile(ctx, tempFile, saveName, mime)
-                        tempFile.delete()
-                        metadataStore.delete(id)
-                        upsertDownload(
-                            initial.copy(
-                                state = DownloadItemState.Done,
-                                downloadedBytes = asset.sizeBytes,
-                                speedBps = 0L,
-                                savedUri = savedUri.toString(),
-                                savedDisplayPath = displayPath,
-                                updatedAtMs = System.currentTimeMillis(),
-                            ),
-                        )
-                        log("INFO", "Downloaded and verified $saveName (${ActionsFormat.formatBytes(asset.sizeBytes)}).")
-                    }
-                    is DownloadOutcome.Cancelled -> {
-                        upsertDownload(initial.copy(state = DownloadItemState.Cancelled, speedBps = 0L, updatedAtMs = System.currentTimeMillis()))
-                    }
-                    is DownloadOutcome.Paused -> {
-                        upsertDownload(
-                            initial.copy(
-                                state = DownloadItemState.Paused,
-                                downloadedBytes = outcome.metadata.bytesDownloaded,
-                                segments = outcome.metadata.segments,
-                                supportsRanges = outcome.metadata.supportsRanges,
-                                maxConnections = outcome.metadata.connections,
-                                speedBps = 0L,
-                                activeConnections = 0,
-                                updatedAtMs = System.currentTimeMillis(),
-                            ),
-                        )
-                    }
-                    is DownloadOutcome.LinkExpired -> {
-                        upsertDownload(
-                            initial.copy(
-                                state = DownloadItemState.LinkExpired,
-                                downloadedBytes = outcome.metadata.bytesDownloaded,
-                                segments = outcome.metadata.segments,
-                                needsUserLinkUpdate = true,
-                                speedBps = 0L,
-                                activeConnections = 0,
-                                error = outcome.reason,
-                                updatedAtMs = System.currentTimeMillis(),
-                            ),
-                        )
-                    }
-                    is DownloadOutcome.LinkChanged -> {
-                        upsertDownload(
-                            initial.copy(
-                                state = DownloadItemState.LinkExpired,
-                                downloadedBytes = outcome.metadata.bytesDownloaded,
-                                segments = outcome.metadata.segments,
-                                needsUserLinkUpdate = true,
-                                speedBps = 0L,
-                                activeConnections = 0,
-                                error = outcome.reason,
-                                updatedAtMs = System.currentTimeMillis(),
-                            ),
-                        )
-                    }
-                    is DownloadOutcome.Failed -> {
-                        upsertDownload(
-                            initial.copy(
-                                state = if (outcome.isNetworkError) DownloadItemState.WaitingForNetwork else DownloadItemState.Failed,
-                                downloadedBytes = outcome.metadata.bytesDownloaded,
-                                segments = outcome.metadata.segments,
-                                speedBps = 0L,
-                                activeConnections = 0,
-                                error = outcome.error,
-                                updatedAtMs = System.currentTimeMillis(),
-                            ),
-                        )
-                        log("ERROR", "Download failed for $saveName: ${outcome.error}")
-                    }
+                    continue
                 }
-            } catch (t: Throwable) {
-                val cancelled = cancelFlag.get() || control.cancelled.get() || t is CancellationException
-                upsertDownload(
-                    initial.copy(
-                        state = if (cancelled) DownloadItemState.Cancelled else DownloadItemState.Failed,
-                        speedBps = 0L,
-                        error = if (cancelled) null else safeErr(t),
-                        updatedAtMs = System.currentTimeMillis(),
-                    ),
+                val asset = liveAssets.getValue(part.name)
+                val partMetaId = "${id}_part_${part.name}"
+                val existingPartMeta = metadataStore.load(partMetaId)
+                if (existingPartMeta == null) {
+                    partFile.delete()
+                }
+                val partControl = DownloadControlHandle()
+                activeControlHandles[id] = partControl
+                if (control.paused.get()) partControl.pause()
+                if (control.cancelled.get()) partControl.cancel()
+                val partMeta = existingPartMeta?.copy(
+                    expectedSha256 = "sha256:${part.sha256}",
+                    connections = prefs.downloadConnections,
+                ) ?: DownloadMetadata(
+                    id = partMetaId,
+                    jobId = initial.jobId,
+                    sourceKind = DownloadSourceKind.GitHubReleaseAsset,
+                    assetId = asset.id,
+                    assetName = asset.name,
+                    saveName = part.name,
+                    relPath = part.name,
+                    owner = conn.storageOwner,
+                    repo = conn.storageRepo,
+                    totalBytes = part.size,
+                    expectedSha256 = "sha256:${part.sha256}",
+                    partialFilePath = partFile.absolutePath,
+                    connections = prefs.downloadConnections,
                 )
-                if (!cancelled) log("ERROR", "Download failed for $saveName: ${safeErr(t)}")
-            } finally {
-                activeControlHandles.remove(id)
-                activeDownloadJobs.remove(id)
+                val dl = makeDownloader(patProvider = { currentPat() }, connOwner = conn.storageOwner, connRepo = conn.storageRepo)
+                val partOutcome = dl.download(partMeta, partControl) { snap ->
+                    upsertDownload(
+                        initial.copy(
+                            state = DownloadItemState.Downloading,
+                            sizeBytes = totalBytes,
+                            downloadedBytes = completedBytes + snap.downloadedBytes,
+                            speedBps = snap.speedBps,
+                            etaSeconds = snap.etaSeconds,
+                            activeConnections = snap.activeConnections,
+                            segments = snap.segments,
+                            maxConnections = partMeta.connections,
+                            updatedAtMs = System.currentTimeMillis(),
+                        ),
+                        persist = false,
+                    )
+                }
+                when (partOutcome) {
+                    is DownloadOutcome.Completed -> metadataStore.delete(partMetaId)
+                    is DownloadOutcome.Cancelled -> throw CancellationException("Download cancelled")
+                    is DownloadOutcome.Paused -> throw PauseSignalException()
+                    is DownloadOutcome.LinkExpired -> throw LinkExpiredException(null, partOutcome.reason)
+                    is DownloadOutcome.LinkChanged -> throw LinkChangedException(partOutcome.reason)
+                    is DownloadOutcome.Failed -> throw IOException(partOutcome.error)
+                }
+                if (!SplitStorage.isPartAlreadyVerified(partFile, part.size, part.sha256)) {
+                    partFile.delete()
+                    throw IOException("Downloaded split part ${part.name} failed SHA-256 verification.")
+                }
+                completedBytes += part.size
             }
+            SplitStorage.reassembleParts(manifest, splitDir, reassembledTemp, removeParts = true)
+            manFile.delete()
+            val saveTarget = initial.relPath.ifBlank { initial.saveName }
+            val mime = ActionsFormat.mimeForFileName(saveTarget)
+            val (savedUri, displayPath) = saveVerifiedFile(ctx, reassembledTemp, saveTarget, mime)
+            reassembledTemp.delete()
+            splitDir.deleteRecursively()
+            metadataStore.delete(id)
+            upsertDownload(
+                initial.copy(
+                    state = DownloadItemState.Done,
+                    sizeBytes = totalBytes,
+                    downloadedBytes = totalBytes,
+                    speedBps = 0L,
+                    activeConnections = 0,
+                    savedUri = savedUri.toString(),
+                    savedDisplayPath = displayPath,
+                    updatedAtMs = System.currentTimeMillis(),
+                ),
+            )
+            log("INFO", "Downloaded, verified, and reassembled $saveTarget (${manifest.parts.size} parts).")
+        } catch (t: Throwable) {
+            val paused = t is PauseSignalException || control.paused.get() || activeControlHandles[id]?.paused?.get() == true
+            val cancelled = !paused && (cancelFlag.get() || control.cancelled.get() || t is CancellationException)
+            val expired = !paused && !cancelled && (t is LinkExpiredException || t is LinkChangedException)
+            reassembledTemp.delete()
+            if (expired) {
+                metadataStore.load(id)?.let { meta ->
+                    metadataStore.save(meta.copy(status = DownloadStatus.LinkExpired, needsUserLinkUpdate = true, expiryReason = t.message, updatedAtMs = System.currentTimeMillis()))
+                }
+            } else if (paused) {
+                metadataStore.load(id)?.let { meta ->
+                    metadataStore.save(meta.copy(status = DownloadStatus.Paused, updatedAtMs = System.currentTimeMillis()))
+                }
+            }
+            upsertDownload(
+                initial.copy(
+                    state = when {
+                        paused -> DownloadItemState.Paused
+                        cancelled -> DownloadItemState.Cancelled
+                        expired -> DownloadItemState.LinkExpired
+                        else -> DownloadItemState.Failed
+                    },
+                    needsUserLinkUpdate = expired,
+                    speedBps = 0L,
+                    activeConnections = 0,
+                    error = if (paused || cancelled) null else safeErr(t),
+                    updatedAtMs = System.currentTimeMillis(),
+                ),
+            )
+            if (!paused && !cancelled) log("ERROR", "Split download failed for ${initial.saveName}: ${safeErr(t)}")
         }
-        activeDownloadJobs[id] = dlJob to cancelFlag
     }
 
     private fun saveVerifiedFile(ctx: Context, tempFile: File, saveName: String, mime: String): Pair<Uri, String> {
@@ -1523,8 +1890,8 @@ object ActionsRepository {
                         updatedAtMs = System.currentTimeMillis(),
                     ),
                 )
-                withContext(Dispatchers.Main) { onResult(true, "Matched existing partial file. Resuming.") }
-                startDirectDownload(ctx, id, normalized, item.saveName)
+                withContext(Dispatchers.Main) { onResult(true, "Verified partial file matches. Resuming.") }
+                resumeDownload(id)
             } catch (e: LinkChangedException) {
                 val reason = e.message ?: "New link does not match existing partial download."
                 pendingLinkUpdates[id] = PendingLinkUpdate(itemId = id, newUrl = normalized, reason = reason)
@@ -1558,8 +1925,8 @@ object ActionsRepository {
             try {
                 val pat = currentPat()
                 val prober = makeProber()
-                val signedUrl = prober.resolveGitHubAssetUrl(pat, conn.storageOwner, conn.storageRepo, asset.id)
-                val probe = prober.probe(signedUrl)
+                val resolved = prober.resolveGitHubAssetUrl(pat, conn.storageOwner, conn.storageRepo, asset.id)
+                val probe = prober.probe(resolved)
                 val meta = metadataStore.load(id)
                 val partialFile = meta?.let { File(it.partialFilePath) }
                 if (meta != null && partialFile != null && partialFile.isFile && meta.segments.any { it.downloadedBytes > 0L }) {
@@ -1599,7 +1966,7 @@ object ActionsRepository {
                     ),
                 )
                 withContext(Dispatchers.Main) { onResult(true, "Matched existing partial file. Resuming.") }
-                downloadAsset(job, asset, overrideId = id)
+                resumeDownload(id)
             } catch (e: LinkChangedException) {
                 val reason = e.message ?: "Selected file does not match existing partial download."
                 pendingLinkUpdates[id] = PendingLinkUpdate(itemId = id, newJob = job, newAsset = asset, reason = reason)
@@ -1645,37 +2012,71 @@ object ActionsRepository {
             updatedAtMs = System.currentTimeMillis(),
         )
         upsertDownload(resetItem)
-        if (!pending.newUrl.isNullOrBlank()) {
-            startDirectDownload(ctx, id, pending.newUrl, item.saveName)
-        } else if (pending.newJob != null && pending.newAsset != null) {
-            downloadAsset(pending.newJob, pending.newAsset, overrideId = id)
+        synchronized(queueLock) {
+            if (!pending.newUrl.isNullOrBlank()) {
+                enqueueDirectLocked(ctx, id, pending.newUrl, item.saveName)
+            } else if (pending.newJob != null && pending.newAsset != null) {
+                enqueueSingleAssetLocked(ctx, pending.newJob, pending.newAsset, item.isSubtitle, item.parentVideoId, overrideId = id)
+            }
+            pumpQueueLocked()
         }
     }
 
     fun retryDownload(item: DownloadItem) {
         val ctx = appContext ?: return
-        if (item.id.startsWith("direct:") && !item.sourceUrl.isNullOrBlank()) {
-            startDirectDownload(ctx, item.id, item.sourceUrl!!, item.saveName)
-            return
-        }
-        val job = _state.value.jobs.firstOrNull { it.jobId == item.jobId }
-            ?: JobRecord(jobId = item.jobId)
-        if (item.id.contains(":split:")) {
-            val base = item.id.substringAfter(":split:")
-            val pkg = job.splitPackages.firstOrNull { it.baseName == base }
-                ?: SplitPackage(
-                    baseName = base,
-                    displayName = item.saveName,
-                    manifestAsset = if (item.assetId > 0L) ReleaseAsset(item.assetId, item.assetName, item.sizeBytes, "uploaded", item.digest) else null,
-                    partAssets = emptyList(),
-                    missingParts = emptyList(),
-                    totalBytes = item.sizeBytes,
+        synchronized(queueLock) {
+            val cur = _state.value.downloads.firstOrNull { it.id == item.id } ?: item
+            if (cur.state == DownloadItemState.Downloading || cur.state == DownloadItemState.Done) return
+            val existingMeta = metadataStore.load(cur.id)
+            if (existingMeta != null) {
+                val order = if (cur.queueOrder > 0L) cur.queueOrder else nextQueueSeq.incrementAndGet()
+                metadataStore.save(
+                    existingMeta.copy(
+                        status = DownloadStatus.Queued,
+                        queueOrder = order,
+                        errorMessage = null,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
                 )
-            downloadSplitPackage(job, pkg)
-            return
+                upsertDownload(
+                    cur.copy(
+                        state = DownloadItemState.Queued,
+                        queueOrder = order,
+                        error = null,
+                        speedBps = 0L,
+                        activeConnections = 0,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                pumpQueueLocked()
+                return
+            }
+            if (cur.id.startsWith("direct:") && !cur.sourceUrl.isNullOrBlank()) {
+                enqueueDirectLocked(ctx, cur.id, cur.sourceUrl!!, cur.saveName)
+                pumpQueueLocked()
+                return
+            }
+            val job = _state.value.jobs.firstOrNull { it.jobId == cur.jobId } ?: JobRecord(jobId = cur.jobId)
+            if (cur.id.contains(":split:")) {
+                val base = cur.id.substringAfter(":split:")
+                val pkg = job.splitPackages.firstOrNull { it.baseName == base }
+                    ?: SplitPackage(
+                        baseName = base,
+                        displayName = cur.saveName,
+                        manifestAsset = if (cur.assetId > 0L) ReleaseAsset(cur.assetId, cur.assetName, cur.sizeBytes, "uploaded", cur.digest) else null,
+                        partAssets = emptyList(),
+                        missingParts = emptyList(),
+                        totalBytes = cur.sizeBytes,
+                        savePath = cur.relPath.ifBlank { cur.saveName },
+                    )
+                enqueueSplitLocked(ctx, job, pkg)
+                pumpQueueLocked()
+                return
+            }
+            val asset = ReleaseAsset(cur.assetId, cur.assetName, cur.sizeBytes, "uploaded", cur.digest)
+            enqueueSingleAssetLocked(ctx, job, asset, cur.isSubtitle, cur.parentVideoId, overrideId = cur.id)
+            pumpQueueLocked()
         }
-        val asset = ReleaseAsset(item.assetId, item.assetName, item.sizeBytes, "uploaded", item.digest)
-        downloadAsset(job, asset)
     }
 
     /** R3: paste a new link for an expired download; the same partial file is verified and continued. */
@@ -1739,61 +2140,99 @@ object ActionsRepository {
     }
 
     fun handleBootCompleted(@Suppress("UNUSED_PARAMETER") ctx: Context) {
-        val waiting = _state.value.downloads.filter {
-            it.state == DownloadItemState.WaitingForNetwork || it.state == DownloadItemState.Queued
+        resumeWaitingForNetwork()
+        synchronized(queueLock) {
+            pumpQueueLocked()
         }
-        waiting.forEach { resumeDownload(it.id) }
     }
 
     fun resumeWaitingForNetwork() {
-        val waiting = _state.value.downloads.filter { it.state == DownloadItemState.WaitingForNetwork }
-        waiting.forEach { resumeDownload(it.id) }
+        synchronized(queueLock) {
+            val waiting = _state.value.downloads
+                .filter { it.state == DownloadItemState.WaitingForNetwork }
+                .sortedBy { it.queueOrder }
+            waiting.forEach { item ->
+                val order = if (item.queueOrder > 0L) item.queueOrder else nextQueueSeq.incrementAndGet()
+                metadataStore.load(item.id)?.let { meta ->
+                    metadataStore.save(meta.copy(status = DownloadStatus.Queued, queueOrder = order, errorMessage = null, updatedAtMs = System.currentTimeMillis()))
+                }
+                upsertDownload(item.copy(state = DownloadItemState.Queued, queueOrder = order, error = null, speedBps = 0L, activeConnections = 0, updatedAtMs = System.currentTimeMillis()))
+            }
+            pumpQueueLocked()
+        }
     }
 
     fun pauseDownload(id: String) {
-        val handle = activeControlHandles[id]
-        if (handle != null) {
-            handle.pause()
-        }
-        _state.value.downloads.firstOrNull { it.id == id }?.let { cur ->
-            if (cur.state == DownloadItemState.Downloading || cur.state == DownloadItemState.Queued || cur.state == DownloadItemState.WaitingForNetwork) {
-                upsertDownload(cur.copy(state = DownloadItemState.Paused, speedBps = 0L, activeConnections = 0, updatedAtMs = System.currentTimeMillis()))
+        synchronized(queueLock) {
+            activeControlHandles[id]?.pause()
+            _state.value.downloads.firstOrNull { it.id == id }?.let { cur ->
+                if (cur.state == DownloadItemState.Downloading || cur.state == DownloadItemState.Queued || cur.state == DownloadItemState.WaitingForNetwork) {
+                    metadataStore.load(id)?.let { meta ->
+                        if (meta.status != DownloadStatus.Paused) {
+                            metadataStore.save(meta.copy(status = DownloadStatus.Paused, updatedAtMs = System.currentTimeMillis()))
+                        }
+                    }
+                    upsertDownload(cur.copy(state = DownloadItemState.Paused, speedBps = 0L, activeConnections = 0, updatedAtMs = System.currentTimeMillis()))
+                }
             }
         }
     }
 
     fun resumeDownload(id: String) {
         val item = _state.value.downloads.firstOrNull { it.id == id } ?: return
-        if (item.state == DownloadItemState.Downloading || item.state == DownloadItemState.Done) return
+        if (item.state == DownloadItemState.Downloading || item.state == DownloadItemState.Done || item.state == DownloadItemState.Queued) return
         retryDownload(item)
     }
 
     fun pauseAllDownloads() {
-        val toPause = _state.value.downloads.filter {
-            it.state == DownloadItemState.Downloading || it.state == DownloadItemState.Queued || it.state == DownloadItemState.WaitingForNetwork
+        synchronized(queueLock) {
+            val nonActive = _state.value.downloads.filter {
+                it.state == DownloadItemState.Queued || it.state == DownloadItemState.WaitingForNetwork
+            }
+            nonActive.forEach { cur ->
+                metadataStore.load(cur.id)?.let { meta ->
+                    metadataStore.save(meta.copy(status = DownloadStatus.Paused, updatedAtMs = System.currentTimeMillis()))
+                }
+                upsertDownload(cur.copy(state = DownloadItemState.Paused, speedBps = 0L, activeConnections = 0, updatedAtMs = System.currentTimeMillis()))
+            }
+            val active = _state.value.downloads.filter { it.state == DownloadItemState.Downloading }
+            active.forEach { cur ->
+                activeControlHandles[cur.id]?.pause()
+                upsertDownload(cur.copy(state = DownloadItemState.Paused, speedBps = 0L, activeConnections = 0, updatedAtMs = System.currentTimeMillis()))
+            }
         }
-        toPause.forEach { pauseDownload(it.id) }
     }
 
     fun resumeAllDownloads() {
-        val toResume = _state.value.downloads.filter {
-            it.state == DownloadItemState.Paused || it.state == DownloadItemState.WaitingForNetwork
+        synchronized(queueLock) {
+            val toResume = _state.value.downloads
+                .filter { it.state == DownloadItemState.Paused || it.state == DownloadItemState.WaitingForNetwork }
+                .sortedBy { it.queueOrder }
+            toResume.forEach { item ->
+                val order = if (item.queueOrder > 0L) item.queueOrder else nextQueueSeq.incrementAndGet()
+                metadataStore.load(item.id)?.let { meta ->
+                    metadataStore.save(meta.copy(status = DownloadStatus.Queued, queueOrder = order, errorMessage = null, updatedAtMs = System.currentTimeMillis()))
+                }
+                upsertDownload(item.copy(state = DownloadItemState.Queued, queueOrder = order, error = null, speedBps = 0L, activeConnections = 0, updatedAtMs = System.currentTimeMillis()))
+            }
+            pumpQueueLocked()
         }
-        toResume.forEach { resumeDownload(it.id) }
     }
 
     fun cancelDownload(id: String) {
-        activeControlHandles[id]?.cancel()
-        activeDownloadJobs[id]?.let { (j, flag) ->
-            flag.set(true)
-            j.cancel()
-        }
-        metadataStore.load(id)?.let { meta ->
-            runCatching { File(meta.partialFilePath).delete() }
-        }
-        metadataStore.delete(id)
-        _state.value.downloads.firstOrNull { it.id == id }?.let { cur ->
-            upsertDownload(cur.copy(state = DownloadItemState.Cancelled, speedBps = 0L, activeConnections = 0, updatedAtMs = System.currentTimeMillis()))
+        synchronized(queueLock) {
+            activeControlHandles[id]?.cancel()
+            activeDownloadJobs[id]?.let { (j, flag) ->
+                flag.set(true)
+                j.cancel()
+            }
+            metadataStore.load(id)?.let { meta ->
+                runCatching { File(meta.partialFilePath).delete() }
+            }
+            metadataStore.delete(id)
+            _state.value.downloads.firstOrNull { it.id == id }?.let { cur ->
+                upsertDownload(cur.copy(state = DownloadItemState.Cancelled, speedBps = 0L, activeConnections = 0, updatedAtMs = System.currentTimeMillis()))
+            }
         }
     }
 
@@ -1814,12 +2253,27 @@ object ActionsRepository {
         }
     }
 
+    private fun isQueueBucket(item: DownloadItem): Boolean =
+        item.state == DownloadItemState.Downloading ||
+            item.state == DownloadItemState.Queued ||
+            item.state == DownloadItemState.Paused ||
+            item.state == DownloadItemState.WaitingForNetwork ||
+            item.state == DownloadItemState.LinkExpired
+
+    private fun sortDownloadsForQueue(list: List<DownloadItem>): List<DownloadItem> {
+        val activeBucket = list.filter(::isQueueBucket)
+            .sortedWith(compareBy<DownloadItem> { it.queueOrder }.thenBy { it.updatedAtMs })
+        val doneBucket = list.filterNot(::isQueueBucket)
+            .sortedByDescending { it.updatedAtMs }
+        return activeBucket + doneBucket
+    }
+
     private fun upsertDownload(item: DownloadItem, persist: Boolean = true) {
         _state.update { s ->
             val list = s.downloads.toMutableList()
             val idx = list.indexOfFirst { it.id == item.id }
             if (idx >= 0) list[idx] = item else list.add(0, item)
-            val sorted = list.sortedByDescending { it.updatedAtMs }
+            val sorted = sortDownloadsForQueue(list)
             if (persist) prefs.saveDownloadsCache(sorted)
             s.copy(downloads = sorted)
         }

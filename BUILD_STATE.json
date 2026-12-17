@@ -136,7 +136,7 @@
     ]
   },
   "last_updated": "2026-12-17",
-  "last_session_note": "Started Fix Round 3 (downloads). Verified fix_round_2 only completed D0 (research); D1-D7 were unstarted. Added fix_round_3 queue (R1-R8).",
+  "last_session_note": "Completed R6 (select & serial download queue with companion subtitles) and R7 (download monitor segment map + connections + full E2E fault test); testing on wip.",
   "actions_migration": {
     "status": "complete",
     "blocked": null,
@@ -304,14 +304,14 @@
       {
         "id": "R6",
         "title": "Select and download: checkboxes, Select All/Deselect All, count & size, one-by-one queue with subtitles, non-blocking expired/failed",
-        "status": "pending",
-        "notes": ""
+        "status": "done",
+        "notes": "Root causes: (1) JobDetailScreen lacked checkboxes/Select All/Deselect All/count+size when 1 file or split packages were present, and mixed .srt files with videos; (2) ActionsRepository.downloadAssets launched all selected files concurrently in parallel instead of a serial queue and did not persist Queued items to DownloadMetadataStore. Fix: Added core/ResultSelection.kt (JobResultSelectionState + buildSelectableResults pairing videos/split packages with companion subtitles in list order), updated HomeScreen.kt results UI (checkboxes, Select All, Deselect All, selected count & size, single Download button), and built a unified serial queue in ActionsRepository (pumpQueueLocked, enqueueSelectedResults, queueOrder reconciliation across restarts). Verified with ResultSelectionTest and SelectAndSerialQueueTest."
       },
       {
         "id": "R7",
         "title": "Check it together: Download screen status/percent/speed/ETA/connections/segment map + actions + full e2e test",
-        "status": "pending",
-        "notes": ""
+        "status": "done",
+        "notes": "Root causes: DownloadsScreen lacked explicit connection counts in non-active states, lacked any segment map visualization or per-segment breakdown, and lacked Pause on Queued items and Update link on Paused items. Fix: Added SegmentMapSection (proportional multi-segment canvas bar + expandable per-segment details) and full status/percent/speed/ETA/connections/action controls (Pause, Resume, Cancel, Retry, Update link) in DownloadsScreen.kt, plus Parallel connection chips in SettingsScreen.kt. Verified with DownloadFlowEndToEndTest (3-video + subtitle queue with mid-download pause, network drop, link expiry + replacement asset verification, and app kill/restart)."
       },
       {
         "id": "R8",
@@ -325,7 +325,9 @@
       "R2",
       "R3",
       "R4",
-      "R5"
+      "R5",
+      "R6",
+      "R7"
     ]
   }
 }

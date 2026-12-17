@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +43,8 @@ import com.motionsalt.core.ActionsFormat
 import com.motionsalt.core.DownloadItemState
 import com.motionsalt.core.FileProgress
 import com.motionsalt.core.JobRecord
+import com.motionsalt.core.JobResultSelectionState
+import com.motionsalt.core.ResultTarget
 import com.motionsalt.core.StoreSecretState
 import com.motionsalt.downscaler.data.ActionsRepository
 import com.motionsalt.downscaler.data.ActionsUiState
@@ -268,7 +271,13 @@ private fun JobDetailScreen(
     onBack: () -> Unit,
     onOpenDownloads: () -> Unit,
 ) {
-    var selectedAssetIds by remember(job.jobId) { mutableStateOf(setOf<Long>()) }
+    val results = remember(job.jobId, job.assets, job.files) {
+        JobResultSelectionState.buildSelectableResults(job)
+    }
+    var selection by remember(job.jobId) { mutableStateOf(JobResultSelectionState(items = results)) }
+    LaunchedEffect(results) {
+        selection = selection.withItems(results)
+    }
     var confirmDelete by remember { mutableStateOf(false) }
 
     if (confirmDelete) {
@@ -439,10 +448,8 @@ private fun JobDetailScreen(
             }
         }
 
-        // Available private release assets (download while processing supported!)
-        val outputs = job.outputAssets
-        val splitPackages = job.splitPackages
-        if (outputs.isNotEmpty() || splitPackages.isNotEmpty()) {
+        // Selectable finished outputs (videos + companion subtitles, including split large videos)
+        if (results.isNotEmpty()) {
             item {
                 TonalCard {
                     Row(
@@ -450,124 +457,114 @@ private fun JobDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Available files", style = MaterialTheme.typography.titleMedium)
+                            Text("Results (${results.size})", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                if (job.isActive) {
+                                    "Finished files can be queued now while others are still processing."
+                                } else {
+                                    "${selection.selectedCount} selected · ${ActionsFormat.formatBytes(selection.selectedBytes)}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (job.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             if (job.isActive) {
                                 Text(
-                                    "Finished files can be downloaded now while others are still processing.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                        if (outputs.size > 1) {
-                            TextButton(onClick = {
-                                selectedAssetIds = if (selectedAssetIds.size == outputs.size) emptySet()
-                                else outputs.mapTo(LinkedHashSet()) { it.id }
-                            }) {
-                                Text(if (selectedAssetIds.size == outputs.size) "None" else "Select all")
-                            }
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (selectedAssetIds.isNotEmpty()) {
-                            Button(onClick = {
-                                val chosen = outputs.filter { it.id in selectedAssetIds }
-                                ActionsRepository.downloadAssets(job, chosen)
-                                selectedAssetIds = emptySet()
-                                onOpenDownloads()
-                            }) {
-                                Icon(MsIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Download (${selectedAssetIds.size})")
-                            }
-                        } else if (outputs.size > 1) {
-                            Button(onClick = {
-                                ActionsRepository.downloadAssets(job, outputs)
-                                onOpenDownloads()
-                            }) {
-                                Icon(MsIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Download all (${outputs.size})")
-                            }
-                        }
-                    }
-
-                    outputs.forEach { asset ->
-                        val dlItem = state.downloads.firstOrNull { it.jobId == job.jobId && it.assetId == asset.id }
-                        val displayName = job.displayNameForAsset(asset.name)
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (outputs.size > 1) {
-                                Checkbox(
-                                    checked = asset.id in selectedAssetIds,
-                                    onCheckedChange = { checked ->
-                                        selectedAssetIds = if (checked) selectedAssetIds + asset.id else selectedAssetIds - asset.id
-                                    },
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    buildString {
-                                        append(ActionsFormat.formatBytes(asset.sizeBytes))
-                                        when (dlItem?.state) {
-                                            DownloadItemState.Downloading -> append(" · Downloading ${String.format(Locale.US, "%.0f%%", dlItem.progress * 100f)}")
-                                            DownloadItemState.Done -> append(" · Saved")
-                                            DownloadItemState.Failed -> append(" · Failed")
-                                            else -> {}
-                                        }
-                                    },
+                                    "${selection.selectedCount} selected · ${ActionsFormat.formatBytes(selection.selectedBytes)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            IconButton(
-                                enabled = dlItem?.state != DownloadItemState.Downloading,
-                                onClick = {
-                                    ActionsRepository.downloadAsset(job, asset)
-                                    onOpenDownloads()
-                                },
-                            ) {
-                                Icon(
-                                    if (dlItem?.state == DownloadItemState.Done) MsIcons.CheckCircle else MsIcons.Download,
-                                    contentDescription = "Download $displayName",
-                                    tint = if (dlItem?.state == DownloadItemState.Done) Ms.colors.success else MaterialTheme.colorScheme.primary,
-                                )
-                            }
                         }
                     }
 
-                    splitPackages.forEach { pkg ->
-                        val dlId = "${job.jobId}:split:${pkg.baseName}"
-                        val dlItem = state.downloads.firstOrNull { it.id == dlId }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextButton(
+                            enabled = selection.readyItems.isNotEmpty() && !selection.allSelected,
+                            onClick = { selection = selection.selectAll() },
+                        ) {
+                            Text("Select All")
+                        }
+                        TextButton(
+                            enabled = !selection.noneSelected,
+                            onClick = { selection = selection.deselectAll() },
+                        ) {
+                            Text("Deselect All")
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Button(
+                            enabled = selection.selectedCount > 0,
+                            onClick = {
+                                ActionsRepository.enqueueSelectedResults(job, selection.selectedItems)
+                                selection = selection.deselectAll()
+                                onOpenDownloads()
+                            },
+                        ) {
+                            Icon(MsIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (selection.selectedCount > 0) "Download (${selection.selectedCount})" else "Download",
+                            )
+                        }
+                    }
+
+                    results.forEach { res ->
+                        val primaryDlId = when (val t = res.target) {
+                            is ResultTarget.SingleAsset -> "${job.jobId}:${t.asset.id}"
+                            is ResultTarget.SplitVideo -> "${job.jobId}:split:${t.pkg.baseName}"
+                        }
+                        val dlItem = state.downloads.firstOrNull { it.id == primaryDlId }
+                        val checked = res.key in selection.selectedKeys
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = res.isReady) {
+                                    selection = selection.toggle(res.key)
+                                }
+                                .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            Checkbox(
+                                checked = checked,
+                                enabled = res.isReady,
+                                onCheckedChange = { selection = selection.toggle(res.key) },
+                            )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(pkg.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    res.savePath.ifBlank { res.displayName },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                                 val meta = buildString {
-                                    append(ActionsFormat.formatBytes(pkg.totalBytes))
+                                    append(ActionsFormat.formatBytes(res.primaryBytes))
+                                    res.subtitleAsset?.let { sub ->
+                                        append(" + subtitle (${ActionsFormat.formatBytes(sub.sizeBytes)})")
+                                    }
                                     when (dlItem?.state) {
+                                        DownloadItemState.Queued -> append(" · Queued")
                                         DownloadItemState.Downloading -> append(" · Downloading ${String.format(Locale.US, "%.0f%%", dlItem.progress * 100f)}")
+                                        DownloadItemState.Paused -> append(" · Paused ${String.format(Locale.US, "%.0f%%", dlItem.progress * 100f)}")
+                                        DownloadItemState.WaitingForNetwork -> append(" · Waiting for network")
+                                        DownloadItemState.LinkExpired -> append(" · Link expired")
                                         DownloadItemState.Done -> append(" · Saved")
                                         DownloadItemState.Failed -> append(" · Failed")
-                                        else -> {}
+                                        DownloadItemState.Cancelled -> append(" · Cancelled")
+                                        null -> {}
                                     }
                                 }
                                 Text(
                                     meta,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (dlItem?.state == DownloadItemState.Done) Ms.colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                if (pkg.missingParts.isNotEmpty()) {
+                                if (res.missingParts.isNotEmpty()) {
                                     Text(
-                                        "Missing split parts: ${pkg.missingParts.joinToString(", ")}",
+                                        "Missing split parts: ${res.missingParts.joinToString(", ")}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error,
                                     )
@@ -578,19 +575,6 @@ private fun JobDetailScreen(
                                         color = MaterialTheme.colorScheme.error,
                                     )
                                 }
-                            }
-                            IconButton(
-                                enabled = pkg.isComplete && dlItem?.state != DownloadItemState.Downloading,
-                                onClick = {
-                                    ActionsRepository.downloadSplitPackage(job, pkg)
-                                    onOpenDownloads()
-                                },
-                            ) {
-                                Icon(
-                                    if (dlItem?.state == DownloadItemState.Done) MsIcons.CheckCircle else MsIcons.Download,
-                                    contentDescription = "Download and reassemble ${pkg.displayName}",
-                                    tint = if (dlItem?.state == DownloadItemState.Done) Ms.colors.success else MaterialTheme.colorScheme.primary,
-                                )
                             }
                         }
                     }

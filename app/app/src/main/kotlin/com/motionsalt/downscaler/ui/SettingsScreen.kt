@@ -273,6 +273,22 @@ fun SettingsScreen(
                     )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text("Parallel download connections", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Connections used per file (${state.downloadConnections} active). Default 8 (Balanced) or 16 (Turbo).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(1 to "1", 4 to "4", 8 to "8 (Balanced)", 16 to "16 (Turbo)", 32 to "32").forEach { (n, label) ->
+                        FilterChip(
+                            selected = state.downloadConnections == n,
+                            onClick = { ActionsRepository.setDownloadConnections(n) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Text("Large job warning threshold", style = MaterialTheme.typography.bodyMedium)
                 Text(
                     "Warn before starting jobs larger than ${state.storageWarnGb} GB (GitHub limits: 2 GiB/asset, 14 GB runner SSD).",
