@@ -10,8 +10,6 @@ import com.motionsalt.core.DownloadItem
 import com.motionsalt.core.DownloadItemState
 import com.motionsalt.core.GitHubClient
 import com.motionsalt.core.JobRecord
-import com.motionsalt.core.KeyProvider
-import com.motionsalt.core.SecureCredentialStore
 import com.motionsalt.core.StoreSecretState
 import com.motionsalt.core.dl.DownloadMetadata
 import com.motionsalt.core.dl.DownloadMetadataStore
@@ -19,6 +17,8 @@ import com.motionsalt.core.dl.DownloadSourceKind
 import com.motionsalt.core.dl.DownloadStatus
 import com.motionsalt.downscaler.data.ActionsRepository
 import com.motionsalt.downscaler.data.AppPrefs
+import com.motionsalt.downscaler.data.KeyProvider
+import com.motionsalt.downscaler.data.SecureCredentialStore
 import com.motionsalt.downscaler.dl.DownloadNotifications
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -194,10 +194,10 @@ class BulkProjectDeleteTest {
             ).savePat("github_pat_TEST_R8_12345")
 
             val jobs = listOf(
-                JobRecord(jobId = jobA, releaseId = 1001L, createdAtMs = 400L, inputPreview = "Movie A.mkv", jobStage = "done"),
-                JobRecord(jobId = jobB, releaseId = 1002L, createdAtMs = 300L, inputPreview = "Movie B.mkv", jobStage = "done"),
-                JobRecord(jobId = jobC, releaseId = 1003L, createdAtMs = 200L, inputPreview = "Movie C.mkv", jobStage = "done"),
-                JobRecord(jobId = jobD, releaseId = 1004L, createdAtMs = 100L, inputPreview = "Movie D.mkv", jobStage = "done"),
+                JobRecord(jobId = jobA, releaseId = 1001L, createdAtMs = 400L, title = "Movie A.mkv", jobStage = "done"),
+                JobRecord(jobId = jobB, releaseId = 1002L, createdAtMs = 300L, title = "Movie B.mkv", jobStage = "done"),
+                JobRecord(jobId = jobC, releaseId = 1003L, createdAtMs = 200L, title = "Movie C.mkv", jobStage = "done"),
+                JobRecord(jobId = jobD, releaseId = 1004L, createdAtMs = 100L, title = "Movie D.mkv", jobStage = "done"),
             )
             prefs.saveJobsCache(jobs)
 
