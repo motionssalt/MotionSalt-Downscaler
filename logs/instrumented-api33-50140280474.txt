@@ -1,0 +1,274 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.7.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core:processResources NO-SOURCE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:processDebugNavigationResources
+> Task :app:javaPreCompileDebug
+> Task :app:mapDebugSourceSetPaths
+> Task :app:checkDebugAarMetadata
+> Task :app:parseDebugLocalResources
+> Task :app:compileDebugNavigationResources
+> Task :app:generateDebugRFile
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :app:processDebugMainManifest
+> Task :app:mergeDebugResources
+> Task :app:processDebugManifest
+> Task :app:preDebugAndroidTestBuild SKIPPED
+> Task :app:mergeDebugAndroidTestManifest
+> Task :app:processDebugManifestForPackage
+> Task :app:processDebugAndroidTestManifest
+> Task :app:generateDebugAndroidTestBuildConfig
+> Task :app:generateDebugAndroidTestResources
+> Task :app:packageDebugAndroidTestResources
+> Task :app:processDebugAndroidTestNavigationResources
+> Task :app:javaPreCompileDebugAndroidTest
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:parseDebugAndroidTestLocalResources
+> Task :app:mergeDebugAssets
+> Task :app:compressDebugAssets
+> Task :app:generateDebugAndroidTestRFile
+> Task :app:processDebugResources
+> Task :app:generateDebugGlobalSynthetics
+> Task :app:desugarDebugFileDependencies
+> Task :app:mergeDebugJniLibFolders
+> Task :app:checkDebugDuplicateClasses
+> Task :app:validateSigningDebug
+> Task :app:writeDebugAppMetadata
+> Task :app:writeDebugSigningConfigVersions
+> Task :app:generateDebugAndroidTestAssets UP-TO-DATE
+> Task :app:mergeDebugAndroidTestAssets
+> Task :app:compressDebugAndroidTestAssets
+> Task :app:generateDebugAndroidTestGlobalSynthetics
+> Task :app:checkDebugAndroidTestDuplicateClasses
+> Task :app:desugarDebugAndroidTestFileDependencies
+> Task :app:checkDebugAndroidTestAarMetadata
+> Task :app:mapDebugAndroidTestSourceSetPaths
+> Task :app:compileDebugAndroidTestNavigationResources
+> Task :app:mergeDebugAndroidTestResources
+> Task :app:processDebugAndroidTestResources
+> Task :app:mergeDebugAndroidTestJniLibFolders
+> Task :app:validateSigningDebugAndroidTest
+> Task :app:writeDebugAndroidTestSigningConfigVersions
+> Task :app:mergeExtDexDebugAndroidTest
+> Task :app:mergeExtDexDebug
+> Task :core:compileKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/main/kotlin/com/motionsalt/core/dl/SegmentedDownloader.kt:144:40 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+
+> Task :core:compileJava NO-SOURCE
+> Task :core:classes UP-TO-DATE
+> Task :core:jar
+> Task :app:mergeDebugNativeLibs
+> Task :app:mergeDebugAndroidTestNativeLibs NO-SOURCE
+> Task :app:stripDebugAndroidTestDebugSymbols NO-SOURCE
+
+> Task :app:stripDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libandroidx.graphics.path.so. Run with --info option to learn more.
+
+> Task :app:mergeLibDexDebugAndroidTest
+> Task :app:mergeLibDexDebug
+
+> Task :app:compileDebugKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/ConnectScreen.kt:97:53 'fun interface VisualTransformation : Any' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to OutputTransformation.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/ConnectScreen.kt:97:84 'constructor(mask: Char = ...): PasswordVisualTransformation' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to BasicSecureTextField and other SecureTextField composables for password inputs.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/HomeScreen.kt:587:47 Unnecessary non-null assertion (!!) on a non-null receiver of type 'DownloadItem'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/SettingsScreen.kt:104:58 'fun interface VisualTransformation : Any' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to OutputTransformation.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/SettingsScreen.kt:104:89 'constructor(mask: Char = ...): PasswordVisualTransformation' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to BasicSecureTextField and other SecureTextField composables for password inputs.
+
+> Task :app:compileDebugJavaWithJavac
+> Task :app:processDebugJavaRes
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:mergeDebugJavaResource
+> Task :app:compileDebugAndroidTestKotlin
+> Task :app:dexBuilderDebug
+> Task :app:compileDebugAndroidTestJavaWithJavac
+> Task :app:processDebugAndroidTestJavaRes
+> Task :app:mergeDebugAndroidTestJavaResource
+> Task :app:dexBuilderDebugAndroidTest
+> Task :app:mergeProjectDexDebug
+> Task :app:mergeProjectDexDebugAndroidTest
+> Task :app:packageDebugAndroidTest
+> Task :app:createDebugAndroidTestApkListingFileRedirect
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+
+> Task :app:connectedDebugAndroidTest
+Running tests on devices: test(AVD) - 13
+
+> Task :app:connectedDebugAndroidTest FAILED
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__reactivecircus_android-emulator-runner-1797536420146.json
+
+[Incubating] Problems report is available at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:connectedDebugAndroidTest' (registered by plugin 'com.android.internal.application').
+> There were failing tests. See the report at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/build/reports/androidTests/connected/debug/index.html
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1m 34s
+74 actionable tasks: 74 executed
+=== logcat (msd / AndroidRuntime / test) ===
+12-17 19:41:40.038   460   535 I AppsFilter: interaction: PackageSetting{8c9e1d0 com.motionsalt.downscaler/10174} -> PackageSetting{7a2b5c9 com.google.android.as/10118} BLOCKED
+12-17 19:41:40.039   460   535 I AppsFilter: interaction: PackageSetting{620d4ce com.motionsalt.downscaler.test/10175} -> PackageSetting{7a2b5c9 com.google.android.as/10118} BLOCKED
+12-17 19:41:41.049   460   535 I AppsFilter: interaction: PackageSetting{8c9e1d0 com.motionsalt.downscaler/10174} -> PackageSetting{dc3c718 com.google.android.as/10118} BLOCKED
+12-17 19:41:41.049   460   535 I AppsFilter: interaction: PackageSetting{620d4ce com.motionsalt.downscaler.test/10175} -> PackageSetting{dc3c718 com.google.android.as/10118} BLOCKED
+12-17 19:41:41.917   460  1989 I AppsFilter: interaction: PackageSetting{8c9e1d0 com.motionsalt.downscaler/10174} -> PackageSetting{1869d9 com.google.android.settings.intelligence/10107} BLOCKED
+12-17 19:41:41.917   460  1989 I AppsFilter: interaction: PackageSetting{620d4ce com.motionsalt.downscaler.test/10175} -> PackageSetting{1869d9 com.google.android.settings.intelligence/10107} BLOCKED
+12-17 19:41:42.384   460  2294 W JobScheduler: Job didn't exist in JobStore: a769bfd #u0a119/-43 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:41:42.657  5532  5532 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-17 19:41:42.773   460  1985 W JobScheduler: Job didn't exist in JobStore: 26a98f5 #u0a119/-43 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:41:42.899   460  1673 W JobScheduler: Job didn't exist in JobStore: 8db325c #u0a119/-43 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:41:43.178  5304  5564 D ProfileInstaller: Installing profile for com.motionsalt.downscaler
+12-17 19:41:44.159   460  2614 W JobScheduler: Job didn't exist in JobStore: d66a860 #u0a119/-43 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:41:44.389  5577  5577 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-17 19:41:45.427   460  1673 W JobScheduler: Job didn't exist in JobStore: 85420c8 #u0a121/7 com.google.android.contacts/com.google.android.apps.contacts.shortcut.ShortcutJobService
+12-17 19:41:45.494   460  2614 W JobScheduler: Job didn't exist in JobStore: 1641ded #u0a119/-43 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:41:45.777   460   488 W JobScheduler: Job didn't exist in JobStore: bfd606e #u0a119/-43 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:41:45.977  5602  5602 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-17 19:41:46.984   460  2620 W JobScheduler: Job didn't exist in JobStore: 821f29c #u0a119/-43 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:41:47.180  5626  5626 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-17 19:41:47.225   460  2620 W JobScheduler: Job didn't exist in JobStore: 6a3235d #u0a119/-43 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:41:47.685   460   926 W JobScheduler: Job didn't exist in JobStore: bb647f #u0a119/-1000004 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:41:47.765  5304  5359 E TestRunner: failed: notificationAppearsAndEachButtonWorks(com.motionsalt.downscaler.NotificationInstrumentedTest)
+12-17 19:41:47.767  5304  5359 E TestRunner: ----- begin exception -----
+12-17 19:41:47.767  5304  5359 E TestRunner: java.lang.AssertionError: Pause button must pause
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.Assert.fail(Assert.java:89)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.Assert.assertTrue(Assert.java:42)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at com.motionsalt.downscaler.NotificationInstrumentedTest.notificationAppearsAndEachButtonWorks(NotificationInstrumentedTest.kt:88)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at java.lang.reflect.Method.invoke(Native Method)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.model.FrameworkMethod$1.runReflectiveCall(FrameworkMethod.java:59)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.internal.runners.model.ReflectiveCallable.run(ReflectiveCallable.java:12)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.model.FrameworkMethod.invokeExplosively(FrameworkMethod.java:56)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.internal.runners.statements.InvokeMethod.evaluate(InvokeMethod.java:17)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at androidx.test.internal.runner.junit4.statement.RunAfters.evaluate(RunAfters.java:61)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at androidx.test.rule.GrantPermissionRule$RequestPermissionStatement.evaluate(GrantPermissionRule.java:150)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner$3.evaluate(ParentRunner.java:306)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.BlockJUnit4ClassRunner$1.evaluate(BlockJUnit4ClassRunner.java:100)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner.runLeaf(ParentRunner.java:366)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:103)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:63)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner$4.run(ParentRunner.java:331)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner$1.schedule(ParentRunner.java:79)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner.runChildren(ParentRunner.java:329)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner.access$100(ParentRunner.java:66)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner$2.evaluate(ParentRunner.java:293)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner$3.evaluate(ParentRunner.java:306)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner.run(ParentRunner.java:413)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at androidx.test.ext.junit.runners.AndroidJUnit4.run(AndroidJUnit4.java:162)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.Suite.runChild(Suite.java:128)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.Suite.runChild(Suite.java:27)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner$4.run(ParentRunner.java:331)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner$1.schedule(ParentRunner.java:79)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner.runChildren(ParentRunner.java:329)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner.access$100(ParentRunner.java:66)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner$2.evaluate(ParentRunner.java:293)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner$3.evaluate(ParentRunner.java:306)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runners.ParentRunner.run(ParentRunner.java:413)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runner.JUnitCore.run(JUnitCore.java:137)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at org.junit.runner.JUnitCore.run(JUnitCore.java:115)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at androidx.test.internal.runner.TestExecutor.execute(TestExecutor.java:68)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at androidx.test.internal.runner.TestExecutor.execute(TestExecutor.java:59)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at androidx.test.runner.AndroidJUnitRunner.onStart(AndroidJUnitRunner.java:467)
+12-17 19:41:47.767  5304  5359 E TestRunner: 	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2361)
+12-17 19:41:47.769  5304  5359 E TestRunner: ----- end exception -----
+12-17 19:41:47.776  5304  5359 I TestRunner: finished: notificationAppearsAndEachButtonWorks(com.motionsalt.downscaler.NotificationInstrumentedTest)
+12-17 19:41:47.781  5304  5359 I TestRunner: run finished: 2 tests, 1 failed, 0 ignored
+12-17 19:41:47.845   460  1673 W JobScheduler: Job didn't exist in JobStore: 7087c34 #u0a119/-1000005 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:41:47.913   460  1673 I ActivityManager: Force stopping com.motionsalt.downscaler appid=10174 user=0: finished inst
+12-17 19:41:47.915  5260  5260 I AndroidRuntime: VM exiting with result code 0.
+12-17 19:41:47.918   460  1673 I ActivityManager: Killing 5304:com.motionsalt.downscaler/u0a174 (adj 0): stop com.motionsalt.downscaler due to finished inst
+12-17 19:41:47.977   460  1989 V ActivityManager: Got obituary of 5304:com.motionsalt.downscaler
+12-17 19:41:47.997   460   460 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|4201|null|10174
+12-17 19:41:48.063   460   460 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|4201|null|10174
+12-17 19:41:48.065  5650  5650 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-17 19:41:48.449   460   512 I ActivityManager: Force stopping com.motionsalt.downscaler appid=10174 user=-1: deletePackageX
+12-17 19:41:48.471   460   535 I PackageManager: Removing permission com.motionsalt.downscaler.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION that used to be declared by com.motionsalt.downscaler
+12-17 19:41:48.549   460   535 I ActivityManager: Force stopping com.motionsalt.downscaler appid=10174 user=0: pkg removed
+12-17 19:41:48.552  1297  5050 E IcingInternalCorpora: Could not get app info for com.motionsalt.downscaler: android.content.pm.PackageManager$NameNotFoundException: com.motionsalt.downscaler
+12-17 19:41:48.553  1297  5686 E GmscoreIpa: Could not get app info for com.motionsalt.downscaler [CONTEXT service_id=255 ]
+12-17 19:41:48.553  1297  5686 E GmscoreIpa: android.content.pm.PackageManager$NameNotFoundException: com.motionsalt.downscaler
+12-17 19:41:48.605   460   686 W WifiService: Couldn't get PackageInfo for package:com.motionsalt.downscaler
+12-17 19:41:48.612   460   686 D WifiService: Remove settings for package:com.motionsalt.downscaler
+12-17 19:41:48.615   460   593 V StorageManagerService: Package com.motionsalt.downscaler does not have legacy storage
+12-17 19:41:48.616  1297  4974 E Icing   : Could not get app info for com.motionsalt.downscaler: android.content.pm.PackageManager$NameNotFoundException: com.motionsalt.downscaler
+12-17 19:41:48.616  1297  4974 I Icing   : doRemovePackageData com.motionsalt.downscaler
+12-17 19:41:48.616  1297  4974 E Icing   : Could not get app info for com.motionsalt.downscaler: android.content.pm.PackageManager$NameNotFoundException: com.motionsalt.downscaler
+12-17 19:41:48.619   460   686 D WifiConfigManager: Remove all networks for app ApplicationInfo{a84daa0 com.motionsalt.downscaler}
+12-17 19:41:48.635  1297  3804 E Icing   : Could not get app info for com.motionsalt.downscaler: android.content.pm.PackageManager$NameNotFoundException: com.motionsalt.downscaler
+12-17 19:41:48.655   460   686 I PasspointManager: No app ops listener found for com.motionsalt.downscaler
+12-17 19:41:48.665   460   570 I RollbackManager: broadcast=ACTION_PACKAGE_FULLY_REMOVED pkg=com.motionsalt.downscaler
+12-17 19:41:48.667   460   686 W WifiService: Couldn't get PackageInfo for package:com.motionsalt.downscaler
+12-17 19:41:48.667   460   686 D WifiService: Remove settings for package:com.motionsalt.downscaler
+12-17 19:41:48.667   460   686 D WifiConfigManager: Remove all networks for app ApplicationInfo{d0c1818 com.motionsalt.downscaler}
+12-17 19:41:48.674   460   686 I PasspointManager: No app ops listener found for com.motionsalt.downscaler
+12-17 19:41:48.704   460   512 I ActivityManager: Force stopping com.motionsalt.downscaler.test appid=10175 user=-1: deletePackageX
+12-17 19:41:48.712   981   981 D CarrierSvcBindHelper: onPackageRemoved: com.motionsalt.downscaler
+12-17 19:41:48.729   460   460 I GameManagerService: Disabling downscale for com.motionsalt.downscaler
+12-17 19:41:48.770   460   460 I Telecom : CarModeTracker: Package com.motionsalt.downscaler is not tracked.: SSH.oR@Ahc
+12-17 19:41:48.826   460   460 I ConditionProviders: Disallowing condition provider com.motionsalt.downscaler (userSet: true)
+12-17 19:41:48.843   460   535 I ActivityManager: Force stopping com.motionsalt.downscaler.test appid=10175 user=0: pkg removed
+12-17 19:41:48.869   460   686 W WifiService: Couldn't get PackageInfo for package:com.motionsalt.downscaler.test
+12-17 19:41:48.869   460   686 D WifiService: Remove settings for package:com.motionsalt.downscaler.test
+12-17 19:41:48.869   460   686 D WifiConfigManager: Remove all networks for app ApplicationInfo{84758d9 com.motionsalt.downscaler.test}
+12-17 19:41:48.870   460   593 V StorageManagerService: Package com.motionsalt.downscaler.test does not have legacy storage
+12-17 19:41:48.887   460   460 I GameManagerService: Disabling downscale for com.motionsalt.downscaler.test
+12-17 19:41:48.888  5712  5712 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-17 19:41:48.896   981   981 D CarrierSvcBindHelper: onPackageRemoved: com.motionsalt.downscaler.test
+12-17 19:41:48.907   460   686 I PasspointManager: No app ops listener found for com.motionsalt.downscaler.test
+12-17 19:41:48.926   460   570 I RollbackManager: broadcast=ACTION_PACKAGE_FULLY_REMOVED pkg=com.motionsalt.downscaler.test
+12-17 19:41:48.927   460   686 W WifiService: Couldn't get PackageInfo for package:com.motionsalt.downscaler.test
+12-17 19:41:48.927   460   686 D WifiService: Remove settings for package:com.motionsalt.downscaler.test
+12-17 19:41:48.927   460   686 D WifiConfigManager: Remove all networks for app ApplicationInfo{4d7df1f com.motionsalt.downscaler.test}
+12-17 19:41:48.934   460   460 I Telecom : CarModeTracker: Package com.motionsalt.downscaler.test is not tracked.: SSH.oR@Ahk
+12-17 19:41:48.936   460   686 I PasspointManager: No app ops listener found for com.motionsalt.downscaler.test
+12-17 19:41:48.938   460   460 I ConditionProviders: Disallowing condition provider com.motionsalt.downscaler.test (userSet: true)
+12-17 19:41:48.946  1024  1024 D Launcher.Model: package removed received com.motionsalt.downscaler
+12-17 19:41:48.947  1024  1126 D PackageUpdatedTask: Removing app iconcom.motionsalt.downscaler
+12-17 19:41:48.953  1024  1126 D ModelWriter: removing items from db . Reason: [removed because the corresponding package or component is removed. mOp=3 removedPackages=[com.motionsalt.downscaler] removedComponents=[]]
+12-17 19:41:48.968  1297  5251 I BlockstoreStorage: Clearing all the Blockstore Data for package com.motionsalt.downscaler [CONTEXT service_id=258 ]
+12-17 19:41:49.031  1297  5308 I Icing   : doRemovePackageData com.motionsalt.downscaler
+12-17 19:41:49.143  1297  5697 W SQLiteLog: (28) double-quoted string literal: "com.motionsalt.downscaler"
+12-17 19:41:49.240  5746  5746 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-17 19:41:49.432  1297  5697 I BlockstoreStorage: Clearing all the Blockstore Data for package com.motionsalt.downscaler.test [CONTEXT service_id=258 ]
+12-17 19:41:49.441  1297  5693 W SQLiteLog: (28) double-quoted string literal: "com.motionsalt.downscaler.test"
+12-17 19:41:49.451  1297  5686 E GmscoreIpa: Could not get app info for com.motionsalt.downscaler.test [CONTEXT service_id=255 ]
+12-17 19:41:49.451  1297  5686 E GmscoreIpa: android.content.pm.PackageManager$NameNotFoundException: com.motionsalt.downscaler.test
+12-17 19:41:49.464  1297  3804 E Icing   : Could not get app info for com.motionsalt.downscaler.test: android.content.pm.PackageManager$NameNotFoundException: com.motionsalt.downscaler.test
+12-17 19:41:49.522  1297  5775 E Icing   : Could not get app info for com.motionsalt.downscaler.test: android.content.pm.PackageManager$NameNotFoundException: com.motionsalt.downscaler.test
+12-17 19:41:49.522  1297  5775 I Icing   : doRemovePackageData com.motionsalt.downscaler.test
+12-17 19:41:49.522  1297  5775 E Icing   : Could not get app info for com.motionsalt.downscaler.test: android.content.pm.PackageManager$NameNotFoundException: com.motionsalt.downscaler.test
+12-17 19:41:49.522  1297  5775 I Icing   : doRemovePackageData com.motionsalt.downscaler.test
+12-17 19:41:49.523  1297  5308 E IcingInternalCorpora: Could not get app info for com.motionsalt.downscaler.test: android.content.pm.PackageManager$NameNotFoundException: com.motionsalt.downscaler.test
+12-17 19:41:49.709  5778  5778 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-17 19:41:49.950  5800  5800 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-17 19:41:50.084  5818  5818 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-17 19:41:50.255  5836  5836 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+=== ./app/build/outputs/androidTest-results/connected/debug/TEST-test(AVD) - 13.xml
+<?xml version='1.0' encoding='UTF-8' ?>
+<testsuites tests="2" failures="1" errors="0" skipped="0" time="0.000" timestamp="2026-12-17T19:41:48" hostname="localhost">
+  <testsuite name="com.motionsalt.downscaler.NotificationInstrumentedTest" tests="2" failures="1" errors="0" skipped="0" time="9.147" timestamp="2026-12-17T19:41:48" hostname="localhost">
+    <properties>
+      <property name="device" value="emulator-5554" />
+    </properties>
+    <testcase name="separateFinishedAndFailedNotificationsPostOnExpectedChannels" classname="com.motionsalt.downscaler.NotificationInstrumentedTest" time="0.242" />
+    <testcase name="notificationAppearsAndEachButtonWorks" classname="com.motionsalt.downscaler.NotificationInstrumentedTest" time="8.905">
+      <failure>java.lang.AssertionError: Pause button must pause
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.assertTrue(Assert.java:42)
+	at com.motionsalt.downscaler.NotificationInstrumentedTest.notificationAppearsAndEachButtonWorks(NotificationInstrumentedTest.kt:88)
+</failure>
+    </testcase>
+  </testsuite>
+</testsuites>
