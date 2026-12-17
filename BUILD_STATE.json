@@ -316,8 +316,8 @@
       {
         "id": "R8",
         "title": "Delete several projects at once: long-press multi-select, confirmation with off-by-default phone video delete, cancel active downloads/notifs, partial failures",
-        "status": "pending",
-        "notes": ""
+        "status": "in_progress",
+        "notes": "CLAIMED by a second worker session (2026-12-17 19:40 UTC) to run in parallel with R5/R6/R7; please do not start R8, pull --rebase before pushing."
       }
     ],
     "completed": [
