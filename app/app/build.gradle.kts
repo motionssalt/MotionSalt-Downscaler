@@ -55,6 +55,7 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.1.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:rules:1.7.0")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     testImplementation(platform("androidx.compose:compose-bom:2026.11.01"))
     testImplementation("junit:junit:4.13.2")

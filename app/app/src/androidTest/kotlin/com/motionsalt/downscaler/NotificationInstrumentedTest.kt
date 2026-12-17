@@ -30,7 +30,7 @@ class NotificationInstrumentedTest {
 
     @Test fun notificationAppearsAndEachButtonWorks() {
         ActionsRepository.init(ctx)
-        val item = DownloadItem(id = "ins:1", jobId = "ins", assetId = 1, assetName = "movie.mkv", saveName = "movie.mkv",
+        val item = DownloadItem(id = "direct:ins1", jobId = "direct", assetId = 0, assetName = "movie.mkv", saveName = "movie.mkv", sourceUrl = "http://127.0.0.1:9/movie.mkv",
             sizeBytes = 1000, state = DownloadItemState.Downloading, downloadedBytes = 400, speedBps = 4096, etaSeconds = 12)
         ActionsRepository.seedDownloadsForTest(listOf(item))
 
@@ -42,14 +42,14 @@ class NotificationInstrumentedTest {
         assertEquals(listOf("Pause", "Cancel"), titles)
 
         n.actions[0].actionIntent.send()
-        assertTrue("Pause button must pause", waitFor { ActionsRepository.state.value.downloads.first { it.id == "ins:1" }.state == DownloadItemState.Paused })
+        assertTrue("Pause button must pause", waitFor { ActionsRepository.state.value.downloads.first { it.id == "direct:ins1" }.state == DownloadItemState.Paused })
         assertTrue("notification now offers Resume", waitFor { active()?.notification?.actions?.firstOrNull()?.title?.toString() == "Resume" })
 
         active()!!.notification.actions[0].actionIntent.send()
-        assertTrue("Resume button must leave Paused", waitFor { ActionsRepository.state.value.downloads.first { it.id == "ins:1" }.state != DownloadItemState.Paused })
+        assertTrue("Resume button must leave Paused", waitFor { ActionsRepository.state.value.downloads.first { it.id == "direct:ins1" }.state != DownloadItemState.Paused })
 
         active()?.notification?.actions?.last()?.actionIntent?.send()
-        assertTrue("Cancel button must cancel", waitFor { ActionsRepository.state.value.downloads.first { it.id == "ins:1" }.state == DownloadItemState.Cancelled })
+        assertTrue("Cancel button must cancel", waitFor { ActionsRepository.state.value.downloads.first { it.id == "direct:ins1" }.state == DownloadItemState.Cancelled })
         assertTrue("notification removed after cancel", waitFor { active() == null })
     }
 }
