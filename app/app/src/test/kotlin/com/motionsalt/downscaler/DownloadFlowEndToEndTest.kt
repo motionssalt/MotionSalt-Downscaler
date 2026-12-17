@@ -156,7 +156,7 @@ class DownloadFlowEndToEndTest {
                     val resp = MockResponse()
                         .setResponseCode(206)
                         .addHeader("Accept-Ranges", "bytes")
-                        .addHeader("ETag", "\"etag-e2e-$id\"")
+                        .addHeader("ETag", "\"etag-e2e-${if (id == "399") "301" else id}\"")
                         .addHeader("Content-Range", "bytes $start-$end/${bytes.size}")
                         .setBody(Buffer().write(bytes, start, end - start + 1))
                     if (id == "101" && v1Slow.get() && start > 0) {
@@ -255,12 +255,14 @@ class DownloadFlowEndToEndTest {
             )
             val updateLatch = CountDownLatch(1)
             var updateOk = false
-            ActionsRepository.updateDownloadLinkWithAsset(v3Id, job, freshAsset) { ok, _ ->
+            var updateMsg = ""
+            ActionsRepository.updateDownloadLinkWithAsset(v3Id, job, freshAsset) { ok, msg ->
                 updateOk = ok
+                updateMsg = msg
                 updateLatch.countDown()
             }
             assertTrue(awaitMainLatch(updateLatch))
-            assertTrue("Fresh matching asset update should succeed", updateOk)
+            assertTrue("Fresh matching asset update should succeed (msg=$updateMsg)", updateOk)
 
             // Wait until v3 is actively downloading again, then simulate app kill!
             assertTrue("v3 should resume Downloading after link update", waitUntil {
