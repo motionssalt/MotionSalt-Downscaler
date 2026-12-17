@@ -68,6 +68,7 @@ data class SplitPackage(
     val partAssets: List<ReleaseAsset>,
     val missingParts: List<String>,
     val totalBytes: Long,
+    val savePath: String = displayName,
 ) {
     val isComplete: Boolean get() = manifestAsset != null && missingParts.isEmpty() && partAssets.isNotEmpty()
 }
