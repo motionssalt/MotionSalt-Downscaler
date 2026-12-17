@@ -671,6 +671,7 @@ data class DownloadItem(
     val supportsRanges: Boolean = true,
     val segments: List<SegmentState> = emptyList(),
     val needsUserLinkUpdate: Boolean = false,
+    val linkMismatchMessage: String? = null,
     val queueOrder: Long = 0L,
     val isSubtitle: Boolean = false,
     val parentVideoId: String? = null,

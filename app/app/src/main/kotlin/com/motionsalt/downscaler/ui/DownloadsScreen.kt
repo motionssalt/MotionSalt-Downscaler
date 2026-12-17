@@ -1,5 +1,6 @@
 package com.motionsalt.downscaler.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -7,26 +8,29 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -35,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import com.motionsalt.core.ActionsFormat
 import com.motionsalt.core.DownloadItem
 import com.motionsalt.core.DownloadItemState
+import com.motionsalt.core.JobRecord
+import com.motionsalt.core.ReleaseAsset
 import com.motionsalt.downscaler.data.ActionsRepository
 import com.motionsalt.downscaler.data.ActionsUiState
 import com.motionsalt.downscaler.dl.Destinations
@@ -49,8 +55,15 @@ fun DownloadsScreen(state: ActionsUiState) {
     val ctx = LocalContext.current
     val folderLabel = remember(state.downloads.size) { Destinations.label(ctx) }
     val hasFinished = state.downloads.any { !it.isActiveOrPaused }
-    val hasPausable = state.downloads.any { it.state == DownloadItemState.Downloading || it.state == DownloadItemState.Queued || it.state == DownloadItemState.WaitingForNetwork }
-    val hasResumable = state.downloads.any { it.state == DownloadItemState.Paused || it.state == DownloadItemState.WaitingForNetwork }
+    val hasPausable = state.downloads.any {
+        it.state == DownloadItemState.Downloading ||
+            it.state == DownloadItemState.Queued ||
+            it.state == DownloadItemState.WaitingForNetwork
+    }
+    val hasResumable = state.downloads.any {
+        it.state == DownloadItemState.Paused ||
+            it.state == DownloadItemState.WaitingForNetwork
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -95,7 +108,7 @@ fun DownloadsScreen(state: ActionsUiState) {
                     Icon(MsIcons.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
                     Text("No downloads yet", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Open any job and tap Download on finished videos, subtitles, or the ZIP archive. Files are verified with SHA-256 before saving.",
+                        "Open any job and tap Download on finished videos or subtitles. Files are verified before saving.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -103,67 +116,82 @@ fun DownloadsScreen(state: ActionsUiState) {
             }
         } else {
             items(state.downloads, key = { it.id }) { item ->
-                DownloadRowCard(item)
+                DownloadRowCard(item, state.jobs)
             }
         }
     }
 }
 
 @Composable
-private fun DownloadRowCard(item: DownloadItem) {
+private fun DownloadRowCard(item: DownloadItem, jobs: List<JobRecord>) {
     val ctx = LocalContext.current
-    var showLinkDialog by remember { mutableStateOf(false) }
-    var showPickDialog by remember { mutableStateOf(false) }
-    var showRestartDialog by remember { mutableStateOf(false) }
-    var linkText by remember { mutableStateOf("") }
-    var linkError by remember { mutableStateOf<String?>(null) }
-    if (showLinkDialog) {
+    var showUpdateLinkDialog by remember(item.id) { mutableStateOf(false) }
+    var showRestartDialog by remember(item.id) { mutableStateOf(false) }
+    var updateStatusMsg by remember(item.id) { mutableStateOf<String?>(null) }
+
+    if (item.linkMismatchMessage != null) {
         AlertDialog(
-            onDismissRequest = { showLinkDialog = false },
-            title = { Text("Update link") },
+            onDismissRequest = { ActionsRepository.dismissLinkMismatch(item.id) },
+            title = { Text("File does not match") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Paste a new link for ${item.saveName}. Already downloaded parts are kept and checked against the new link.")
-                    OutlinedTextField(value = linkText, onValueChange = { linkText = it; linkError = null }, label = { Text("New link") }, isError = linkError != null, supportingText = { linkError?.let { Text(it) } })
-                }
+                Text(
+                    "${item.linkMismatchMessage}\n\nYour partial file (${ActionsFormat.formatBytes(item.downloadedBytes)}) has been kept. Restarting from the new link will delete the partial file.",
+                )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val r = ActionsRepository.updateDownloadLink(item.id, linkText)
-                    if (r.isSuccess) { showLinkDialog = false; linkText = "" } else linkError = r.exceptionOrNull()?.message
-                }) { Text("Continue download") }
-            },
-            dismissButton = { TextButton(onClick = { showLinkDialog = false }) { Text("Close") } },
-        )
-    }
-    if (showPickDialog) {
-        val candidates = remember(item.id, item.assetId) { ActionsRepository.candidateAssetsFor(item) }
-        AlertDialog(
-            onDismissRequest = { showPickDialog = false },
-            title = { Text("Pick the fresh file") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (candidates.isEmpty()) Text("No other files found in this project.")
-                    candidates.forEach { a ->
-                        TextButton(onClick = { ActionsRepository.updateDownloadWithAsset(item.id, a); showPickDialog = false }) {
-                            Text("${a.name} · ${ActionsFormat.formatBytes(a.sizeBytes)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
+                TextButton(onClick = { ActionsRepository.confirmRestartWithPendingLink(item.id) }) {
+                    Text("Delete partial & restart")
                 }
             },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { showPickDialog = false }) { Text("Close") } },
+            dismissButton = {
+                TextButton(onClick = { ActionsRepository.dismissLinkMismatch(item.id) }) {
+                    Text("Keep partial file")
+                }
+            },
         )
     }
+
     if (showRestartDialog) {
         AlertDialog(
             onDismissRequest = { showRestartDialog = false },
             title = { Text("Restart from zero?") },
-            text = { Text("This deletes the ${ActionsFormat.formatBytes(item.downloadedBytes)} already downloaded for ${item.saveName} and starts over.") },
-            confirmButton = { TextButton(onClick = { ActionsRepository.restartDownloadConfirmed(item.id); showRestartDialog = false }) { Text("Delete and restart") } },
-            dismissButton = { TextButton(onClick = { showRestartDialog = false }) { Text("Keep partial file") } },
+            text = {
+                Text("This deletes the ${ActionsFormat.formatBytes(item.downloadedBytes)} already downloaded for ${item.saveName} and starts over.")
+            },
+            confirmButton = {
+                TextButton(onClick = { ActionsRepository.restartDownloadConfirmed(item.id); showRestartDialog = false }) {
+                    Text("Delete and restart")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestartDialog = false }) {
+                    Text("Keep partial file")
+                }
+            },
         )
     }
+
+    if (showUpdateLinkDialog) {
+        UpdateLinkDialog(
+            item = item,
+            jobs = jobs,
+            statusMessage = updateStatusMsg,
+            onDismiss = { showUpdateLinkDialog = false; updateStatusMsg = null },
+            onSubmitUrl = { url ->
+                ActionsRepository.updateDownloadLinkWithUrl(item.id, url) { ok, msg ->
+                    if (ok) { showUpdateLinkDialog = false; updateStatusMsg = null }
+                    else updateStatusMsg = msg
+                }
+            },
+            onPickAsset = { job, asset ->
+                ActionsRepository.updateDownloadLinkWithAsset(item.id, job, asset) { ok, msg ->
+                    if (ok) { showUpdateLinkDialog = false; updateStatusMsg = null }
+                    else updateStatusMsg = msg
+                }
+            },
+        )
+    }
+
     TonalCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -200,7 +228,11 @@ private fun DownloadRowCard(item: DownloadItem) {
                 Text(
                     statusText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (item.state == DownloadItemState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (item.state == DownloadItemState.Failed || item.state == DownloadItemState.LinkExpired) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             }
             IconButton(onClick = { ActionsRepository.removeDownload(item.id) }) {
@@ -247,11 +279,8 @@ private fun DownloadRowCard(item: DownloadItem) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { showLinkDialog = true }) { Text("Update link") }
-                OutlinedButton(onClick = { showPickDialog = true }) { Text("Pick file") }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { ActionsRepository.resumeDownload(item.id) }) { Text("Retry") }
+                Button(onClick = { showUpdateLinkDialog = true }) { Text("Update link") }
+                OutlinedButton(onClick = { ActionsRepository.retryDownload(item) }) { Text("Retry") }
                 OutlinedButton(onClick = { showRestartDialog = true }) { Text("Restart") }
                 OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) { Text("Cancel") }
             }
@@ -269,13 +298,96 @@ private fun DownloadRowCard(item: DownloadItem) {
                 }
             }
         } else if (item.state == DownloadItemState.Failed || item.state == DownloadItemState.Cancelled) {
-            OutlinedButton(onClick = { ActionsRepository.retryDownload(item) }) {
-                Icon(MsIcons.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Retry")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { ActionsRepository.retryDownload(item) }) {
+                    Icon(MsIcons.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Retry")
+                }
+                if (item.state == DownloadItemState.Failed) {
+                    OutlinedButton(onClick = { showUpdateLinkDialog = true }) {
+                        Text("Update link")
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun UpdateLinkDialog(
+    item: DownloadItem,
+    jobs: List<JobRecord>,
+    statusMessage: String?,
+    onDismiss: () -> Unit,
+    onSubmitUrl: (String) -> Unit,
+    onPickAsset: (JobRecord, ReleaseAsset) -> Unit,
+) {
+    var linkText by remember(item.id) { mutableStateOf(item.sourceUrl ?: "") }
+    val freshAssets = remember(jobs, item.jobId, item.assetId) {
+        val sortedJobs = jobs.sortedByDescending { it.jobId == item.jobId }
+        sortedJobs.flatMap { j ->
+            j.outputAssets
+                .filter { it.name.isNotBlank() && !(j.jobId == item.jobId && it.id == item.assetId) }
+                .map { a -> j to a }
+        }.take(20)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Update download link") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Paste a new link for ${item.saveName}, or pick a freshly produced file below. Partial progress (${ActionsFormat.formatBytes(item.downloadedBytes)}) is verified before continuing.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = linkText,
+                    onValueChange = { linkText = it },
+                    label = { Text("New HTTP(S) link") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!statusMessage.isNullOrBlank()) {
+                    Text(
+                        statusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (freshAssets.isNotEmpty()) {
+                    Text("Or pick a freshly produced file:", style = MaterialTheme.typography.labelMedium)
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp)) {
+                        items(freshAssets, key = { "${it.first.jobId}:${it.second.id}" }) { (job, asset) ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onPickAsset(job, asset) }
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                Text(job.displayNameForAsset(asset.name), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "${job.displayTitle} · ${ActionsFormat.formatBytes(asset.sizeBytes)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = linkText.isNotBlank(),
+                onClick = { onSubmitUrl(linkText) },
+            ) { Text("Verify & resume") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 /** Shows when notifications are blocked: asks on Android 13+, then explains how to enable them. */

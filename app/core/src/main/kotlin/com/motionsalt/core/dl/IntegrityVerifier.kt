@@ -22,7 +22,13 @@ object IntegrityVerifier {
         newProbe: RemoteProbeResult,
         partialFile: File,
         oldMetadata: DownloadMetadata,
+        newExpectedSha256: String? = null,
     ) {
+        val oldSha = oldMetadata.expectedSha256?.removePrefix("sha256:")?.lowercase()?.takeIf { it.length == 64 }
+        val newSha = newExpectedSha256?.removePrefix("sha256:")?.lowercase()?.takeIf { it.length == 64 }
+        if (oldSha != null && newSha != null && oldSha != newSha) {
+            throw LinkChangedException("File SHA-256 checksum changed ($oldSha vs $newSha).")
+        }
         if (oldMetadata.totalBytes > 0L && newProbe.totalBytes > 0L && oldMetadata.totalBytes != newProbe.totalBytes) {
             throw LinkChangedException(
                 "File size changed (${oldMetadata.totalBytes} B vs ${newProbe.totalBytes} B).",

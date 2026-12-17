@@ -212,7 +212,8 @@ class SegmentedDownloaderTest {
                 val spec = range.removePrefix("bytes=").split("-", limit = 2)
                 val start = spec[0].toInt()
                 val end = spec[1].toInt().coerceAtMost(size - 1)
-                if (path.startsWith("/flaky") && start > 0 && expired.incrementAndGet() <= 2) {
+                if (path.startsWith("/flaky") && start >= size / 2) {
+                    Thread.sleep(150)
                     return MockResponse().setResponseCode(403).setBody("Expired mid-download")
                 }
                 return MockResponse()
@@ -221,7 +222,6 @@ class SegmentedDownloaderTest {
                     .addHeader("ETag", etag)
                     .addHeader("Content-Range", "bytes $start-$end/$size")
                     .setBody(Buffer().write(bytes, start, end - start + 1))
-                    .throttleBody(128 * 1024L, 50, TimeUnit.MILLISECONDS)
             }
         }
         server.start()
@@ -364,6 +364,84 @@ class SegmentedDownloaderTest {
             assertArrayEquals(data, outFile.readBytes())
         } finally {
             server2.shutdown()
+        }
+    }
+
+    @Test
+    fun `auto-refresh on mid-download 403 finishes without re-fetching completed segments`() = runBlocking {
+        val size = 2 * 1024 * 1024
+        val data = Random(777).nextBytes(size)
+        val refreshedRanges = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path ?: "/"
+                val range = request.getHeader("Range") ?: ""
+                val spec = range.removePrefix("bytes=").split("-", limit = 2)
+                val start = spec.getOrNull(0)?.toIntOrNull() ?: 0
+                val end = spec.getOrNull(1)?.toIntOrNull()?.coerceAtMost(size - 1) ?: (size - 1)
+                if (path.startsWith("/v1")) {
+                    // Let lower-half segments complete before upper-half hits 403 mid-download SAS expiry
+                    if (start >= size / 2) {
+                        Thread.sleep(150)
+                        return MockResponse().setResponseCode(403).setBody("Expired SAS")
+                    }
+                    return MockResponse()
+                        .setResponseCode(206)
+                        .addHeader("Accept-Ranges", "bytes")
+                        .addHeader("ETag", "\"etag-auto\"")
+                        .addHeader("Content-Range", "bytes $start-$end/$size")
+                        .setBody(Buffer().write(data, start, end - start + 1))
+                }
+                if (path.startsWith("/v2")) {
+                    refreshedRanges.add(range)
+                    return MockResponse()
+                        .setResponseCode(206)
+                        .addHeader("Accept-Ranges", "bytes")
+                        .addHeader("ETag", "\"etag-auto\"")
+                        .addHeader("Content-Range", "bytes $start-$end/$size")
+                        .setBody(Buffer().write(data, start, end - start + 1))
+                }
+                return MockResponse().setResponseCode(404)
+            }
+        }
+        server.start()
+        try {
+            val transferClient = HttpClientFactory.createTransferClient(maxConnections = 4)
+            val prober = LinkProber(HttpClientFactory.createApiClient(), transferClient, allowLocalhostForTests = true)
+            val storeDir = tmp.newFolder("autorefresh")
+            val outFile = File(storeDir, "auto.mkv")
+            val downloader = SegmentedDownloader(
+                transferClient = transferClient,
+                prober = prober,
+                store = DownloadMetadataStore(storeDir),
+                linkRefresher = { server.url("/v2").toString() },
+                minSplitBytes = 256L * 1024L,
+            )
+            val outcome = downloader.download(
+                DownloadMetadata(
+                    id = "auto-1",
+                    jobId = "j1",
+                    sourceKind = DownloadSourceKind.DirectUrl,
+                    saveName = "auto.mkv",
+                    sourceUrl = server.url("/v1").toString(),
+                    expectedSha256 = sha256(data),
+                    partialFilePath = outFile.absolutePath,
+                    connections = 4,
+                ),
+            )
+            assertTrue("Expected Completed, got $outcome", outcome is DownloadOutcome.Completed)
+            assertArrayEquals(data, outFile.readBytes())
+            // Verify /v2 was NOT asked to re-download the already completed [0, 512KB) segment in full
+            val fullSeg0ReFetched = refreshedRanges.any { r ->
+                val parts = r.removePrefix("bytes=").split("-")
+                val s = parts[0].toLongOrNull() ?: -1L
+                val e = parts.getOrNull(1)?.toLongOrNull() ?: -1L
+                s == 0L && e >= 262143L
+            }
+            assertTrue("Completed segment [0..512KB) must not be re-fetched after auto-refresh; got $refreshedRanges", !fullSeg0ReFetched)
+        } finally {
+            server.shutdown()
         }
     }
 }

@@ -42,6 +42,9 @@ import com.motionsalt.core.dl.DownloadOutcome
 import com.motionsalt.core.dl.DownloadStatus
 import com.motionsalt.core.dl.DownloadSourceKind
 import com.motionsalt.core.dl.HttpClientFactory
+import com.motionsalt.core.dl.IntegrityVerifier
+import com.motionsalt.core.dl.LinkChangedException
+import com.motionsalt.core.dl.LinkExpiredException
 import com.motionsalt.core.dl.LinkProber
 import com.motionsalt.core.dl.SegmentedDownloader
 import com.motionsalt.downscaler.MainActivity
@@ -101,6 +104,14 @@ data class ActionsUiState(
 
 private data class PendingSubmission(val jobId: String, val manifestHash: String)
 
+private data class PendingLinkUpdate(
+    val itemId: String,
+    val newUrl: String? = null,
+    val newJob: JobRecord? = null,
+    val newAsset: ReleaseAsset? = null,
+    val reason: String,
+)
+
 object ActionsRepository {
     const val CHANNEL_ALERTS = "msd_alerts"
     const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
@@ -115,6 +126,7 @@ object ActionsRepository {
     private val dlTransferClient by lazy { HttpClientFactory.createTransferClient(maxConnections = DownloadMetadata.MAX_CONNECTIONS) }
     private lateinit var metadataStore: DownloadMetadataStore
     private val activeControlHandles = ConcurrentHashMap<String, DownloadControlHandle>()
+    private val pendingLinkUpdates = ConcurrentHashMap<String, PendingLinkUpdate>()
     private var networkCallbackRegistered = false
     private var pollJob: Job? = null
     private val activeDownloadJobs = ConcurrentHashMap<String, Pair<Job, AtomicBoolean>>()
@@ -906,12 +918,23 @@ object ActionsRepository {
         val refresher: (suspend (DownloadMetadata) -> String)? = if (patProvider != null) {
             { meta ->
                 if (meta.sourceKind == DownloadSourceKind.GitHubReleaseAsset && meta.assetId > 0L) {
-                    prober.resolveGitHubAssetUrl(
-                        pat = patProvider(),
-                        owner = meta.owner.ifBlank { connOwner },
-                        repo = meta.repo.ifBlank { connRepo },
-                        assetId = meta.assetId,
-                    )
+                    val pat = patProvider()
+                    val owner = meta.owner.ifBlank { connOwner }
+                    val repo = meta.repo.ifBlank { connRepo }
+                    try {
+                        prober.resolveGitHubAssetUrl(
+                            pat = pat,
+                            owner = owner,
+                            repo = repo,
+                            assetId = meta.assetId,
+                        )
+                    } catch (e: LinkExpiredException) {
+                        val rel = runCatching { client.readProcessingRelease(pat, owner, repo, meta.jobId) }.getOrNull()
+                        val freshAsset = rel?.let { JobRecord(jobId = meta.jobId).withRelease(it).assets }
+                            ?.firstOrNull { it.state == "uploaded" && it.name == meta.assetName && it.id != meta.assetId }
+                            ?: throw e
+                        prober.resolveGitHubAssetUrl(pat = pat, owner = owner, repo = repo, assetId = freshAsset.id)
+                    }
                 } else {
                     meta.sourceUrl ?: throw IllegalStateException("No source URL")
                 }
@@ -1253,14 +1276,35 @@ object ActionsRepository {
         assets.forEach { downloadAsset(job, it) }
     }
 
-    fun downloadAsset(job: JobRecord, asset: ReleaseAsset) {
+    fun downloadAsset(job: JobRecord, asset: ReleaseAsset, overrideId: String? = null) {
         val ctx = appContext ?: return
-        val conn = _state.value.connection ?: return
+        val id = overrideId ?: "${job.jobId}:${asset.id}"
+        val conn = _state.value.connection
+        if (conn == null) {
+            val cur = _state.value.downloads.firstOrNull { it.id == id }
+            upsertDownload(
+                (cur ?: DownloadItem(
+                    id = id,
+                    jobId = job.jobId,
+                    assetId = asset.id,
+                    assetName = asset.name,
+                    saveName = job.displayNameForAsset(asset.name),
+                    sizeBytes = asset.sizeBytes,
+                    digest = asset.digest,
+                )).copy(
+                    state = DownloadItemState.Failed,
+                    speedBps = 0L,
+                    activeConnections = 0,
+                    error = "Not connected to GitHub.",
+                    updatedAtMs = System.currentTimeMillis(),
+                ),
+            )
+            return
+        }
         val existing = _state.value.downloads.firstOrNull {
-            it.jobId == job.jobId && it.assetId == asset.id && it.state == DownloadItemState.Downloading
+            it.id == id && it.state == DownloadItemState.Downloading
         }
         if (existing != null) return
-        val id = "${job.jobId}:${asset.id}"
         val saveName = job.displayNameForAsset(asset.name)
         val initial = DownloadItem(
             id = id,
@@ -1434,6 +1478,177 @@ object ActionsRepository {
             val fallback = Destinations.createFallbackAppFile(ctx, saveName)
             File(fallback.path!!).outputStream().use { out -> tempFile.inputStream().use { it.copyTo(out, bufferSize = 512 * 1024) } }
             fallback to "App Downloads"
+        }
+    }
+
+    fun updateDownloadLinkWithUrl(
+        id: String,
+        rawUrl: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
+        val ctx = appContext ?: return onResult(false, "App not initialized")
+        val normalized = LinkUpdate.normalizeUserLink(rawUrl)
+            ?: return onResult(false, "Enter a valid HTTP(S) download link.")
+        val item = _state.value.downloads.firstOrNull { it.id == id }
+            ?: return onResult(false, "Download item not found.")
+        scope.launch {
+            try {
+                val prober = makeProber()
+                val probe = prober.probe(normalized)
+                val meta = metadataStore.load(id)
+                val partialFile = meta?.let { File(it.partialFilePath) }
+                if (meta != null && partialFile != null && partialFile.isFile && meta.segments.any { it.downloadedBytes > 0L }) {
+                    IntegrityVerifier.verifyLinkMatchesPartialFile(
+                        transferClient = dlTransferClient,
+                        newProbe = probe,
+                        partialFile = partialFile,
+                        oldMetadata = meta,
+                    )
+                    metadataStore.save(
+                        LinkUpdate.applyUserLink(meta, normalized, System.currentTimeMillis()).copy(
+                            resolvedUrl = probe.resolvedUrl,
+                            etag = probe.etag ?: meta.etag,
+                            lastModified = probe.lastModified ?: meta.lastModified,
+                        ),
+                    )
+                }
+                pendingLinkUpdates.remove(id)
+                upsertDownload(
+                    item.copy(
+                        sourceUrl = normalized,
+                        state = DownloadItemState.Paused,
+                        needsUserLinkUpdate = false,
+                        linkMismatchMessage = null,
+                        error = null,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                withContext(Dispatchers.Main) { onResult(true, "Matched existing partial file. Resuming.") }
+                startDirectDownload(ctx, id, normalized, item.saveName)
+            } catch (e: LinkChangedException) {
+                val reason = e.message ?: "New link does not match existing partial download."
+                pendingLinkUpdates[id] = PendingLinkUpdate(itemId = id, newUrl = normalized, reason = reason)
+                upsertDownload(
+                    item.copy(
+                        state = DownloadItemState.LinkExpired,
+                        needsUserLinkUpdate = true,
+                        linkMismatchMessage = reason,
+                        error = reason,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                withContext(Dispatchers.Main) { onResult(false, reason) }
+            } catch (t: Throwable) {
+                val msg = safeErr(t)
+                withContext(Dispatchers.Main) { onResult(false, msg) }
+            }
+        }
+    }
+
+    fun updateDownloadLinkWithAsset(
+        id: String,
+        job: JobRecord,
+        asset: ReleaseAsset,
+        onResult: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
+        val conn = _state.value.connection ?: return onResult(false, "Not connected to GitHub.")
+        val item = _state.value.downloads.firstOrNull { it.id == id }
+            ?: return onResult(false, "Download item not found.")
+        scope.launch {
+            try {
+                val pat = currentPat()
+                val prober = makeProber()
+                val signedUrl = prober.resolveGitHubAssetUrl(pat, conn.storageOwner, conn.storageRepo, asset.id)
+                val probe = prober.probe(signedUrl)
+                val meta = metadataStore.load(id)
+                val partialFile = meta?.let { File(it.partialFilePath) }
+                if (meta != null && partialFile != null && partialFile.isFile && meta.segments.any { it.downloadedBytes > 0L }) {
+                    IntegrityVerifier.verifyLinkMatchesPartialFile(
+                        transferClient = dlTransferClient,
+                        newProbe = probe,
+                        partialFile = partialFile,
+                        oldMetadata = meta,
+                        newExpectedSha256 = asset.digest,
+                    )
+                    metadataStore.save(
+                        LinkUpdate.applyFreshAsset(meta, asset.id, asset.name, System.currentTimeMillis()).copy(
+                            jobId = job.jobId,
+                            sourceKind = DownloadSourceKind.GitHubReleaseAsset,
+                            owner = conn.storageOwner,
+                            repo = conn.storageRepo,
+                            expectedSha256 = asset.digest ?: meta.expectedSha256,
+                            resolvedUrl = probe.resolvedUrl,
+                            resolvedUrlFetchedAtMs = System.currentTimeMillis(),
+                            etag = probe.etag ?: meta.etag,
+                        ),
+                    )
+                }
+                pendingLinkUpdates.remove(id)
+                upsertDownload(
+                    item.copy(
+                        jobId = job.jobId,
+                        assetId = asset.id,
+                        assetName = asset.name,
+                        sizeBytes = asset.sizeBytes,
+                        digest = asset.digest,
+                        state = DownloadItemState.Paused,
+                        needsUserLinkUpdate = false,
+                        linkMismatchMessage = null,
+                        error = null,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                withContext(Dispatchers.Main) { onResult(true, "Matched existing partial file. Resuming.") }
+                downloadAsset(job, asset, overrideId = id)
+            } catch (e: LinkChangedException) {
+                val reason = e.message ?: "Selected file does not match existing partial download."
+                pendingLinkUpdates[id] = PendingLinkUpdate(itemId = id, newJob = job, newAsset = asset, reason = reason)
+                upsertDownload(
+                    item.copy(
+                        state = DownloadItemState.LinkExpired,
+                        needsUserLinkUpdate = true,
+                        linkMismatchMessage = reason,
+                        error = reason,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                withContext(Dispatchers.Main) { onResult(false, reason) }
+            } catch (t: Throwable) {
+                val msg = safeErr(t)
+                withContext(Dispatchers.Main) { onResult(false, msg) }
+            }
+        }
+    }
+
+    fun dismissLinkMismatch(id: String) {
+        pendingLinkUpdates.remove(id)
+        _state.value.downloads.firstOrNull { it.id == id }?.let { item ->
+            upsertDownload(item.copy(linkMismatchMessage = null))
+        }
+    }
+
+    fun confirmRestartWithPendingLink(id: String) {
+        val ctx = appContext ?: return
+        val pending = pendingLinkUpdates.remove(id) ?: return restartDownloadConfirmed(id)
+        val item = _state.value.downloads.firstOrNull { it.id == id } ?: return
+        metadataStore.load(id)?.let { meta ->
+            runCatching { File(meta.partialFilePath).delete() }
+        }
+        metadataStore.delete(id)
+        val resetItem = item.copy(
+            downloadedBytes = 0L,
+            segments = emptyList(),
+            needsUserLinkUpdate = false,
+            linkMismatchMessage = null,
+            error = null,
+            state = DownloadItemState.Paused,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        upsertDownload(resetItem)
+        if (!pending.newUrl.isNullOrBlank()) {
+            startDirectDownload(ctx, id, pending.newUrl, item.saveName)
+        } else if (pending.newJob != null && pending.newAsset != null) {
+            downloadAsset(pending.newJob, pending.newAsset, overrideId = id)
         }
     }
 

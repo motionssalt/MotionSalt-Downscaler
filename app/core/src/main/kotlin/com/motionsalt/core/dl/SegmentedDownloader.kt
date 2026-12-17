@@ -100,7 +100,7 @@ class SegmentedDownloader(
         }
 
         // 1. Resolve / refresh URL if missing or approaching expiry
-        var currentUrl = meta.resolvedUrl
+        var currentUrl = meta.resolvedUrl ?: meta.sourceUrl.takeIf { meta.sourceKind == DownloadSourceKind.DirectUrl }
         val urlAge = System.currentTimeMillis() - meta.resolvedUrlFetchedAtMs
         if (currentUrl.isNullOrBlank() || (meta.sourceKind == DownloadSourceKind.GitHubReleaseAsset && urlAge > signedUrlMaxAgeMs)) {
             currentUrl = try {

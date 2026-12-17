@@ -2,8 +2,6 @@ package com.motionsalt.downscaler.dl
 
 import android.app.job.JobParameters
 import android.app.job.JobService
-import android.content.pm.ServiceInfo
-import android.os.Build
 import androidx.annotation.RequiresApi
 import com.motionsalt.downscaler.data.ActionsRepository
 import kotlinx.coroutines.CoroutineScope
@@ -22,16 +20,21 @@ class DownloadJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         ActionsRepository.init(applicationContext)
         val n = DownloadNotifications.buildProgress(this, ActionsRepository.state.value.downloads)
-        if (n == null) return false
+            ?: return false
+        DownloadHost.acquireLocks(applicationContext)
         setNotification(params, DownloadNotifications.NOTIF_ID_PROGRESS, n, JOB_END_NOTIFICATION_POLICY_DETACH)
         DownloadHost.jobUpdater = { notif ->
             setNotification(params, DownloadNotifications.NOTIF_ID_PROGRESS, notif, JOB_END_NOTIFICATION_POLICY_DETACH)
         }
         watcher = scope.launch {
-            ActionsRepository.state.first { !DownloadNotifications.needsHost(it.downloads) }
-            DownloadHost.jobUpdater = null
-            ActionsRepository.refreshDownloadNotification()
-            jobFinished(params, false)
+            try {
+                ActionsRepository.state.first { !DownloadNotifications.needsHost(it.downloads) }
+            } finally {
+                DownloadHost.jobUpdater = null
+                DownloadHost.releaseLocks()
+                ActionsRepository.refreshDownloadNotification()
+                jobFinished(params, false)
+            }
         }
         return true
     }
@@ -39,6 +42,7 @@ class DownloadJobService : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         // System stopped the job (timeout, constraint change): keep every byte and offer Resume.
         DownloadHost.jobUpdater = null
+        DownloadHost.releaseLocks()
         watcher?.cancel()
         ActionsRepository.pauseAllDownloads()
         ActionsRepository.refreshDownloadNotification()

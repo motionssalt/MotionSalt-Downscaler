@@ -27,22 +27,33 @@ class DownloadService : Service() {
         val n = live ?: DownloadNotifications.placeholder(this) // must still call startForeground in time
         val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         runCatching { ServiceCompat.startForeground(this, DownloadNotifications.NOTIF_ID_PROGRESS, n, type) }
-            .onFailure { stopSelf(); return START_NOT_STICKY }
+            .onFailure {
+                DownloadHost.releaseLocks()
+                stopSelf()
+                return START_NOT_STICKY
+            }
         if (live == null) {
+            DownloadHost.releaseLocks()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
+        DownloadHost.acquireLocks(applicationContext)
         scope.launch {
-            ActionsRepository.state.first { !DownloadNotifications.needsHost(it.downloads) }
-            ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_DETACH)
-            ActionsRepository.refreshDownloadNotification()
-            stopSelf()
+            try {
+                ActionsRepository.state.first { !DownloadNotifications.needsHost(it.downloads) }
+            } finally {
+                DownloadHost.releaseLocks()
+                ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_DETACH)
+                ActionsRepository.refreshDownloadNotification()
+                stopSelf()
+            }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        DownloadHost.releaseLocks()
         scope.cancel()
         super.onDestroy()
     }

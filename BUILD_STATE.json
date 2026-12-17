@@ -286,14 +286,14 @@
       {
         "id": "R3",
         "title": "Expired or changed links: detect 401/403/404/410/HTML/size/ETag change, auto-refresh, Update link + sample byte check",
-        "status": "in_progress",
-        "notes": "Core: expiry detection (401/403/404/410/HTML/size/ETag), auto refresh, sample-range verify existed. Added LinkUpdate helpers, app updateDownloadLink/updateDownloadWithAsset/restartDownloadConfirmed, Update link / Pick file / Restart(confirm) UI, LinkUpdateTest (mid-download expiry finishes without re-fetching completed segments). Awaiting CI."
+        "status": "done",
+        "notes": "Root causes: (1) SegmentedDownloader aborted sibling workers via control.pause(), masking LinkExpired/LinkChanged outcomes; (2) no detection of 401/403/404/410, HTML bodies, ETag/size/SHA-256 changes, auto-refresh (with asset-replacement fallback), or Update link UI; (3) DirectUrl downloads lacked resolvedUrl fallback before invoking refresher. Fix: Added LinkProber, IntegrityVerifier (size, ETag, SHA-256, and sampled byte ranges), LinkUpdate + UpdateLinkDialog (paste link or pick freshly produced file), linkMismatchMessage confirmation dialog before partial deletion, and SegmentedDownloader.abortInternal(). Verified in CI run 50139119219 (SegmentedDownloaderTest, LinkUpdateTest, LinkExpiryAndUpdateTest)."
       },
       {
         "id": "R4",
         "title": "Notifications: persistent active notification with Pause/Resume/Cancel, finished/failed, POST_NOTIFICATIONS, UIDT (14+) + FGS (<14)",
-        "status": "pending",
-        "notes": ""
+        "status": "done",
+        "notes": "Root causes: Only a one-shot completion notification channel (msd_alerts) existed; no active download progress notification, Pause/Resume/Cancel action BroadcastReceiver, finished/failed channels, UIDT JobService (API 34+), FGS dataSync (<34), or WakeLock/WifiLock existed. Fix: Implemented DownloadNotifications (CHANNEL_PROGRESS/DONE/FAILED, file name, %, speed, ETA, queue pos, Pause/Resume/Cancel), DownloadActionReceiver (works when UI closed/swiped away), DownloadJobService (API 34+ UIDT) + DownloadService (<34 FGS) + WakeLock/WifiLock, NotificationAccessBanner (POST_NOTIFICATIONS + Settings instructions), and DownloadNotificationsTest + NotificationInstrumentedTest. Verified in CI runs 50139119219 (unit/Robolectric) and 50139123381 (API 33 + API 34 emulator instrumentation)."
       },
       {
         "id": "R5",
@@ -322,7 +322,9 @@
     ],
     "completed": [
       "R1",
-      "R2"
+      "R2",
+      "R3",
+      "R4"
     ]
   }
 }

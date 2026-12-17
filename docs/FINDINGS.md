@@ -310,3 +310,16 @@ Verified current code in `main` (`121cd6a`) against `fix_round_2` and user-repor
 - **Root Causes:** `DownloadItem.toJson()` overwrote `Downloading` to `Cancelled`, `ActionsRepository` deleted `tempFile` in `finally`, and no `Paused`/`WaitingForNetwork` state, `NetworkCallback`, or `BOOT_COMPLETED` receiver existed.
 - **Fix:** Added `Paused` / `WaitingForNetwork` / `LinkExpired` states, `DownloadControlHandle.pause()` (`Call.cancel()` stops all sockets in `<1s` while `FileChannel.force(false)` and `DownloadMetadataStore` preserve all bytes & segment offsets), `pauseAllDownloads` / `resumeAllDownloads`, `ConnectivityManager.NetworkCallback`, and `BootCompletedReceiver`.
 - **Verified:** CI run `50135263104` passed (`SegmentedDownloaderTest` pause/kill/network-change byte-identical resume + `DownloadPersistenceAndPauseTest`).
+
+### R3: Expired or Changed Links & Sample-Byte Resume (2026-12-17)
+- **Root Causes:**
+  1. No detection existed for `401/403/404/410`, HTML error responses, or mid-transfer `Content-Length`/`ETag`/`SHA-256` changes.
+  2. Sibling worker cancellation called `control.pause()`, causing `SegmentedDownloader` to return `Paused` instead of `LinkExpired` / `LinkChanged`.
+  3. No auto-refresh of expired signed URLs (nor replacement-asset lookup) or `Update link` recovery flow with pre-resume byte-sample verification existed.
+- **Fix:** Added `LinkProber`, `IntegrityVerifier` (size + ETag + SHA-256 + sampled byte comparison), `LinkUpdate` helpers, auto-refresh + release asset fallback in `ActionsRepository`, unified `UpdateLinkDialog` (paste HTTP(S) URL or pick freshly produced project file), and explicit mismatch confirmation (`linkMismatchMessage`) before partial deletion.
+- **Verified:** CI run `50139119219` passed (`SegmentedDownloaderTest`, `LinkUpdateTest`, `LinkExpiryAndUpdateTest`).
+
+### R4: Persistent Notifications, Background Transfer Host & Actions (2026-12-17)
+- **Root Causes:** Only a post-completion alert channel (`msd_alerts`) existed; active downloads had no progress notification, no Pause/Resume/Cancel actions when swiped away, no separate done/failed channels, and no UIDT (`JobService` API 34+) or `dataSync` FGS (`<34`) host.
+- **Fix:** Added `DownloadNotifications` (`CHANNEL_PROGRESS`, `CHANNEL_DONE`, `CHANNEL_FAILED`), `DownloadActionReceiver`, `DownloadHost` (`DownloadJobService` on API 34+ UIDT, `DownloadService` on `<34` FGS, `PARTIAL_WAKE_LOCK` + high-perf `WifiLock` held only while running), and `NotificationAccessBanner` with `POST_NOTIFICATIONS` + Settings guide.
+- **Verified:** CI runs `50139119219` (`DownloadNotificationsTest`) and `50139123381` (`NotificationInstrumentedTest` on both Android 13 API 33 and Android 14 API 34 emulators) passed.
