@@ -273,3 +273,17 @@ Recorded before modifying any downloader code, directly from the current reposit
 - Single-connection streaming only (`downloadProcessingAsset` / `downloadPublicDirect` never send `Range` or split segments).
 - No crash/pause/network-drop resume for single assets or direct downloads: `ActionsRepository` deletes `tempFile` in `finally` on any failure/cancel, and `DownloadItem.toJson()` overwrites `Downloading` to `Cancelled`.
 - No foreground service (`Service`) or UIDT `JobService`, no `WakeLock` / `WifiLock`, no `NetworkCallback`, no retry/backoff, no stall detection, no signed-URL refresh mid-transfer, no concurrent download queue limit, and `saveVerifiedFile` silently swallows `SavedFolder.save` errors (including full disk / revoked permissions) into an unrequested fallback.
+
+---
+
+## Fix Round 3: Initial Verification & Root Cause Audit (2026-12-17)
+
+Verified current code in `main` (`121cd6a`) against `fix_round_2` and user-reported phone symptoms:
+1. **`fix_round_2` status:** Only `D0` (`docs/DOWNLOADER_RESEARCH.md`, `host-frontend/index.html`, and initial trace) was completed; `D1`–`D7` were unstarted.
+2. **Speed (`R1`):** `GitHubClient.downloadProcessingAsset` and `downloadPublicDirect` execute a single sequential HTTP `GET` (`64 KiB` buffer, no `Range`, no parallel segments, no preallocation).
+3. **Pause/Resume (`R2`):** No pause state exists (`DownloadItemState` only has `Queued`, `Downloading`, `Done`, `Failed`, `Cancelled`). `DownloadItem.toJson()` converts `Downloading` to `Cancelled`, and `ActionsRepository.downloadAsset` deletes `tempFile` in `finally` on any failure/cancel/kill.
+4. **Expired/Changed Links (`R3`):** No detection for `401/403/404/410`, HTML error bodies, or `Content-Length`/`ETag` changes; no auto-refresh of signed 302 URLs mid-transfer; no "Update link" flow or sample-byte verification before continuing a partial file.
+5. **Notifications (`R4`):** `ActionsRepository.ensureNotificationChannel` creates `msd_alerts`, and `notifyUser` only fires on completion/job events if `POST_NOTIFICATIONS` was granted during the one-shot `NotificationPrompt`. No progress notification is ever posted during active downloads, no Pause/Resume/Cancel notification actions exist, no failed-download notification is posted, and no `JobService` (UIDT API 34+) or `Service` (FGS API 26–33) exists.
+6. **ZIP (`R5`):** `JobConfig.packageZip`, `outputs.zip` generation in `actions/pipeline.py`, and ZIP download UI in `NewJobScreen.kt` / `HomeScreen.kt` are still present.
+7. **Select & Download (`R6`):** `HomeScreen.kt` has partial checkboxes for >1 single output only (excludes split packages, has no Select All/Deselect All/total size, and launches concurrent `downloadAsset` coroutines instead of sequential per-item queueing).
+8. **Bulk Project Delete (`R8`):** `ActionsRepository.deleteRemoteJob` handles single-job remote deletion (`release`, `tag`, `jobs/<id>.json`, `state/<id>.json`, `state/<id>.prev.json`) only; it does not cancel active downloads/notifications or remove partial files, and `HomeScreen.kt` has no multi-select deletion mode.
