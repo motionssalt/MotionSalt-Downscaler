@@ -305,3 +305,8 @@ Verified current code in `main` (`121cd6a`) against `fix_round_2` and user-repor
   - `conns=16`: `15.80 MiB/s` (`0.506s`), `tcp_sockets=8`, `http_reqs=17`
   - `conns=32`: `29.44 MiB/s` (`0.272s`), `tcp_sockets=16`, `http_reqs=33`
 - **Default chosen:** `8` connections (8× per-flow speedup, ~4 MiB buffer footprint, low risk of mobile/CDN `429`), with `16` for Turbo mode and `1/4/8/16/32` configurable.
+
+### R2: Pause, Resume, Kill, Reboot & Network Change Recovery (2026-12-17)
+- **Root Causes:** `DownloadItem.toJson()` overwrote `Downloading` to `Cancelled`, `ActionsRepository` deleted `tempFile` in `finally`, and no `Paused`/`WaitingForNetwork` state, `NetworkCallback`, or `BOOT_COMPLETED` receiver existed.
+- **Fix:** Added `Paused` / `WaitingForNetwork` / `LinkExpired` states, `DownloadControlHandle.pause()` (`Call.cancel()` stops all sockets in `<1s` while `FileChannel.force(false)` and `DownloadMetadataStore` preserve all bytes & segment offsets), `pauseAllDownloads` / `resumeAllDownloads`, `ConnectivityManager.NetworkCallback`, and `BootCompletedReceiver`.
+- **Verified:** CI run `50135263104` passed (`SegmentedDownloaderTest` pause/kill/network-change byte-identical resume + `DownloadPersistenceAndPauseTest`).

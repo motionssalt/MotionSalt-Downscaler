@@ -3,7 +3,7 @@
   "repo": "motionssalt/MotionSalt-Downscaler",
   "goal": "Android video downscaler powered by GitHub Actions (public processor) and private GitHub release storage, with Google Colab completely removed.",
   "status": "complete",
-  "current_phase": "Fix Round 3: R1 complete, starting R2 pause/resume",
+  "current_phase": "Fix Round 3: R2 complete, starting R3 expired/changed links",
   "queue": [
     {
       "id": "M1",
@@ -280,13 +280,13 @@
       {
         "id": "R2",
         "title": "Pause and resume: pause/resume/cancel/pause-all/resume-all, survive app kill/reboot/network change",
-        "status": "in_progress",
-        "notes": ""
+        "status": "done",
+        "notes": "Root causes: (1) DownloadItemState lacked Paused/WaitingForNetwork/LinkExpired and DownloadItem.toJson() converted Downloading to Cancelled; (2) ActionsRepository deleted tempFile in finally and had no pause/resume/pauseAll/resumeAll, metadata store reconciliation on init, NetworkCallback, or BOOT_COMPLETED receiver. Fix: Added Paused/WaitingForNetwork/LinkExpired states, DownloadControlHandle.pause() cancelling OkHttp calls in <1s while flushing FileChannel and persisting segments to DownloadMetadataStore, AppPrefs/init reconciliation restoring killed downloads as Paused, ConnectivityManager.NetworkCallback auto-resuming WaitingForNetwork, BootCompletedReceiver, and Pause/Resume/Cancel/PauseAll/ResumeAll UI controls. Verified in CI run 50135263104 (SegmentedDownloaderTest kill+network-change byte-identical resume + DownloadPersistenceAndPauseTest)."
       },
       {
         "id": "R3",
         "title": "Expired or changed links: detect 401/403/404/410/HTML/size/ETag change, auto-refresh, Update link + sample byte check",
-        "status": "pending",
+        "status": "in_progress",
         "notes": ""
       },
       {
@@ -321,7 +321,8 @@
       }
     ],
     "completed": [
-      "R1"
+      "R1",
+      "R2"
     ]
   }
 }
