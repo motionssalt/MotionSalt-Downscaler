@@ -215,18 +215,21 @@ class DownloadFlowEndToEndTest {
                 item != null && item.state == DownloadItemState.Downloading && item.segments.isNotEmpty() && item.downloadedBytes > 0L
             })
 
-            // 2. Fault 1: Pause v1 mid-download, verify partial kept, then resume
-            ActionsRepository.pauseDownload(v1Id)
+            // 2. Fault 1: Pause queue mid-download of v1, verify partial kept, then resume
+            ActionsRepository.pauseAllDownloads()
             assertTrue("v1 should enter Paused keeping bytes", waitUntil {
                 val item = ActionsRepository.state.value.downloads.firstOrNull { it.id == v1Id }
                 item?.state == DownloadItemState.Paused && item.downloadedBytes > 0L && item.segments.isNotEmpty()
             })
             v1Slow.set(false)
-            ActionsRepository.resumeDownload(v1Id)
-            assertTrue("v1 and s1 should finish Done", waitUntil {
-                val dls = ActionsRepository.state.value.downloads.associateBy { it.id }
-                dls[v1Id]?.state == DownloadItemState.Done && dls["job-e2e:102"]?.state == DownloadItemState.Done
-            })
+            ActionsRepository.resumeAllDownloads()
+            assertTrue(
+                "v1 and s1 should finish Done; states=" + ActionsRepository.state.value.downloads.map { "${it.id}:${it.state}:${it.error}" },
+                waitUntil {
+                    val dls = ActionsRepository.state.value.downloads.associateBy { it.id }
+                    dls[v1Id]?.state == DownloadItemState.Done && dls["job-e2e:102"]?.state == DownloadItemState.Done
+                },
+            )
 
             // 3. Fault 2: Network drop on v2 -> WaitingForNetwork, then network returns -> Done
             assertTrue("v2 should enter WaitingForNetwork on socket drop", waitUntil {

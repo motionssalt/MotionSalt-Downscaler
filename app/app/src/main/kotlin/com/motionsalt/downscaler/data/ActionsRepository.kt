@@ -1550,6 +1550,12 @@ object ActionsRepository {
         tempFile: File,
         outcome: DownloadOutcome,
     ) {
+        val currentState = synchronized(queueLock) {
+            _state.value.downloads.firstOrNull { it.id == initial.id }?.state
+        }
+        if (currentState == DownloadItemState.Cancelled && outcome !is DownloadOutcome.Completed) {
+            return
+        }
         when (outcome) {
             is DownloadOutcome.Completed -> {
                 val saveTarget = initial.relPath.ifBlank { initial.saveName }
@@ -1578,19 +1584,36 @@ object ActionsRepository {
                 upsertDownload(initial.copy(state = DownloadItemState.Cancelled, speedBps = 0L, activeConnections = 0, updatedAtMs = System.currentTimeMillis()))
             }
             is DownloadOutcome.Paused -> {
-                upsertDownload(
-                    initial.copy(
-                        state = DownloadItemState.Paused,
-                        downloadedBytes = outcome.metadata.bytesDownloaded,
-                        sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
-                        segments = outcome.metadata.segments,
-                        supportsRanges = outcome.metadata.supportsRanges,
-                        maxConnections = outcome.metadata.connections,
-                        speedBps = 0L,
-                        activeConnections = 0,
-                        updatedAtMs = System.currentTimeMillis(),
-                    ),
-                )
+                synchronized(queueLock) {
+                    val liveState = _state.value.downloads.firstOrNull { it.id == initial.id }?.state
+                    val keepQueued = liveState == DownloadItemState.Queued
+                    if (keepQueued) {
+                        metadataStore.load(initial.id)?.let { m ->
+                            metadataStore.save(
+                                m.copy(
+                                    status = DownloadStatus.Queued,
+                                    bytesDownloaded = outcome.metadata.bytesDownloaded,
+                                    segments = outcome.metadata.segments,
+                                    supportsRanges = outcome.metadata.supportsRanges,
+                                    totalBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else m.totalBytes,
+                                ),
+                            )
+                        }
+                    }
+                    upsertDownload(
+                        initial.copy(
+                            state = if (keepQueued) DownloadItemState.Queued else DownloadItemState.Paused,
+                            downloadedBytes = outcome.metadata.bytesDownloaded,
+                            sizeBytes = if (outcome.metadata.totalBytes > 0L) outcome.metadata.totalBytes else initial.sizeBytes,
+                            segments = outcome.metadata.segments,
+                            supportsRanges = outcome.metadata.supportsRanges,
+                            maxConnections = outcome.metadata.connections,
+                            speedBps = 0L,
+                            activeConnections = 0,
+                            updatedAtMs = System.currentTimeMillis(),
+                        ),
+                    )
+                }
             }
             is DownloadOutcome.LinkExpired -> {
                 upsertDownload(
