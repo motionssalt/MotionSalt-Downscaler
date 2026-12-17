@@ -36,6 +36,7 @@ import com.motionsalt.core.StoreSecretState
 import com.motionsalt.core.TorrentParser
 import com.motionsalt.core.dl.DownloadControlHandle
 import com.motionsalt.core.dl.DownloadMetadata
+import com.motionsalt.core.dl.LinkUpdate
 import com.motionsalt.core.dl.DownloadMetadataStore
 import com.motionsalt.core.dl.DownloadOutcome
 import com.motionsalt.core.dl.DownloadStatus
@@ -1412,6 +1413,47 @@ object ActionsRepository {
         }
         val asset = ReleaseAsset(item.assetId, item.assetName, item.sizeBytes, "uploaded", item.digest)
         downloadAsset(job, asset)
+    }
+
+    /** R3: paste a new link for an expired download; the same partial file is verified and continued. */
+    fun updateDownloadLink(id: String, rawUrl: String): Result<Unit> {
+        val url = LinkUpdate.normalizeUserLink(rawUrl)
+            ?: return Result.failure(IllegalArgumentException("That is not a valid http(s) link."))
+        val meta = metadataStore.load(id)
+            ?: return Result.failure(IllegalStateException("No saved partial download for this item."))
+        metadataStore.save(LinkUpdate.applyUserLink(meta, url, System.currentTimeMillis()))
+        log("INFO", "Link updated for ${meta.saveName}; verifying and continuing.")
+        resumeDownload(id)
+        return Result.success(Unit)
+    }
+
+    /** R3: continue an expired download from a freshly produced file already known to the app. */
+    fun updateDownloadWithAsset(id: String, asset: ReleaseAsset): Result<Unit> {
+        val meta = metadataStore.load(id)
+            ?: return Result.failure(IllegalStateException("No saved partial download for this item."))
+        metadataStore.save(LinkUpdate.applyFreshAsset(meta, asset.id, asset.name, System.currentTimeMillis()))
+        _state.value.downloads.firstOrNull { it.id == id }?.let { upsertDownload(it.copy(assetId = asset.id, assetName = asset.name)) }
+        resumeDownload(id)
+        return Result.success(Unit)
+    }
+
+    /** Fresh assets of the same job that could replace an expired item (R3 "pick the freshly produced file"). */
+    fun candidateAssetsFor(item: DownloadItem): List<ReleaseAsset> {
+        val job = _state.value.jobs.firstOrNull { it.jobId == item.jobId } ?: return emptyList()
+        return job.assets.filter { it.name.isNotBlank() && it.id != item.assetId }
+    }
+
+    /** R3: only call after the user confirmed in a dialog; this is the only path that drops a partial file. */
+    fun restartDownloadConfirmed(id: String) {
+        val meta = metadataStore.load(id)
+        if (meta != null) {
+            runCatching { File(meta.partialFilePath).delete() }
+            metadataStore.save(LinkUpdate.resetForConfirmedRestart(meta, System.currentTimeMillis()))
+        }
+        _state.value.downloads.firstOrNull { it.id == id }?.let {
+            upsertDownload(it.copy(state = DownloadItemState.Queued, downloadedBytes = 0L, segments = emptyList(), needsUserLinkUpdate = false, error = null))
+            retryDownload(it)
+        }
     }
 
     private fun registerNetworkCallback(ctx: Context) {

@@ -11,7 +11,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -105,6 +110,58 @@ fun DownloadsScreen(state: ActionsUiState) {
 @Composable
 private fun DownloadRowCard(item: DownloadItem) {
     val ctx = LocalContext.current
+    var showLinkDialog by remember { mutableStateOf(false) }
+    var showPickDialog by remember { mutableStateOf(false) }
+    var showRestartDialog by remember { mutableStateOf(false) }
+    var linkText by remember { mutableStateOf("") }
+    var linkError by remember { mutableStateOf<String?>(null) }
+    if (showLinkDialog) {
+        AlertDialog(
+            onDismissRequest = { showLinkDialog = false },
+            title = { Text("Update link") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Paste a new link for ${item.saveName}. Already downloaded parts are kept and checked against the new link.")
+                    OutlinedTextField(value = linkText, onValueChange = { linkText = it; linkError = null }, label = { Text("New link") }, isError = linkError != null, supportingText = { linkError?.let { Text(it) } })
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val r = ActionsRepository.updateDownloadLink(item.id, linkText)
+                    if (r.isSuccess) { showLinkDialog = false; linkText = "" } else linkError = r.exceptionOrNull()?.message
+                }) { Text("Continue download") }
+            },
+            dismissButton = { TextButton(onClick = { showLinkDialog = false }) { Text("Close") } },
+        )
+    }
+    if (showPickDialog) {
+        val candidates = remember(item.id, item.assetId) { ActionsRepository.candidateAssetsFor(item) }
+        AlertDialog(
+            onDismissRequest = { showPickDialog = false },
+            title = { Text("Pick the fresh file") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (candidates.isEmpty()) Text("No other files found in this project.")
+                    candidates.forEach { a ->
+                        TextButton(onClick = { ActionsRepository.updateDownloadWithAsset(item.id, a); showPickDialog = false }) {
+                            Text("${a.name} · ${ActionsFormat.formatBytes(a.sizeBytes)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showPickDialog = false }) { Text("Close") } },
+        )
+    }
+    if (showRestartDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestartDialog = false },
+            title = { Text("Restart from zero?") },
+            text = { Text("This deletes the ${ActionsFormat.formatBytes(item.downloadedBytes)} already downloaded for ${item.saveName} and starts over.") },
+            confirmButton = { TextButton(onClick = { ActionsRepository.restartDownloadConfirmed(item.id); showRestartDialog = false }) { Text("Delete and restart") } },
+            dismissButton = { TextButton(onClick = { showRestartDialog = false }) { Text("Keep partial file") } },
+        )
+    }
     TonalCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -179,6 +236,22 @@ private fun DownloadRowCard(item: DownloadItem) {
                 OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) {
                     Text("Cancel")
                 }
+            }
+        } else if (item.state == DownloadItemState.LinkExpired) {
+            LinearProgressIndicator(progress = { item.progress }, modifier = Modifier.fillMaxWidth())
+            Text(
+                "Link expired · ${ActionsFormat.formatBytes(item.downloadedBytes)} / ${ActionsFormat.formatBytes(item.sizeBytes)} kept",
+                style = MsMonoSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { showLinkDialog = true }) { Text("Update link") }
+                OutlinedButton(onClick = { showPickDialog = true }) { Text("Pick file") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { ActionsRepository.resumeDownload(item.id) }) { Text("Retry") }
+                OutlinedButton(onClick = { showRestartDialog = true }) { Text("Restart") }
+                OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) { Text("Cancel") }
             }
         } else if (item.state == DownloadItemState.Done) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

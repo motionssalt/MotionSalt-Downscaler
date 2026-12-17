@@ -287,7 +287,7 @@
         "id": "R3",
         "title": "Expired or changed links: detect 401/403/404/410/HTML/size/ETag change, auto-refresh, Update link + sample byte check",
         "status": "in_progress",
-        "notes": ""
+        "notes": "Core: expiry detection (401/403/404/410/HTML/size/ETag), auto refresh, sample-range verify existed. Added LinkUpdate helpers, app updateDownloadLink/updateDownloadWithAsset/restartDownloadConfirmed, Update link / Pick file / Restart(confirm) UI, LinkUpdateTest (mid-download expiry finishes without re-fetching completed segments). Awaiting CI."
       },
       {
         "id": "R4",
