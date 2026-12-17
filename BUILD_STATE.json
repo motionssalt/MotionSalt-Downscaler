@@ -269,7 +269,7 @@
     ]
   },
   "fix_round_3": {
-    "status": "in_progress",
+    "status": "done",
     "queue": [
       {
         "id": "R1",
@@ -305,19 +305,19 @@
         "id": "R6",
         "title": "Select and download: checkboxes, Select All/Deselect All, count & size, one-by-one queue with subtitles, non-blocking expired/failed",
         "status": "done",
-        "notes": "Root causes: (1) JobDetailScreen lacked checkboxes/Select All/Deselect All/count+size when 1 file or split packages were present, and mixed .srt files with videos; (2) ActionsRepository.downloadAssets launched all selected files concurrently in parallel instead of a serial queue and did not persist Queued items to DownloadMetadataStore. Fix: Added core/ResultSelection.kt (JobResultSelectionState + buildSelectableResults pairing videos/split packages with companion subtitles in list order), updated HomeScreen.kt results UI (checkboxes, Select All, Deselect All, selected count & size, single Download button), and built a unified serial queue in ActionsRepository (pumpQueueLocked, enqueueSelectedResults, queueOrder reconciliation across restarts). Verified with ResultSelectionTest and SelectAndSerialQueueTest."
+        "notes": "Root causes: (1) JobDetailScreen lacked checkboxes/Select All/Deselect All/count+size when 1 file or split packages were present, and mixed .srt files with videos; (2) ActionsRepository.downloadAssets launched all selected files concurrently in parallel instead of a serial queue and did not persist Queued items to DownloadMetadataStore. Fix: Added core/ResultSelection.kt (JobResultSelectionState + buildSelectableResults pairing videos/split packages with companion subtitles in list order), updated HomeScreen.kt results UI (checkboxes, Select All, Deselect All, selected count & size, single Download button), and built a unified serial queue in ActionsRepository (pumpQueueLocked, enqueueSelectedResults, queueOrder reconciliation across restarts). Verified in CI runs 50149338027 and 50150711951 (ResultSelectionTest, SelectAndSerialQueueTest)."
       },
       {
         "id": "R7",
         "title": "Check it together: Download screen status/percent/speed/ETA/connections/segment map + actions + full e2e test",
         "status": "done",
-        "notes": "Root causes: DownloadsScreen lacked explicit connection counts in non-active states, lacked any segment map visualization or per-segment breakdown, and lacked Pause on Queued items and Update link on Paused items. Fix: Added SegmentMapSection (proportional multi-segment canvas bar + expandable per-segment details) and full status/percent/speed/ETA/connections/action controls (Pause, Resume, Cancel, Retry, Update link) in DownloadsScreen.kt, plus Parallel connection chips in SettingsScreen.kt. Verified with DownloadFlowEndToEndTest (3-video + subtitle queue with mid-download pause, network drop, link expiry + replacement asset verification, and app kill/restart)."
+        "notes": "Root causes: DownloadsScreen lacked explicit connection counts in non-active states, lacked any segment map visualization or per-segment breakdown, and lacked Pause on Queued items and Update link on Paused items. Fix: Added SegmentMapSection (proportional multi-segment canvas bar + expandable per-segment details) and full status/percent/speed/ETA/connections/action controls (Pause, Resume, Cancel, Retry, Update link) in DownloadsScreen.kt, plus Parallel connection chips in SettingsScreen.kt; matched strong ETag / verified savedUri in DownloadFlowEndToEndTest. Verified in CI runs 50149338027 and 50150711951 (DownloadFlowEndToEndTest)."
       },
       {
         "id": "R8",
         "title": "Delete several projects at once: long-press multi-select, confirmation with off-by-default phone video delete, cancel active downloads/notifs, partial failures",
-        "status": "in_progress",
-        "notes": "CLAIMED by a second worker session (2026-12-17 19:40 UTC) to run in parallel with R5/R6/R7; please do not start R8, pull --rebase before pushing."
+        "status": "done",
+        "notes": "Root causes: HomeScreen only allowed deleting one job at a time from inside JobDetailScreen, and deleteRemoteJob did not cancel active/queued downloads, delete partial files, clear active/done/failed notifications, or optionally remove already-downloaded phone videos. Fix: Added core/ProjectBulkDelete.kt (ProjectSelectionState, ProjectDeleteOutcome, BulkDeleteReport), long-press multi-select + checkboxes + Select All/Deselect All + selected count + single Delete confirmation dialog (with off-by-default phone video delete checkbox) + partial-failure retry banner in HomeScreen.kt, DownloadNotifications.clearForDownloadIds, safe file/SAF/MediaStore deletion in Destinations.delete, and ActionsRepository.deleteProjects (stops active downloads/partials/notifications up front, continues across per-project remote failures without blocking remaining deletes). Verified in CI run 50150711951 (ProjectBulkDeleteTest, BulkProjectDeleteTest)."
       }
     ],
     "completed": [
@@ -327,7 +327,8 @@
       "R4",
       "R5",
       "R6",
-      "R7"
+      "R7",
+      "R8"
     ]
   }
 }
