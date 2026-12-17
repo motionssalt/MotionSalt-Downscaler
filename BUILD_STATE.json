@@ -3,7 +3,7 @@
   "repo": "motionssalt/MotionSalt-Downscaler",
   "goal": "Android video downscaler powered by GitHub Actions (public processor) and private GitHub release storage, with Google Colab completely removed.",
   "status": "complete",
-  "current_phase": "Fix Round 2: Download Manager (tracing, research & diagnosis)",
+  "current_phase": "Fix Round 2: D0 research complete, starting D1 diagnosis",
   "queue": [
     {
       "id": "M1",
@@ -218,13 +218,13 @@
       {
         "id": "D0",
         "title": "Trace current download flow, add host-frontend placeholder, and write docs/DOWNLOADER_RESEARCH.md",
-        "status": "in_progress",
-        "notes": "Pre-change trace appended to docs/FINDINGS.md; researching IDM, FDM/1DM/aria2, Android UIDT/FGS limits, and GitHub Release CDN limits."
+        "status": "done",
+        "notes": "Traced pipeline/fetch flow in docs/FINDINGS.md, committed host-frontend/index.html, wrote docs/DOWNLOADER_RESEARCH.md with live GitHub Release CDN probes (60m SAS expiry, Range 206, HTTP/2, If-Range ignored vs If-Match 412)."
       },
       {
         "id": "D1",
         "title": "Diagnose current downloader with fault injection across all 12 failure modes",
-        "status": "pending",
+        "status": "in_progress",
         "notes": ""
       },
       {
@@ -264,6 +264,8 @@
         "notes": ""
       }
     ],
-    "completed": []
+    "completed": [
+      "D0"
+    ]
   }
 }

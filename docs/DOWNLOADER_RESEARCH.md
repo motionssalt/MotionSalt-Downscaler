@@ -1,46 +1,102 @@
-# Downloader research (Q6)
+# Downloader Research (Fix Round 2)
 
-Date: 2026-12-16. Goal: design the phone-side downloader (Colab -> phone over the tunnel) the way strong Android download managers do it.
+Date: 2026-12-16  
+Scope: Native Android download manager for MotionSalt Downscaler (`app/`), fetching outputs produced by GitHub Actions into private GitHub Releases (`motionssalt/motionsalt-download-runner`) as well as Direct HTTP(S) (`download_only` mode).
 
-## What I could and could not verify
-- **1DM** is closed source. I found no primary documentation of its internals, so nothing below is claimed to be "how 1DM works". The techniques are taken from sources I could actually read: IDM's published description of its segmentation, Android's own documentation on foreground service limits and user-initiated data transfer, and the HTTP range semantics the Colab file server implements.
-- Anything marked **[measured]** comes from tests in this repo; anything marked **[doc]** comes from the cited documentation; anything marked **[design]** is my decision.
+Everything marked **[measured]** comes from live probes or tests in this repository; everything marked **[doc]** comes from the cited documentation; everything marked **[design]** is an architectural decision for this app.
 
-## 1. Segmented range requests [doc + design]
-IDM's documentation describes splitting a file into segments that download over parallel connections and are assembled at the end. The server must support `Range`. This project's file server (`backend/msd/routes_files.py`) returns `206` with `Content-Range`, supports suffix and open ranges, `416`, `ETag` and `If-Range`.
-Probe: the client sends `Range: bytes=0-0` instead of `HEAD` (some servers mishandle `HEAD`). A `206` with `Content-Range: bytes 0-0/TOTAL` gives the size and proves range support; a plain `200` means ranges are ignored and the download runs single-stream and non-resumable, and the UI says so.
+---
 
-## 2. Dynamic segment splitting [doc + measured]
-IDM states that it divides the file dynamically rather than once up front: when a connection becomes free it finds the largest unfinished segment and divides it in half, so every connection stays busy, and it reuses connections instead of renegotiating. Implemented: `takeOrSplit()` takes the largest remaining range, keeps the first half with its owner and hands the tail to the idle worker, under a per-segment lock so a split can never cut through a write in progress. [measured] `dynamicSplittingKeepsIdleConnectionsBusy` makes one range slow on purpose and asserts that extra range requests are issued.
-Not done: connection reuse across segments (HTTP keep-alive is left to `HttpURLConnection`'s pool).
+## 1. IDM Dynamic Segmentation [doc]
 
-## 3. Resume [design + measured]
-Progress is persisted as the list of **still-missing byte ranges** (plain text, written atomically via temp file + rename, at most every 500 ms and on pause/stop). Re-downloading a few bytes after a crash is harmless because writes are positional and idempotent; losing track of bytes is not, so the file only ever records bytes as finished after they are written.
-On resume the client validates size and `ETag` (sent as `If-Range`). If the remote file changed, the server answers `200` instead of `206`, which the client treats as "file changed": it refuses to splice old and new data.
-[measured] Test `interruptedDownloadResumesByteIdenticalAfterProcessRestart` pauses mid-way, drops all objects, creates new ones over the same file and state file, and asserts: persisted missing-byte total matches what was left, no range request starts inside finished data, SHA-256 identical.
-**Bug caught by that test** (see FINDINGS): on pause, unfinished segments were dropped instead of re-queued; the state file was empty and progress claimed 100%.
+Source: Internet Download Manager — *Dynamic Segmentation and Performance* (`https://cn.internetdownloadmanager.com/support/segmentation.html`).
 
-## 4. Retry, backoff, honest states [design + measured]
-Exponential backoff (500 ms doubling to 30 s) with up to 25% jitter, sliced into 50 ms sleeps so pause/cancel react immediately. Status handling: `401/403/404/410` mean the link may have changed (tunnel URL rotated) so the source is asked to `refresh()`; after three failed refreshes the user gets "The download link is no longer valid". `408/425/429/5xx` and socket errors are transient. `416` or a `200` to a range request means the file changed. The state shown follows reality: `DOWNLOADING` -> `WAITING_FOR_NETWORK` (no byte for 1.5 s while retrying) -> `RECONNECTING` (a retry is in flight) -> back to `DOWNLOADING` on the first new byte. After 10 minutes with no progress the download stops as a retryable network failure with finished parts kept.
-Redirects are followed manually; `Authorization` and `Cookie` are dropped when the host changes.
+- **No static pre-splitting:** Rather than dividing the file into fixed `1/N` slices once at start, IDM maintains active byte ranges dynamically throughout the transfer.
+- **In-half division rule:** When a connection slot becomes free (at ramp-up or when a worker finishes its assigned range), the planner locates the **largest unfinished segment** and splits its remaining un-downloaded tail **in half** (subject to a minimum segment threshold so tiny tails are not over-fragmented). The original connection keeps the first half (updating its end boundary cleanly) while the free connection starts at the midpoint.
+- **Connection reuse:** Finished connections immediately pick up the next split or pending segment rather than tearing down and wasting TCP/TLS handshakes.
+- **Laggard mitigation:** If one socket stalls or hits a slow CDN edge, other faster connections finish their halves and repeatedly bisect the slow connection's remaining range until the file completes without a long tail wait.
 
-## 5. Integrity [design + measured]
-Final size must equal the probed size. The Colab file listing publishes a SHA-256 per file; when present it is verified, mismatch deletes the state and reports "failed its integrity check". When no checksum is available the result is labelled "size only" rather than "verified".
+---
 
-## 6. Do several connections help through the real tunnel? [not yet measured]
-Whether 1, 2, 4 or 8 connections are faster through the real Cloudflare quick tunnel can only be measured with a live Colab session. That measurement is **not done** and is listed as a to-do for the phone test; the connection count is configurable (default 4) until measured. Do not read the localhost tests as speed evidence: loopback has no bandwidth-delay product.
+## 2. How FDM, 1DM, and aria2 Handle Resume and Retries [doc]
 
-## 7. Android background limits [doc]
-- Apps targeting Android 15+ may run `dataSync` foreground services for **6 hours total per 24 hours** while in the background; the timer resets when the user brings the app to the foreground. At the limit the system calls `Service.onTimeout(int, int)` and the service has a few seconds to call `stopSelf()`, otherwise the app is crashed with a `RemoteServiceException`. Starting another `dataSync` service after the budget is spent throws `ForegroundServiceStartNotAllowedException`.
-- Android 14+ offers **user-initiated data transfer (UIDT) jobs** (`JobInfo.Builder.setUserInitiated(true)`, permission `RUN_USER_INITIATED_JOBS`, mandatory notification, not subject to standby-bucket quotas). They **must be scheduled while the app is visible** (or in a few special cases), the user can stop them from the Task Manager (which kills the process without calling `onStopJob`), and state must be persisted because `onStopJob` is not guaranteed.
-- **Decision [design]:** the downloader runs in a foreground service of type `dataSync` started from user action (so the app is visible at start). It implements `onTimeout` by pausing every download (state is already persisted), stopping itself, and posting a "Paused by Android's background time limit - tap to continue" notification in the Results channel; tapping brings the app to the foreground (timer reset) and resumes. Handing over to a UIDT job from `onTimeout` is **not possible** because the app is in the background at that moment, so I do not claim that. UIDT as the primary mechanism is a possible later improvement; it needs Android 14+ and a JobService.
-- Network loss is handled in the engine (backoff) and by a `ConnectivityManager` callback that nudges waiting downloads to retry immediately when a network returns.
-- Battery optimisation: explained in the app with a button that opens the system screen; never forced.
+- **aria2** (open-source reference concepts; re-implemented cleanly from documentation without copying GPL code):
+  - Tracks completed piece bitfields/ranges in a `.aria2` control file alongside the output file (`-c` / `--continue`).
+  - Splitting is governed by `--split` (max segments), `--max-connection-per-server` (`-x`), and `--min-split-size` (`-k`, refusing to split below `2 * min_split_size`).
+  - Retries (`--max-tries`, `--retry-wait`) distinguish transient socket/5xx/429 failures from fatal 4xx errors and support configurable backoff/timeouts (`--timeout`, `--connect-timeout`).
+- **Free Download Manager (FDM)** (public documentation at `freedownloadmanager.org`):
+  - Uses a companion metadata/partial file (`.fdmdownload`) recording segment progress and source metadata, issuing HTTP `Range` checks on resume, and retrying dropped segments on timeouts/network interruptions.
+- **1DM (Android):**
+  - Closed-source proprietary app; internals are not publicly documented and no internal implementation claims are made. Publicly documented user-facing behaviors relevant to our UX include: Storage Access Framework (SAF) folder output, parallel segmented connections, link-refresh / expired-URL replacement while preserving already-downloaded segments, speed limits, Wi-Fi-only filtering, and queue concurrency limits.
 
-## 8. Writing to the user's folder (Storage Access Framework) [doc + design]
-SAF gives the app a tree URI the user picked; the permission is persisted with `takePersistableUriPermission` so it survives restarts, and its loss must be detected and notified ("lost permission to the save folder"). Positional writes go through a `ParcelFileDescriptor` opened in `"rw"` mode on the document URI and its `FileChannel`, which is what `DlSink` abstracts (`FileSink` for plain files, a SAF sink in the app). Because some providers do not support `rw` or `seek`, the app downloads into app-private storage first (`filesDir/downloads`) when `rw` is unavailable and then copies into the chosen folder, verifying size afterwards. Partial data and the state file always live in app-private storage so a SAF provider quirk cannot corrupt resume state.
+---
 
-## Sources read
-- Android Developers, "Foreground service timeouts" and "Behavior changes: apps targeting Android 15" (dataSync 6 h/24 h, `onTimeout`).
-- Android Developers, "User-initiated data transfer" (UIDT jobs, `RUN_USER_INITIATED_JOBS`, visibility requirement, stop behaviour).
-- Internet Download Manager, "Dynamic Segmentation and Performance" (in-half division of the largest segment, connection reuse).
+## 3. Android Background Execution: UIDT (API 34+) and Foreground Service Limits [doc]
+
+Sources:
+- Android Developers — *User-initiated data transfer jobs* (`https://developer.android.com/develop/background-work/background-tasks/uidt`)
+- Android Developers — *Foreground service types & Android 15/16 timeouts* (`developer.android.com/develop/background-work/services/fgs/timeout`)
+
+### User-Initiated Data Transfer (UIDT) Jobs — Android 14+ (API 34+)
+- Permission: `<uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />`.
+- Scheduled via `JobScheduler` with `JobInfo.Builder.setUserInitiated(true)`, `setRequiredNetworkType(NETWORK_TYPE_ANY | NETWORK_TYPE_UNMETERED)`, `setEstimatedNetworkBytes(downBytes, upBytes)`, and `setBackoffCriteria(...)`.
+- Exempt from App Standby Bucket quotas and standard JobScheduler execution windows; runs immediately for long user-requested transfers.
+- **Mandatory notification:** Inside `JobService.onStartJob(params)`, the service must call `setNotification(params, notifId, notification, JOB_END_NOTIFICATION_POLICY_DETACH)` (using `DETACH` lets the app replace/keep a Finished or Failed summary notification after `jobFinished`).
+- **Visibility restriction:** Scheduling `setUserInitiated(true)` requires the app to be visible (or in a state allowed to launch foreground activities). Attempting to schedule UIDT purely from background/boot (`BOOT_COMPLETED`) can be rejected by the OS (`IllegalStateException` / `SecurityException`). Therefore:
+  - Foreground / user-tapped starts on API 34+ schedule a UIDT job.
+  - On `BOOT_COMPLETED`, if UIDT scheduling is not permitted by the platform, the app posts a high-priority **"Resume downloads"** notification whose `PendingIntent` opens/triggers the user-initiated transfer with one tap.
+- **Task Manager termination:** If the user stops the transfer from Android's system Task Manager, the process is killed immediately **without** calling `onStopJob()`. Therefore segment state MUST be persisted atomically on disk during transfer so no progress is lost.
+
+### Foreground Service Limits — Android 8–13 (API 26–33) & Android 15+
+- On API 26–33, `DownloadService` runs as a foreground service (`startForegroundService` + `ServiceCompat.startForeground` with `FOREGROUND_SERVICE_TYPE_DATA_SYNC`).
+- On Android 15+ (API 35+), `dataSync` foreground services are limited to **6 hours total per 24 hours** while in the background (timer resets when the app enters foreground), after which `Service.onTimeout(int, int)` fires and the app crashes if `stopSelf()` is not called immediately.
+- By using **UIDT (`JobService`) as the primary execution engine on API 34+** and **Foreground Service (`dataSync`) on API 26–33**, downloads avoid the Android 15+ 6-hour `dataSync` timeout while still implementing defensive `onTimeout()` state saving in the FGS class.
+
+### Wake Locks & Wi-Fi Locks
+- `PowerManager.PARTIAL_WAKE_LOCK` keeps the CPU awake during active socket I/O while the screen is off.
+- `WifiManager.WIFI_MODE_FULL_LOW_LATENCY` (API 29+) / `WIFI_MODE_FULL_HIGH_PERF` (API 26–28) prevents 802.11 power-save latency spikes while actively downloading on Wi-Fi.
+- **Strict invariant:** Both locks are acquired ONLY while at least one transfer is actively receiving bytes (`DOWNLOADING`) and released immediately on pause, waiting-for-network, completion, or cancellation.
+
+---
+
+## 4. Actual Download Source Limits [measured + doc]
+
+### A. Primary Source: GitHub Releases Private Assets (`motionssalt/motionsalt-download-runner`)
+Live probes executed on 2026-12-16 against `https://api.github.com/repos/motionssalt/MotionSalt-Downscaler/releases/tags/app-v1.0.41` and its 302 redirect target:
+
+1. **Authorization & Redirect Flow:**
+   - `GET /repos/{owner}/{repo}/releases/assets/{asset_id}` with `Authorization: Bearer <PAT>` and `Accept: application/octet-stream` returns `HTTP 302 Found`.
+   - `Location` points to `https://release-assets.githubusercontent.com/...` served by **`Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0`** with an Azure SAS query string (`sp`, `sv`, `sr`, `se`, `sig`, `jwt`, etc.).
+   - **PAT isolation:** The `Authorization` header MUST be sent ONLY to `api.github.com` and MUST be stripped before following the 302 redirect to `release-assets.githubusercontent.com` (Azure Blob rejects or leaks credentials if forwarded).
+2. **Link Expiry [measured]:**
+   - Observed SAS expiry `se=2026-12-17T01:08:15Z` against request time `00:09:53Z` — **~58–60 minutes TTL**.
+   - Any transfer lasting longer than ~45–55 minutes (or paused and resumed later) will receive `401`/`403`/`404` from the expired SAS URL. The source adapter MUST re-query `api.github.com/.../releases/assets/{asset_id}` to obtain a fresh 302 `Location` without resetting downloaded segments.
+3. **Range Support & Protocol [measured]:**
+   - `HEAD` on signed URL: `200 OK`, `Accept-Ranges: bytes`, `Content-Length`, `ETag`, `Last-Modified`.
+   - `GET` with `Range: bytes=0-0`: **`206 Partial Content`**, `Content-Range: bytes 0-0/<total>`, `ETag`.
+   - Protocol: Negotiates **HTTP/2** (`HTTP/2 206`) over TLS (`ALPN h2`).
+4. **CRITICAL — `If-Range` vs `If-Match` behavior [measured]:**
+   - Sending `If-Range: "wrong-etag"` with `Range: bytes=10-19` to `release-assets.githubusercontent.com` **still returned `206 Partial Content`** (Azure Blob SAS endpoint ignored the `If-Range` mismatch!).
+   - Sending `If-Match: "wrong-etag"` returned **`412 Precondition Failed`**.
+   - **Design consequence:** Never rely on `If-Range` alone to detect file mutation. Our downloader sends `If-Match: <probed-etag>` when resuming on strong-ETag endpoints AND verifies response `ETag`, `Content-Range` total length, and GitHub's `sha256` asset `digest` explicitly.
+5. **Rate Limits & File Size Caps:**
+   - `api.github.com` allows `5,000` authenticated requests/hour (`X-RateLimit-Limit: 5000`); CDN range requests to `release-assets.githubusercontent.com` do not consume the `api.github.com` quota, though transient `429` / `503` throttling can occur under high concurrency.
+   - Single GitHub Release asset hard cap: `< 2 GiB` (`2,147,483,648 B`); `actions/pipeline.py` splits larger outputs into `1.9375 GiB` `.partNNN` assets + `<name>.manifest.json` with per-part and whole-file SHA-256 checksums.
+
+### B. Secondary Source: Direct HTTP(S) (`download_only` mode)
+- Arbitrary public servers; capabilities vary per origin.
+- Probe sends `Range: bytes=0-0` (falling back to `HEAD` if needed).
+- If the server answers `200 OK` without `Content-Range` (or `Accept-Ranges: none`), `supportsRanges = false`: the engine falls back to **1 connection** and marks the UI item **No resume support**.
+- Servers returning `200 OK` HTML error pages (`Content-Type: text/html` or `<!doctype html>`) when a binary file is expected are rejected explicitly as server error pages rather than saved as corrupt media.
+
+---
+
+## 5. Network Priority and Why Parallel Downloads Slow Other Apps [design + networking]
+
+Users notice that aggressive download managers (IDM / 1DM) cause web browsing or streaming in other apps to slow down.
+
+- **Real cause:** At a shared bottleneck link (home router queue, Wi-Fi airtime, or cellular bearer), standard TCP congestion control (CUBIC/BBR) distributes throughput roughly proportionally across active TCP flows (with HTTP/1.1 opening `N` separate TCP sockets, or multiple connections competing for queue slots). A download running 16 parallel connections against 1 browser tab naturally claims ~94% of bottleneck capacity, while holding a Wi-Fi low-latency lock and wake lock keeps the radio continuously scheduled.
+- **What an unprivileged Android app CANNOT do:** Without root access or registering a device-wide `VpnService` (which intercepts all device traffic and conflicts with real VPNs), Android sandboxing provides **no API** to throttle, deprioritize, or inspect other apps' network traffic. `TrafficStats` / `SO_PRIORITY` only affect the calling app's own packets and are ignored or overwritten by most mobile carriers and routers.
+- **What we DO implement (honest & non-invasive):**
+  - **Turbo mode:** Raises active segment connections (default 16 or user-configured up to 32), uses separate HTTP/1.1 connections when HTTP/2 multiplexing hits single-TCP-flow bottlenecking (tuned in D4), holds `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_LOW_LATENCY`, and disables per-item speed throttling.
+  - **Balanced mode:** Uses moderate connections (tuned default from D4, e.g. 4–8), gentler retry backoff, and optional user speed limit (token bucket) so interactive apps stay responsive.
