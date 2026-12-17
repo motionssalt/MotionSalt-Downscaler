@@ -1,0 +1,372 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.7.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core:processResources NO-SOURCE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:processDebugNavigationResources
+> Task :app:javaPreCompileDebug
+> Task :app:mapDebugSourceSetPaths
+> Task :app:checkDebugAarMetadata
+> Task :app:parseDebugLocalResources
+> Task :app:compileDebugNavigationResources
+> Task :app:generateDebugRFile
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:preDebugAndroidTestBuild SKIPPED
+> Task :app:mergeDebugResources
+> Task :app:mergeDebugAndroidTestManifest
+> Task :app:processDebugAndroidTestManifest
+> Task :app:generateDebugAndroidTestBuildConfig
+> Task :app:generateDebugAndroidTestResources
+> Task :app:packageDebugAndroidTestResources
+> Task :app:processDebugAndroidTestNavigationResources
+> Task :app:processDebugManifestForPackage
+> Task :app:javaPreCompileDebugAndroidTest
+> Task :app:parseDebugAndroidTestLocalResources
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:generateDebugAndroidTestRFile
+> Task :app:mergeDebugAssets
+> Task :app:compressDebugAssets
+> Task :app:processDebugResources
+> Task :app:generateDebugGlobalSynthetics
+> Task :app:desugarDebugFileDependencies
+> Task :app:checkDebugDuplicateClasses
+> Task :app:mergeDebugJniLibFolders
+> Task :app:validateSigningDebug
+> Task :app:writeDebugAppMetadata
+> Task :app:writeDebugSigningConfigVersions
+> Task :app:generateDebugAndroidTestAssets UP-TO-DATE
+> Task :app:mergeDebugAndroidTestAssets
+> Task :app:compressDebugAndroidTestAssets
+> Task :app:generateDebugAndroidTestGlobalSynthetics
+> Task :app:checkDebugAndroidTestDuplicateClasses
+> Task :app:desugarDebugAndroidTestFileDependencies
+> Task :app:checkDebugAndroidTestAarMetadata
+> Task :app:mapDebugAndroidTestSourceSetPaths
+> Task :app:compileDebugAndroidTestNavigationResources
+> Task :app:mergeDebugAndroidTestResources
+> Task :app:processDebugAndroidTestResources
+> Task :app:mergeDebugAndroidTestJniLibFolders
+> Task :app:validateSigningDebugAndroidTest
+> Task :app:writeDebugAndroidTestSigningConfigVersions
+> Task :app:mergeExtDexDebugAndroidTest
+> Task :core:compileKotlin
+> Task :app:mergeExtDexDebug
+
+> Task :core:compileKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/main/kotlin/com/motionsalt/core/dl/SegmentedDownloader.kt:144:40 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+
+> Task :core:compileJava NO-SOURCE
+> Task :core:classes UP-TO-DATE
+> Task :core:jar
+> Task :app:mergeDebugNativeLibs
+> Task :app:mergeDebugAndroidTestNativeLibs NO-SOURCE
+> Task :app:stripDebugAndroidTestDebugSymbols NO-SOURCE
+
+> Task :app:stripDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libandroidx.graphics.path.so. Run with --info option to learn more.
+
+> Task :app:mergeLibDexDebugAndroidTest
+> Task :app:mergeLibDexDebug
+
+> Task :app:compileDebugKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/ConnectScreen.kt:97:53 'fun interface VisualTransformation : Any' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to OutputTransformation.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/ConnectScreen.kt:97:84 'constructor(mask: Char = ...): PasswordVisualTransformation' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to BasicSecureTextField and other SecureTextField composables for password inputs.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/HomeScreen.kt:587:47 Unnecessary non-null assertion (!!) on a non-null receiver of type 'DownloadItem'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/SettingsScreen.kt:104:58 'fun interface VisualTransformation : Any' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to OutputTransformation.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/SettingsScreen.kt:104:89 'constructor(mask: Char = ...): PasswordVisualTransformation' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to BasicSecureTextField and other SecureTextField composables for password inputs.
+
+> Task :app:compileDebugJavaWithJavac
+> Task :app:processDebugJavaRes
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:mergeDebugJavaResource
+> Task :app:compileDebugAndroidTestKotlin
+> Task :app:dexBuilderDebug
+> Task :app:compileDebugAndroidTestJavaWithJavac
+> Task :app:processDebugAndroidTestJavaRes
+> Task :app:mergeDebugAndroidTestJavaResource
+> Task :app:dexBuilderDebugAndroidTest
+> Task :app:mergeProjectDexDebugAndroidTest
+> Task :app:mergeProjectDexDebug
+> Task :app:packageDebugAndroidTest
+> Task :app:createDebugAndroidTestApkListingFileRedirect
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+
+> Task :app:connectedDebugAndroidTest
+Running tests on devices: test(AVD) - 14
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__reactivecircus_android-emulator-runner-1797536370189.json
+
+[Incubating] Problems report is available at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 1m 51s
+74 actionable tasks: 74 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.7.1/userguide/configuration_cache_enabling.html
+=== logcat (msd / AndroidRuntime / test) ===
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{8b6d33 com.android.internal.emulation.pixel_fold/10006} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{f1538f0 com.android.bookmarkprovider/10113} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{d028e69 com.google.android.overlay.pixelconfigcommon/10014} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{fb0d0ee com.android.systemui.accessibility.accessibilitymenu.auto_generated_rro_product__/10050} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{405a98f com.android.systemui.emulation.pixel_3a/10013} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{3acf41c com.android.systemui.emulation.pixel_4a/10000} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{caca825 com.android.systemui.emulation.pixel_6a/10042} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{25d0dfa com.android.systemui.emulation.pixel_7a/10017} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{53d4fab com.google.android.settings.intelligence/10118} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{9122790 com.google.android.projection.gearhead/10123} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{2a33608 com.google.android.uwb.resources/10177} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{e28e889 com.android.cts.ctsshim/10181} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{c24a1a1 com.google.android.wifi.resources/10185} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{85e0fc6 com.google.android.wifi.dialog/10186} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{1ff3b87 com.google.android.apps.wallpaper/10161} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{f39aab4 com.google.android.odad/10122} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{8c8b6dd com.android.settings.auto_generated_rro_product__/10028} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{11b6252 com.android.internal.systemui.navbar.gestural/10051} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{e0a0923 com.google.android.apps.youtube.music/10156} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{d20be20 com.android.bluetoothmidiservice/10107} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{d9ee3d9 com.android.storagemanager.auto_generated_rro_product__/10026} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{8e9519e com.google.android.cellbroadcastreceiver/10182} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{6a147f com.android.phone.auto_generated_rro_product__/10061} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{8a39c4c android.auto_generated_rro_product__/10069} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{610e495 com.android.internal.systemui.navbar.gestural_narrow_back/10052} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{b14e9aa com.google.android.inputmethod.latin/10140} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{a95799b android.auto_generated_rro_vendor__/10075} BLOCKED
+12-17 19:41:11.528   525   751 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{5943138 com.google.android.apps.restore/10119} BLOCKED
+12-17 19:41:11.533  5154  5154 V GraphicsEnvironment: ANGLE GameManagerService for com.motionsalt.downscaler: false
+12-17 19:41:11.533  5154  5154 V GraphicsEnvironment: com.motionsalt.downscaler is not listed in per-application setting
+12-17 19:41:11.536  5154  5154 W ziparchive: Unable to open '/data/app/~~EUEiGuGevS-aYN0klBNguQ==/com.motionsalt.downscaler.test-UiK-e7NnIP-ZNnP47yJAcw==/base.dm': No such file or directory
+12-17 19:41:11.536  5154  5154 W ziparchive: Unable to open '/data/app/~~EUEiGuGevS-aYN0klBNguQ==/com.motionsalt.downscaler.test-UiK-e7NnIP-ZNnP47yJAcw==/base.dm': No such file or directory
+12-17 19:41:11.546  5154  5154 W ziparchive: Unable to open '/data/app/~~C2r0IuLQVbKTorL63Z1sdA==/com.motionsalt.downscaler-sxhZulhQfDygc_rbwwl-vw==/base.dm': No such file or directory
+12-17 19:41:11.546  5154  5154 W ziparchive: Unable to open '/data/app/~~C2r0IuLQVbKTorL63Z1sdA==/com.motionsalt.downscaler-sxhZulhQfDygc_rbwwl-vw==/base.dm': No such file or directory
+12-17 19:41:11.952   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{20d8c88 com.android.cts.priv.ctsshim/10180} BLOCKED
+12-17 19:41:11.952   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{9c67621 com.google.android.youtube/10139} BLOCKED
+12-17 19:41:11.952   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{c346407 com.android.internal.display.cutout.emulation.corner/10025} BLOCKED
+12-17 19:41:11.952   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{d32e934 com.android.internal.display.cutout.emulation.double/10048} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{3f3535d com.google.android.googlequicksearchbox/10132} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{8ef04d2 com.google.android.onetimeinitializer/10126} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{da939a3 com.google.android.ext.shared/10101} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{7af64a0 com.android.internal.systemui.navbar.gestural_wide_back/10007} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{a16c859 com.android.virtualmachine.res/10183} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{a949c1e com.google.android.federatedcompute/10174} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{60bccff com.android.managedprovisioning.auto_generated_rro_product__/10024} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{7b62acc com.android.carrierconfig.auto_generated_rro_vendor__/10078} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{f629115 com.android.systemui.emulation.pixel_3_xl/10034} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{6a5c2a com.android.systemui.emulation.pixel_4_xl/10059} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{7da3a1b com.android.systemui.emulation.pixel_fold/10009} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{18127b8 com.android.simappdialog.auto_generated_rro_product__/10030} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{62a10f6 com.android.htmlviewer/10115} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{5585cf7 com.google.android.health.connect.backuprestore/10191} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{f54cdcd com.android.systemui.auto_generated_rro_product__/10031} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{75e4682 com.google.android.apps.messaging/10130} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{72bd193 com.google.android.soundpicker/10136} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{23535d0 com.google.android.marvin.talkbackoverlay/10077} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{5ed79c9 com.google.android.configupdater/10129} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{bae48ce com.android.internal.emulation.pixel_3a_xl/10044} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{b7f3ef com.android.internal.emulation.pixel_6_pro/10018} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{47fdefc com.android.internal.emulation.pixel_7_pro/10004} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{34ae985 com.android.internal.emulation.pixel_8_pro/10058} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{bea23da com.android.internal.emulation.pixel_3a/10053} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{e39e00b com.android.internal.emulation.pixel_4a/10011} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{469eee8 com.android.internal.emulation.pixel_6a/10023} BLOCKED
+12-17 19:41:11.953   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{7559901 com.android.internal.emulation.pixel_7a/10033} BLOCKED
+12-17 19:41:11.954   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{bd6a3a6 com.google.android.overlay.googlewebview/10049} BLOCKED
+12-17 19:41:11.954   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{8a471e7 com.google.android.hotspot2.osulogin/10187} BLOCKED
+12-17 19:41:11.954   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{8631194 com.android.simappdialog/10111} BLOCKED
+12-17 19:41:11.954   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{e01c43d com.android.internal.display.cutout.emulation.hole/10073} BLOCKED
+12-17 19:41:11.954   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{4b95432 com.android.internal.display.cutout.emulation.tall/10065} BLOCKED
+12-17 19:41:11.954   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{b3c4583 com.android.internal.systemui.navbar.threebutton/10068} BLOCKED
+12-17 19:41:11.954   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{c29b300 com.android.camera2/10145} BLOCKED
+12-17 19:41:11.954   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{44b6739 com.android.systemui.auto_generated_rro_vendor__/10076} BLOCKED
+12-17 19:41:11.955   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{ca4817e com.google.android.deskclock/10152} BLOCKED
+12-17 19:41:11.955   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{6f3b6df com.android.internal.systemui.navbar.twobutton/10020} BLOCKED
+12-17 19:41:11.955   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{6f6ff2c com.google.android.as/10125} BLOCKED
+12-17 19:41:11.955   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{f23df5 com.google.android.gm/10142} BLOCKED
+12-17 19:41:11.955   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{683378a com.android.internal.systemui.navbar.gestural_extra_wide_back/10045} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{f86e1fb com.android.systemui.emulation.pixel_3/10015} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{86ae218 com.android.systemui.emulation.pixel_4/10037} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{cf5c471 com.android.systemui.emulation.pixel_5/10071} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{6e54256 com.android.systemui.emulation.pixel_6/10074} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{e57a2d7 com.android.systemui.emulation.pixel_7/10072} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{83807c4 com.android.systemui.emulation.pixel_8/10070} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{7d136ad com.android.nfc.auto_generated_rro_product__/10027} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{98b2de2 com.android.printspooler/10103} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{7099573 com.android.emergency.auto_generated_rro_product__/10041} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{48fdc30 com.google.android.connectivity.resources.goldfish.overlay/10079} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{37790a9 com.android.dreams.basic/10104} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{3b2462e com.google.android.networkstack.tethering.emulator/10022} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{9de15cf com.android.providers.settings.auto_generated_rro_product__/10002} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{b4e8b5c com.google.android.as.oss/10121} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{40f8e65 com.android.traceur.auto_generated_rro_product__/10005} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{f20973a com.google.android.devicelockcontroller/10179} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{fd03feb com.google.android.dialer/10128} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{9e70148 com.android.internal.emulation.pixel_3/10046} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{f6fabe1 com.android.internal.emulation.pixel_4/10060} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{9f0ed06 com.android.internal.emulation.pixel_5/10012} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{c70efc7 com.android.internal.emulation.pixel_6/10038} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{ee9f4 com.android.internal.emulation.pixel_7/10067} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{85a251d com.android.internal.emulation.pixel_8/10039} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{71ed392 com.google.android.captiveportallogin/10114} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{182c163 com.android.musicfx/10088} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{12ab160 com.google.android.apps.docs/10153} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{ef16f65 com.google.android.apps.maps/10154} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{178f619 com.google.android.modulemetadata/10146} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{bd296de com.google.android.markup/10135} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{5610bf com.android.providers.settings.auto_generated_rro_vendor__/10080} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{79838c com.google.android.webview/10134} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{4014c78 com.google.android.rkpdapp/10176} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{6aa4f51 com.google.android.contacts/10155} BLOCKED
+12-17 19:41:11.956   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{454a3b6 com.android.server.telecom.auto_generated_rro_product__/10032} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{6af58b7 com.google.android.overlay.googleconfig/10055} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{a3ab824 com.android.chrome/10149} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{ef38f8d com.android.bips.auto_generated_rro_product__/10035} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{77f4542 com.google.android.apps.customization.pixel/10144} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{b56c953 com.google.android.tag/10082} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{e7d3290 com.google.android.overlay.permissioncontroller/10003} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{c169789 com.google.android.partnersetup/10124} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{4c0738e com.google.android.apps.wallpaper.nexus/10143} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{6faa7af com.google.android.apps.nexuslauncher/10169} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{82ae7bc com.google.android.nearby.halfsheet/10173} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{4482345 com.android.theme.font.notoserifsource/10066} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{9d43a9a com.google.android.safetycenter.resources/10170} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{6540fcb com.android.internal.display.cutout.emulation.waterfall/10040} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{9cc3a8 com.android.internal.systemui.navbar.transparent/10029} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{24caec1 com.google.android.connectivity.resources/10172} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{22b6666 com.android.providers.contacts.auto_generated_rro_product__/10019} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{e91dda7 com.google.android.feedback/10164} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{bce7254 com.google.android.printservice.recommendation/10110} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{eb475fd com.google.android.apps.photos/10141} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{84d61a9 com.google.android.calendar/10147} BLOCKED
+12-17 19:41:11.957   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{d7782f2 com.google.android.documentsui/10098} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{ef4ad43 com.android.systemui.emulation.pixel_3a_xl/10021} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{fca5fc0 com.android.systemui.emulation.pixel_6_pro/10063} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{d774f9 com.android.systemui.emulation.pixel_7_pro/10054} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{2f6dc3e com.android.systemui.emulation.pixel_8_pro/10001} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{2ada9f com.google.mainline.telemetry/10151} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{6d5b7ec com.android.carrierconfig.auto_generated_rro_product__/10064} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{39167b5 com.android.providers.partnerbookmarks/10100} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{d807e4a com.android.wallpaper.livepicker/10090} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{d6c81bb com.android.providers.telephony.auto_generated_rro_product__/10062} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{85c66d8 com.android.phone.auto_generated_rro_vendor__/10081} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{9bdca31 com.google.mainline.adservices/10137} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{c503516 com.android.imsserviceentitlement/10117} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{3577e97 com.google.android.healthconnect.controller/10190} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{49d1884 com.android.internal.emulation.pixel_2_xl/10016} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{e73d86d com.android.internal.emulation.pixel_3_xl/10056} BLOCKED
+12-17 19:41:11.958   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{4928ca2 com.android.internal.emulation.pixel_4_xl/10047} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{8b6d33 com.android.internal.emulation.pixel_fold/10006} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{f1538f0 com.android.bookmarkprovider/10113} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{d028e69 com.google.android.overlay.pixelconfigcommon/10014} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{fb0d0ee com.android.systemui.accessibility.accessibilitymenu.auto_generated_rro_product__/10050} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{405a98f com.android.systemui.emulation.pixel_3a/10013} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{3acf41c com.android.systemui.emulation.pixel_4a/10000} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{caca825 com.android.systemui.emulation.pixel_6a/10042} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{25d0dfa com.android.systemui.emulation.pixel_7a/10017} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{53d4fab com.google.android.settings.intelligence/10118} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{9122790 com.google.android.projection.gearhead/10123} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{2a33608 com.google.android.uwb.resources/10177} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{e28e889 com.android.cts.ctsshim/10181} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{c24a1a1 com.google.android.wifi.resources/10185} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{85e0fc6 com.google.android.wifi.dialog/10186} BLOCKED
+12-17 19:41:11.959   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{1ff3b87 com.google.android.apps.wallpaper/10161} BLOCKED
+12-17 19:41:11.960   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{f39aab4 com.google.android.odad/10122} BLOCKED
+12-17 19:41:11.960   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{8c8b6dd com.android.settings.auto_generated_rro_product__/10028} BLOCKED
+12-17 19:41:11.960   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{11b6252 com.android.internal.systemui.navbar.gestural/10051} BLOCKED
+12-17 19:41:11.960   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{e0a0923 com.google.android.apps.youtube.music/10156} BLOCKED
+12-17 19:41:11.960   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{d20be20 com.android.bluetoothmidiservice/10107} BLOCKED
+12-17 19:41:11.960   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{d9ee3d9 com.android.storagemanager.auto_generated_rro_product__/10026} BLOCKED
+12-17 19:41:11.960   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{8e9519e com.google.android.cellbroadcastreceiver/10182} BLOCKED
+12-17 19:41:11.960   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{6a147f com.android.phone.auto_generated_rro_product__/10061} BLOCKED
+12-17 19:41:11.960   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{8a39c4c android.auto_generated_rro_product__/10069} BLOCKED
+12-17 19:41:11.960   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{610e495 com.android.internal.systemui.navbar.gestural_narrow_back/10052} BLOCKED
+12-17 19:41:11.960   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{b14e9aa com.google.android.inputmethod.latin/10140} BLOCKED
+12-17 19:41:11.960   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{a95799b android.auto_generated_rro_vendor__/10075} BLOCKED
+12-17 19:41:11.960   525  2865 I AppsFilter: interaction: PackageSetting{a18f02b com.motionsalt.downscaler/10192} -> PackageSetting{5943138 com.google.android.apps.restore/10119} BLOCKED
+12-17 19:41:11.962  5154  5154 I AndroidJUnitRunner: newApplication com.motionsalt.downscaler.MsdApp
+12-17 19:41:12.123  5154  5176 I TestRequestBuilder: Scanning classpath to find tests in paths [/data/app/~~EUEiGuGevS-aYN0klBNguQ==/com.motionsalt.downscaler.test-UiK-e7NnIP-ZNnP47yJAcw==/base.apk]
+12-17 19:41:12.478  5154  5176 W ScanningTestLoader: Could not load class: androidx.test.uiautomator.UiAutomatorInstrumentationTestRunner
+12-17 19:41:12.478  5154  5176 W ScanningTestLoader: java.lang.ClassNotFoundException: androidx.test.uiautomator.UiAutomatorInstrumentationTestRunner
+12-17 19:41:12.478  5154  5176 W ScanningTestLoader: Caused by: java.lang.ClassNotFoundException: androidx.test.uiautomator.UiAutomatorInstrumentationTestRunner
+12-17 19:41:12.478  5154  5176 W ScanningTestLoader: Caused by: java.lang.NoClassDefFoundError: Failed resolution of: Landroid/test/InstrumentationTestRunner;
+12-17 19:41:12.478  5154  5176 W ScanningTestLoader: Caused by: java.lang.ClassNotFoundException: Didn't find class "android.test.InstrumentationTestRunner" on path: DexPathList[[zip file "/data/app/~~EUEiGuGevS-aYN0klBNguQ==/com.motionsalt.downscaler.test-UiK-e7NnIP-ZNnP47yJAcw==/base.apk", zip file "/data/app/~~C2r0IuLQVbKTorL63Z1sdA==/com.motionsalt.downscaler-sxhZulhQfDygc_rbwwl-vw==/base.apk"],nativeLibraryDirectories=[/data/app/~~EUEiGuGevS-aYN0klBNguQ==/com.motionsalt.downscaler.test-UiK-e7NnIP-ZNnP47yJAcw==/lib/x86_64, /data/app/~~C2r0IuLQVbKTorL63Z1sdA==/com.motionsalt.downscaler-sxhZulhQfDygc_rbwwl-vw==/lib/x86_64, /data/app/~~EUEiGuGevS-aYN0klBNguQ==/com.motionsalt.downscaler.test-UiK-e7NnIP-ZNnP47yJAcw==/base.apk!/lib/x86_64, /data/app/~~C2r0IuLQVbKTorL63Z1sdA==/com.motionsalt.downscaler-sxhZulhQfDygc_rbwwl-vw==/base.apk!/lib/x86_64, /system/lib64, /system_ext/lib64]]
+12-17 19:41:12.480  5154  5176 W ScanningTestLoader: Caused by: java.lang.ClassNotFoundException: Didn't find class "android.test.InstrumentationTestCase" on path: DexPathList[[zip file "/data/app/~~EUEiGuGevS-aYN0klBNguQ==/com.motionsalt.downscaler.test-UiK-e7NnIP-ZNnP47yJAcw==/base.apk", zip file "/data/app/~~C2r0IuLQVbKTorL63Z1sdA==/com.motionsalt.downscaler-sxhZulhQfDygc_rbwwl-vw==/base.apk"],nativeLibraryDirectories=[/data/app/~~EUEiGuGevS-aYN0klBNguQ==/com.motionsalt.downscaler.test-UiK-e7NnIP-ZNnP47yJAcw==/lib/x86_64, /data/app/~~C2r0IuLQVbKTorL63Z1sdA==/com.motionsalt.downscaler-sxhZulhQfDygc_rbwwl-vw==/lib/x86_64, /data/app/~~EUEiGuGevS-aYN0klBNguQ==/com.motionsalt.downscaler.test-UiK-e7NnIP-ZNnP47yJAcw==/base.apk!/lib/x86_64, /data/app/~~C2r0IuLQVbKTorL63Z1sdA==/com.motionsalt.downscaler-sxhZulhQfDygc_rbwwl-vw==/base.apk!/lib/x86_64, /system/lib64, /system_ext/lib64]]
+12-17 19:41:12.502  5154  5176 I TestRunner: run started: 2 tests
+12-17 19:41:12.503  5154  5176 I TestRunner: started: separateFinishedAndFailedNotificationsPostOnExpectedChannels(com.motionsalt.downscaler.NotificationInstrumentedTest)
+12-17 19:41:12.555  5154  5176 I UiAutomationPermGranter: Attempting to grant android.permission.POST_NOTIFICATIONS to com.motionsalt.downscaler
+12-17 19:41:12.616  5154  5176 I TestRunner: finished: separateFinishedAndFailedNotificationsPostOnExpectedChannels(com.motionsalt.downscaler.NotificationInstrumentedTest)
+12-17 19:41:12.619  5154  5176 I TestRunner: started: notificationAppearsAndEachButtonWorks(com.motionsalt.downscaler.NotificationInstrumentedTest)
+12-17 19:41:12.794   525   525 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|483267|null|10192
+12-17 19:41:12.801   525   525 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|677082|null|10192
+12-17 19:41:12.906   525  2504 W JobScheduler: Job didn't exist in JobStore: 84610d4 #u0a155/7 com.google.android.contacts/com.google.android.apps.contacts.shortcut.ShortcutJobService
+12-17 19:41:13.059   525   525 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|4201|null|10192
+12-17 19:41:13.145   525   525 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|4201|null|10192
+12-17 19:41:13.147   525   525 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|4201|null|10192
+12-17 19:41:13.257   525   525 E NotificationService: Muting recently noisy 0|com.motionsalt.downscaler|588048|null|10192
+12-17 19:41:13.608  5154  5176 I TestRunner: finished: notificationAppearsAndEachButtonWorks(com.motionsalt.downscaler.NotificationInstrumentedTest)
+12-17 19:41:13.611  5154  5176 I TestRunner: run finished: 2 tests, 0 failed, 0 ignored
+12-17 19:41:13.655   525   525 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|4201|null|10192
+12-17 19:41:13.671   525   751 I ActivityManager: Force stopping com.motionsalt.downscaler appid=10192 user=0: finished inst
+12-17 19:41:13.675  5114  5114 I AndroidRuntime: VM exiting with result code 0.
+12-17 19:41:13.680   525   751 I ActivityManager: Killing 5154:com.motionsalt.downscaler/u0a192 (adj 0): stop com.motionsalt.downscaler due to finished inst
+12-17 19:41:13.794   525  3275 V ActivityManager: Got obituary of 5154:com.motionsalt.downscaler
+12-17 19:41:13.921   525  2845 W JobScheduler: Job didn't exist in JobStore: 5c49a48 #u0a155/100004 com.google.android.contacts/androidx.work.impl.background.systemjob.SystemJobService
+12-17 19:41:14.482   525   552 I ActivityManager: Force stopping com.motionsalt.downscaler appid=10192 user=-1: deletePackageX
+12-17 19:41:14.516   525   576 I PermissionManager: Removing permission com.motionsalt.downscaler.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION that used to be declared by com.motionsalt.downscaler
+12-17 19:41:14.592   525   576 I ActivityManager: Force stopping com.motionsalt.downscaler appid=10192 user=0: pkg removed
+12-17 19:41:14.632  1054  1054 D CarrierSvcBindHelper: onPackageRemoved: com.motionsalt.downscaler
+12-17 19:41:14.636   525   609 I RollbackManager: broadcast=ACTION_PACKAGE_FULLY_REMOVED pkg=com.motionsalt.downscaler
+12-17 19:41:14.652   525   634 V StorageManagerService: Package com.motionsalt.downscaler does not have legacy storage
+12-17 19:41:14.652   525   757 W WifiService: Couldn't get PackageInfo for package:com.motionsalt.downscaler
+12-17 19:41:14.652   525   757 D WifiService: Remove settings for package:com.motionsalt.downscaler
+12-17 19:41:14.652   525   757 D WifiConfigManager: Remove all networks for app ApplicationInfo{8782071 com.motionsalt.downscaler}
+12-17 19:41:14.691   525   757 I PasspointManager: No app ops listener found for com.motionsalt.downscaler
+12-17 19:41:14.701   525   757 W WifiService: Couldn't get PackageInfo for package:com.motionsalt.downscaler
+12-17 19:41:14.702   525   757 D WifiService: Remove settings for package:com.motionsalt.downscaler
+12-17 19:41:14.702   525   757 D WifiConfigManager: Remove all networks for app ApplicationInfo{e284cbf com.motionsalt.downscaler}
+12-17 19:41:14.709   525   552 I ActivityManager: Force stopping com.motionsalt.downscaler.test appid=10193 user=-1: deletePackageX
+12-17 19:41:14.713   525   757 I PasspointManager: No app ops listener found for com.motionsalt.downscaler
+12-17 19:41:14.803   525   525 I Telecom : CarModeTracker: Package com.motionsalt.downscaler is not tracked.: SSH.oR@ATY🔒
+12-17 19:41:14.865   525   576 I ActivityManager: Force stopping com.motionsalt.downscaler.test appid=10193 user=0: pkg removed
+12-17 19:41:14.868   525   525 I ConditionProviders: Disallowing condition provider com.motionsalt.downscaler (userSet: true)
+12-17 19:41:14.936  1600  2305 D MediaProvider: Deleted 0 Android/media items belonging to com.motionsalt.downscaler on /data/user/0/com.google.android.providers.media.module/databases/external.db
+12-17 19:41:14.962  1054  1054 D CarrierSvcBindHelper: onPackageRemoved: com.motionsalt.downscaler.test
+12-17 19:41:14.977   525   757 W WifiService: Couldn't get PackageInfo for package:com.motionsalt.downscaler.test
+12-17 19:41:14.977   525   757 D WifiService: Remove settings for package:com.motionsalt.downscaler.test
+12-17 19:41:14.978   525   757 D WifiConfigManager: Remove all networks for app ApplicationInfo{3b9a5e9 com.motionsalt.downscaler.test}
+12-17 19:41:14.985   525   757 I PasspointManager: No app ops listener found for com.motionsalt.downscaler.test
+12-17 19:41:14.985  1600  2305 D MediaGrants: Removed 0 media_grants for 0 user for com.motionsalt.downscaler. Reason: Package orphaned
+12-17 19:41:15.013   525   634 V StorageManagerService: Package com.motionsalt.downscaler.test does not have legacy storage
+12-17 19:41:15.013   525   757 W WifiService: Couldn't get PackageInfo for package:com.motionsalt.downscaler.test
+12-17 19:41:15.013   525   757 D WifiService: Remove settings for package:com.motionsalt.downscaler.test
+12-17 19:41:15.013   525   757 D WifiConfigManager: Remove all networks for app ApplicationInfo{63f01df com.motionsalt.downscaler.test}
+12-17 19:41:15.017   525   609 I RollbackManager: broadcast=ACTION_PACKAGE_FULLY_REMOVED pkg=com.motionsalt.downscaler.test
+12-17 19:41:15.055   525   525 I Telecom : CarModeTracker: Package com.motionsalt.downscaler.test is not tracked.: SSH.oR@ATk🔒
+12-17 19:41:15.065  1103  1103 D Launcher.Model: package removed received com.motionsalt.downscaler
+12-17 19:41:15.066  1103  1156 D PackageUpdatedTask: Removing app iconcom.motionsalt.downscaler
+12-17 19:41:15.071   525   757 I PasspointManager: No app ops listener found for com.motionsalt.downscaler.test
+12-17 19:41:15.072  1103  1156 D ModelWriter: removing items from db . Reason: [removed because the corresponding package or component is removed. mOp=3 removedPackages=[com.motionsalt.downscaler] removedComponents=[]]
+12-17 19:41:15.081  1603  1603 I AiAiEcho: AppFetcherImplV2 onPackageRemoved com.motionsalt.downscaler.
+12-17 19:41:15.097   525   525 I ConditionProviders: Disallowing condition provider com.motionsalt.downscaler.test (userSet: true)
+12-17 19:41:15.350   838   838 D PersistedStoragePackageUninstalledReceiver: Received android.intent.action.PACKAGE_FULLY_REMOVED for com.motionsalt.downscaler for u0
+12-17 19:41:15.358  1600  2305 D MediaProvider: Deleted 0 Android/media items belonging to com.motionsalt.downscaler.test on /data/user/0/com.google.android.providers.media.module/databases/external.db
+12-17 19:41:15.361  1600  2305 D MediaGrants: Removed 0 media_grants for 0 user for com.motionsalt.downscaler.test. Reason: Package orphaned
+12-17 19:41:15.394   838   838 D PersistedStoragePackageUninstalledReceiver: Received android.intent.action.PACKAGE_FULLY_REMOVED for com.motionsalt.downscaler.test for u0
+12-17 19:41:15.551  1103  1103 D Launcher.Model: package removed received com.motionsalt.downscaler.test
+12-17 19:41:15.551  1103  1156 D PackageUpdatedTask: Removing app iconcom.motionsalt.downscaler.test
+12-17 19:41:15.554  1103  1156 D ModelWriter: removing items from db . Reason: [removed because the corresponding package or component is removed. mOp=3 removedPackages=[com.motionsalt.downscaler.test] removedComponents=[]]
+12-17 19:41:15.558  1603  1603 I AiAiEcho: AppFetcherImplV2 onPackageRemoved com.motionsalt.downscaler.test.
+=== ./app/build/outputs/androidTest-results/connected/debug/TEST-test(AVD) - 14.xml
+<?xml version='1.0' encoding='UTF-8' ?>
+<testsuites tests="2" failures="0" errors="0" skipped="0" time="0.000" timestamp="2026-12-17T19:41:13" hostname="localhost">
+  <testsuite name="com.motionsalt.downscaler.NotificationInstrumentedTest" tests="2" failures="0" errors="0" skipped="0" time="1.011" timestamp="2026-12-17T19:41:13" hostname="localhost">
+    <properties>
+      <property name="device" value="emulator-5554" />
+    </properties>
+    <testcase name="separateFinishedAndFailedNotificationsPostOnExpectedChannels" classname="com.motionsalt.downscaler.NotificationInstrumentedTest" time="0.023" />
+    <testcase name="notificationAppearsAndEachButtonWorks" classname="com.motionsalt.downscaler.NotificationInstrumentedTest" time="0.988" />
+  </testsuite>
+</testsuites>
