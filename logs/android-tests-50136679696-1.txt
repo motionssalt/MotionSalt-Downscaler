@@ -1,0 +1,210 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.7.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core:processResources NO-SOURCE
+> Task :core:processTestResources NO-SOURCE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:processDebugNavigationResources
+> Task :app:javaPreCompileDebug
+> Task :app:mapDebugSourceSetPaths
+> Task :app:checkDebugAarMetadata
+> Task :app:compileDebugNavigationResources
+> Task :app:parseDebugLocalResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :app:generateDebugRFile
+> Task :app:mergeDebugResources
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:processDebugManifestForPackage
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets
+
+> Task :app:mergeDebugUnitTestManifest
+/home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest888113783009112234.xml:27:5-85:19 Warning:
+	application@android:usesCleartextTraffic was tagged at tempFile2ProcessTestManifest888113783009112234.xml:27 to replace other declarations but no other declaration present
+
+> Task :app:processDebugUnitTestManifest
+> Task :app:processDebugResources
+> Task :app:packageDebugUnitTestForUnitTest
+> Task :app:generateDebugUnitTestConfig
+
+> Task :core:compileKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/main/kotlin/com/motionsalt/core/dl/SegmentedDownloader.kt:144:40 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+
+> Task :core:compileJava NO-SOURCE
+> Task :core:classes UP-TO-DATE
+> Task :core:jar
+> Task :core:compileTestKotlin
+> Task :core:compileTestJava NO-SOURCE
+> Task :core:testClasses UP-TO-DATE
+
+> Task :core:test
+
+ActionsModelsTest > formatters handle bytes, eta, savings and source validation PASSED
+
+ActionsModelsTest > job record tracks handover generation, lease, needs_attention, split packages and uuid ids PASSED
+
+ActionsModelsTest > job config normalizes mp4 embed to external srt and round-trips json PASSED
+
+ActionsModelsTest > job record parses private release timeline, savings and display names PASSED
+
+AppInfoTest > versionCodesOnlyGrow PASSED
+
+AppInfoTest > versionLineShowsNameAndCode PASSED
+
+GitHubProcessingClientTest > public storage is rejected and findProcessingRun picks newest matching run PASSED
+
+GitHubProcessingClientTest > private asset redirect never receives PAT and bytes are verified PASSED
+
+GitHubProcessingClientTest > stageProcessingJob is idempotent on identical content and rejects conflict PASSED
+
+GitHubProcessingClientTest > verifyAndSetup checks secret state and auto-creates missing private storage PASSED
+
+GitHubProcessingClientTest > unexpected signed download location is not followed PASSED
+
+GitHubProcessingClientTest > only storage sees sources and workflow receives only opaque ID PASSED
+
+RangeSelectionTest > rangeFromAnchorUpwardSelectsEveryRowBetween PASSED
+
+RangeSelectionTest > longPressOnSelectedRowDeselectsWhatTheDragCovers PASSED
+
+RangeSelectionTest > anchorOnUnselectedRowDeselectsTheRange PASSED
+
+RangeSelectionTest > rangeExtendsAndShrinksWithoutTouchingOtherRows PASSED
+
+RangeSelectionTest > rangeFromAnchorDownwardSelectsEveryRowBetween PASSED
+
+RangeSelectionTest > staleAnchorOutsideListFallsBackToPlainLongPress PASSED
+
+RangeSelectionTest > longPressOnUnselectedRowStartsAdding PASSED
+
+RangeSelectionTest > dragDownAddsRowsAndDragBackShrinks PASSED
+
+RangeSelectionTest > pressingTheAnchorItselfActsAsToggleStart PASSED
+
+RangeSelectionTest > indicesAreClampedWhenFingerLeavesTheList PASSED
+
+SavePolicyTest > uniqueNamesNeverOverwrite PASSED
+
+SavePolicyTest > spaceCheckKeepsAMargin PASSED
+
+SavePolicyTest > oldAndroidNeedsLegacyWritePermission PASSED
+
+SavePolicyTest > requestsOnlyVideoMediaPermissionNeverAllFiles PASSED
+
+SavePolicyTest > videoGoesToMoviesFolderAndOthersToDownloadsOnAndroid10Plus PASSED
+
+SavePolicyTest > mediaAccessStatusPerApi PASSED
+
+SplitStorageAndDeleteTest > manifest validation rejects gaps and size mismatch PASSED
+
+SplitStorageAndDeleteTest > public direct download streams bytes without authorization header PASSED
+
+SplitStorageAndDeleteTest > guarded delete refuses decoy tag, unowned job, and release id mismatch, and verifies 404 for owned UUID job PASSED
+
+SplitStorageAndDeleteTest > split reassembly succeeds on exact limit and one-byte-over and deletes parts PASSED
+
+SplitStorageAndDeleteTest > split resume detects already verified part and rejects missing or corrupt part PASSED
+
+TorrentParserTest > parses and formats select_files specs PASSED
+
+TorrentParserTest > parses single file torrent with infohash PASSED
+
+TorrentParserTest > parses multi file torrent and identifies videos PASSED
+
+> Task :app:compileDebugKotlin FAILED
+e: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/dl/DownloadHost.kt:28:51 Argument type mismatch: actual type is 'Int', but 'Long' was expected.
+
+> Task :core:test
+
+LinkUpdateTest > link expires mid-download, user updates link, finishes without re-fetching completed bytes FAILED
+    java.lang.AssertionError: range 0-4095 re-fetched completed 0-524288
+        at org.junit.Assert.fail(Assert.java:89)
+        at org.junit.Assert.assertTrue(Assert.java:42)
+        at org.junit.Assert.assertFalse(Assert.java:65)
+        at com.motionsalt.core.dl.LinkUpdateTest$link expires mid-download, user updates link, finishes without re-fetching completed bytes$1.invokeSuspend(LinkUpdateTest.kt:111)
+        at kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:34)
+        at kotlinx.coroutines.internal.ScopeCoroutine.afterResume(Scopes.kt:35)
+        at kotlinx.coroutines.AbstractCoroutine.resumeWith(AbstractCoroutine.kt:101)
+        at kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:47)
+        at kotlinx.coroutines.DispatchedTask.run(DispatchedTask.kt:100)
+        at kotlinx.coroutines.EventLoopImplBase.processNextEvent(EventLoop.common.kt:263)
+        at kotlinx.coroutines.BlockingCoroutine.joinBlocking(Builders.kt:94)
+        at kotlinx.coroutines.BuildersKt__BuildersKt.runBlocking(Builders.kt:70)
+        at kotlinx.coroutines.BuildersKt.runBlocking(Unknown Source)
+        at kotlinx.coroutines.BuildersKt__BuildersKt.runBlocking$default(Builders.kt:48)
+        at kotlinx.coroutines.BuildersKt.runBlocking$default(Unknown Source)
+        at com.motionsalt.core.dl.LinkUpdateTest.link expires mid-download, user updates link, finishes without re-fetching completed bytes(LinkUpdateTest.kt:61)
+
+LinkUpdateTest > confirmed restart clears progress PASSED
+
+LinkUpdateTest > apply link keeps segments and clears expiry flags PASSED
+
+LinkUpdateTest > fresh asset keeps segments and drops stale url PASSED
+
+LinkUpdateTest > normalize accepts http and https only PASSED
+
+LinkUpdateTest > auto refresh replaces an expired link silently PASSED
+
+SegmentedDownloaderBenchmarkTest > benchmarkConnectionCounts1_4_8_16_32_vsOldSingleStream STANDARD_OUT
+    BENCH_R1 old_single: 1.00 MiB/s (7.990s)
+    BENCH_R1 conns= 1: 0.97 MiB/s (8.288s), tcp_sockets=1, http_reqs=2
+    BENCH_R1 conns= 4: 3.86 MiB/s (2.075s), tcp_sockets=3, http_reqs=5
+    BENCH_R1 conns= 8: 7.90 MiB/s (1.013s), tcp_sockets=4, http_reqs=9
+    BENCH_R1 conns=16: 15.20 MiB/s (0.526s), tcp_sockets=8, http_reqs=17
+    BENCH_R1 conns=32: 27.18 MiB/s (0.294s), tcp_sockets=16, http_reqs=33
+
+SegmentedDownloaderBenchmarkTest > benchmarkConnectionCounts1_4_8_16_32_vsOldSingleStream PASSED
+
+SegmentedDownloaderTest > dynamic half splitting balances slow worker and completes preallocated file without merge PASSED
+
+SegmentedDownloaderTest > pause stops within 1s, keeps bytes, and resume produces byte-identical file PASSED
+
+SegmentedDownloaderTest > resume after simulated app kill and network change produces byte-identical file PASSED
+
+SegmentedDownloaderTest > non-range server falls back cleanly to 1 connection PASSED
+
+SegmentedDownloaderTest > expired link triggers auto-refresh or LinkExpired, and Update Link verifies sample bytes PASSED
+
+48 tests completed, 1 failed
+
+> Task :core:test FAILED
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1797535202253.json
+
+[Incubating] Problems report is available at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/build/reports/problems/problems-report.html
+
+FAILURE: Build completed with 2 failures.
+
+1: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':app:compileDebugKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+==============================================================================
+
+2: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':core:test'.
+> There were failing tests. See the report at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+==============================================================================
+
+BUILD FAILED in 53s
+28 actionable tasks: 28 executed
