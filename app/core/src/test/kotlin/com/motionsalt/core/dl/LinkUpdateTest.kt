@@ -72,7 +72,7 @@ class LinkUpdateTest {
                 val start = spec[0].toInt()
                 val end = spec[1].toInt().coerceAtMost(size - 1)
                 if (path.startsWith("/dying") && start >= size / 2) {
-                    return MockResponse().setResponseCode(403).setBody("expired")
+                    return MockResponse().setResponseCode(403).setBody("expired").setHeadersDelay(1500, TimeUnit.MILLISECONDS)
                 }
                 if (path.startsWith("/fresh") && phase2.get() == 1 && !(start == 0 && end == 0)) ranges.add(start to end)
                 return MockResponse().setResponseCode(206)
