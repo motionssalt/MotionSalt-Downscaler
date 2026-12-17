@@ -164,4 +164,13 @@ object DownloadNotifications {
     fun clearProgress(ctx: Context) {
         runCatching { NotificationManagerCompat.from(ctx).cancel(NOTIF_ID_PROGRESS) }
     }
+
+    fun clearForDownloadIds(ctx: Context, ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val nmc = NotificationManagerCompat.from(ctx)
+        ids.forEach { id ->
+            runCatching { nmc.cancel(idFor("done", id)) }
+            runCatching { nmc.cancel(idFor("failed", id)) }
+        }
+    }
 }

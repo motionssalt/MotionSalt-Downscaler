@@ -66,8 +66,14 @@ object Destinations {
 
     fun delete(c: Context, uri: Uri) {
         runCatching {
-            if (uri.scheme == "file") File(uri.path!!).delete()
-            else DocumentsContract.deleteDocument(c.contentResolver, uri)
+            if (uri.scheme == "file") {
+                File(uri.path!!).delete()
+            } else {
+                val docDeleted = runCatching { DocumentsContract.deleteDocument(c.contentResolver, uri) }.getOrDefault(false)
+                if (!docDeleted) {
+                    runCatching { c.contentResolver.delete(uri, null, null) }
+                }
+            }
         }
     }
 

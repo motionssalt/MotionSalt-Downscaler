@@ -25,7 +25,9 @@ import com.motionsalt.core.GitHubClient
 import com.motionsalt.core.JobConfig
 import com.motionsalt.core.JobRecord
 import com.motionsalt.core.LocalLogEntry
+import com.motionsalt.core.BulkDeleteReport
 import com.motionsalt.core.ParsedTorrent
+import com.motionsalt.core.ProjectDeleteOutcome
 import com.motionsalt.core.Redaction
 import com.motionsalt.core.JobResultSelectionState
 import com.motionsalt.core.ReleaseAsset
@@ -98,6 +100,8 @@ data class ActionsUiState(
     val downloadConnections: Int = DownloadMetadata.DEFAULT_CONNECTIONS,
     val storageWarnGb: Int = ActionsDefaults.DEFAULT_STORAGE_WARN_GB,
     val activeInspectJobId: String? = null,
+    val bulkDeleting: Boolean = false,
+    val bulkDeleteReport: BulkDeleteReport? = null,
 ) {
     val isConnected: Boolean get() = hasPat && connection != null
     val selectedJob: JobRecord? get() = selectedJobId?.let { id -> jobs.firstOrNull { it.jobId == id } }
@@ -769,46 +773,200 @@ object ActionsRepository {
         }
     }
 
-    fun deleteRemoteJob(jobId: String) {
+    fun clearBulkDeleteReport() {
+        _state.update { it.copy(bulkDeleteReport = null) }
+    }
+
+    private fun cancelActiveDownloadsAndNotifsForJob(jobId: String) {
+        val ctx = appContext
+        val jobItems = _state.value.downloads.filter { it.jobId == jobId }
+        val nonDoneIds = jobItems.filter { it.state != DownloadItemState.Done }.map { it.id }
+        nonDoneIds.forEach { id -> removeDownload(id) }
+        if (::metadataStore.isInitialized) {
+            metadataStore.loadAll()
+                .filter { it.jobId == jobId }
+                .forEach { meta ->
+                    runCatching { File(meta.partialFilePath).delete() }
+                    metadataStore.delete(meta.id)
+                }
+        }
+        if (ctx != null) {
+            DownloadNotifications.clearForDownloadIds(ctx, jobItems.map { it.id })
+        }
+        refreshDownloadNotification()
+        synchronized(queueLock) { pumpQueueLocked() }
+    }
+
+    private fun deleteSavedPhoneVideosForJob(jobId: String) {
+        val ctx = appContext
+        val doneItems = _state.value.downloads.filter { it.jobId == jobId && it.state == DownloadItemState.Done }
+        if (doneItems.isEmpty()) return
+        if (ctx != null) {
+            doneItems.forEach { item ->
+                item.savedUri?.let { uriStr -> Destinations.delete(ctx, Uri.parse(uriStr)) }
+            }
+            DownloadNotifications.clearForDownloadIds(ctx, doneItems.map { it.id })
+        }
+        val doneIds = doneItems.mapTo(HashSet()) { it.id }
+        _state.update { s ->
+            val next = s.downloads.filterNot { it.id in doneIds }
+            prefs.saveDownloadsCache(next)
+            s.copy(downloads = next)
+        }
+        refreshDownloadNotification()
+    }
+
+    private fun performRemoteProjectDelete(
+        conn: ActionsConnection,
+        pat: String,
+        job: JobRecord,
+        knownIds: Set<String>,
+        deletePhoneVideos: Boolean,
+    ): ProjectDeleteOutcome {
+        return try {
+            cancelActiveDownloadsAndNotifsForJob(job.jobId)
+            if (job.isActive) {
+                val rid = job.runId ?: runCatching {
+                    client.findProcessingRun(pat, conn.processorOwner, conn.processorRepo, job.jobId)
+                }.getOrNull()
+                if (rid != null) {
+                    runCatching { client.cancelWorkflowRun(pat, conn.processorOwner, conn.processorRepo, rid) }
+                }
+            }
+            val isUuid = ActionsDefaults.UUID_TAG_REGEX.matches("job-${job.jobId}")
+            val res = client.deleteProcessingReleaseChecked(
+                pat = pat,
+                storageOwner = conn.storageOwner,
+                storageRepo = conn.storageRepo,
+                jobId = job.jobId,
+                expectedReleaseId = job.releaseId,
+                knownJobIds = knownIds,
+                requireUuidTag = isUuid,
+            )
+            if (!res.deleted) {
+                val err = res.error ?: "Remote cleanup did not complete."
+                upsertJob(job.copy(deleteError = err))
+                log("ERROR", "Delete check failed for ${job.jobId}: $err")
+                return ProjectDeleteOutcome(job.jobId, job.displayTitle, succeeded = false, error = err)
+            }
+            if (deletePhoneVideos) {
+                deleteSavedPhoneVideosForJob(job.jobId)
+            }
+            _state.update { s ->
+                val next = s.jobs.filterNot { it.jobId == job.jobId }
+                prefs.saveJobsCache(next)
+                s.copy(
+                    jobs = next,
+                    selectedJobId = if (s.selectedJobId == job.jobId) null else s.selectedJobId,
+                )
+            }
+            log("INFO", "Confirmed deletion of release, tag, and state files for job ${job.jobId}.")
+            ProjectDeleteOutcome(job.jobId, job.displayTitle, succeeded = true)
+        } catch (t: Throwable) {
+            val msg = safeErr(t)
+            upsertJob(job.copy(deleteError = msg))
+            log("ERROR", "Could not delete remote release for ${job.jobId}: $msg")
+            ProjectDeleteOutcome(job.jobId, job.displayTitle, succeeded = false, error = msg)
+        }
+    }
+
+    fun deleteRemoteJob(jobId: String, deletePhoneVideos: Boolean = false) {
         val conn = _state.value.connection ?: return
         val job = _state.value.jobs.firstOrNull { it.jobId == jobId } ?: return
         val knownIds = _state.value.jobs.mapTo(HashSet()) { it.jobId }
         scope.launch {
-            try {
-                val pat = currentPat()
-                val isUuid = ActionsDefaults.UUID_TAG_REGEX.matches("job-$jobId")
-                val res = client.deleteProcessingReleaseChecked(
-                    pat = pat,
-                    storageOwner = conn.storageOwner,
-                    storageRepo = conn.storageRepo,
-                    jobId = jobId,
-                    expectedReleaseId = job.releaseId,
-                    knownJobIds = knownIds,
-                    requireUuidTag = isUuid,
-                )
-                if (!res.deleted) {
-                    val err = res.error ?: "Remote cleanup did not complete."
-                    upsertJob(job.copy(deleteError = err))
-                    _state.update { it.copy(notice = "Delete failed: $err") }
-                    log("ERROR", "Delete check failed for $jobId: $err")
-                    return@launch
-                }
-                _state.update { s ->
-                    val next = s.jobs.filterNot { it.jobId == jobId }
-                    prefs.saveJobsCache(next)
-                    s.copy(
-                        jobs = next,
-                        selectedJobId = if (s.selectedJobId == jobId) null else s.selectedJobId,
-                        notice = "Confirmed: private release, tag, and job files deleted from GitHub.",
-                    )
-                }
-                log("INFO", "Confirmed deletion of release, tag, and state files for job $jobId.")
-            } catch (t: Throwable) {
+            val pat = runCatching { currentPat() }.getOrElse { t ->
                 val msg = safeErr(t)
                 upsertJob(job.copy(deleteError = msg))
                 _state.update { it.copy(notice = "Delete failed: $msg") }
-                log("ERROR", "Could not delete remote release for $jobId: $msg")
+                return@launch
             }
+            val outcome = performRemoteProjectDelete(conn, pat, job, knownIds, deletePhoneVideos)
+            _state.update {
+                it.copy(
+                    notice = if (outcome.succeeded) {
+                        "Confirmed: private release, tag, and job files deleted from GitHub."
+                    } else {
+                        "Delete failed: ${outcome.error ?: "Remote cleanup did not complete."}"
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * R8: Delete several projects at once. Cancels active downloads, partial files, and notifications
+     * for those projects, deletes remote GitHub releases/tags/state files, optionally deletes
+     * already-downloaded videos from phone only when [deletePhoneVideos] is true, and continues past
+     * partial failures so remaining projects still delete and failed ones can be retried.
+     */
+    fun deleteProjects(
+        jobIds: Collection<String>,
+        deletePhoneVideos: Boolean = false,
+        onComplete: (BulkDeleteReport) -> Unit = {},
+    ) {
+        val uniqueIds = jobIds.distinct()
+        if (uniqueIds.isEmpty()) return
+        val conn = _state.value.connection
+        val jobsSnapshot = _state.value.jobs
+        val targets = uniqueIds.mapNotNull { id -> jobsSnapshot.firstOrNull { it.jobId == id } }
+        if (targets.isEmpty()) return
+        val knownIds = jobsSnapshot.mapTo(HashSet()) { it.jobId }
+
+        _state.update { it.copy(bulkDeleting = true, bulkDeleteReport = null) }
+        scope.launch {
+            val pat = runCatching { currentPat() }.getOrElse { t ->
+                val msg = safeErr(t)
+                val failures = targets.map { job ->
+                    upsertJob(job.copy(deleteError = msg))
+                    ProjectDeleteOutcome(job.jobId, job.displayTitle, succeeded = false, error = msg)
+                }
+                val report = BulkDeleteReport(
+                    attemptedIds = targets.map { it.jobId },
+                    succeededIds = emptyList(),
+                    failures = failures,
+                    deletePhoneVideos = deletePhoneVideos,
+                )
+                _state.update { it.copy(bulkDeleting = false, bulkDeleteReport = report, notice = "Delete failed: $msg") }
+                withContext(Dispatchers.Main) { onComplete(report) }
+                return@launch
+            }
+            if (conn == null) {
+                val msg = "Not connected to GitHub."
+                val failures = targets.map { ProjectDeleteOutcome(it.jobId, it.displayTitle, succeeded = false, error = msg) }
+                val report = BulkDeleteReport(targets.map { it.jobId }, emptyList(), failures, deletePhoneVideos)
+                _state.update { it.copy(bulkDeleting = false, bulkDeleteReport = report, notice = msg) }
+                withContext(Dispatchers.Main) { onComplete(report) }
+                return@launch
+            }
+
+            // Cancel active downloads & running workflows up-front so no 404 races happen mid-delete
+            targets.forEach { cancelActiveDownloadsAndNotifsForJob(it.jobId) }
+
+            val outcomes = targets.map { job ->
+                performRemoteProjectDelete(conn, pat, job, knownIds, deletePhoneVideos)
+            }
+            val succeededIds = outcomes.filter { it.succeeded }.map { it.jobId }
+            val failures = outcomes.filterNot { it.succeeded }
+            val report = BulkDeleteReport(
+                attemptedIds = targets.map { it.jobId },
+                succeededIds = succeededIds,
+                failures = failures,
+                deletePhoneVideos = deletePhoneVideos,
+            )
+            val summaryNotice = if (failures.isEmpty()) {
+                "Deleted ${succeededIds.size} project${if (succeededIds.size == 1) "" else "s"}."
+            } else {
+                "Deleted ${succeededIds.size}; ${failures.size} failed (tap Retry)."
+            }
+            _state.update { s ->
+                s.copy(
+                    bulkDeleting = false,
+                    bulkDeleteReport = if (failures.isNotEmpty()) report else null,
+                    notice = summaryNotice,
+                )
+            }
+            withContext(Dispatchers.Main) { onComplete(report) }
         }
     }
 
@@ -1456,6 +1614,7 @@ object ActionsRepository {
             applySegmentedOutcome(ctx, initial, meta, tempFile, outcome)
         } catch (t: Throwable) {
             val cancelled = cancelFlag.get() || control.cancelled.get() || t is CancellationException
+            if (cancelled && _state.value.downloads.none { it.id == initial.id }) return
             upsertDownload(
                 initial.copy(
                     state = if (cancelled) DownloadItemState.Cancelled else DownloadItemState.Failed,
@@ -1530,6 +1689,7 @@ object ActionsRepository {
             applySegmentedOutcome(ctx, initial, meta, tempFile, outcome)
         } catch (t: Throwable) {
             val cancelled = cancelFlag.get() || control.cancelled.get() || t is CancellationException
+            if (cancelled && _state.value.downloads.none { it.id == initial.id }) return
             upsertDownload(
                 initial.copy(
                     state = if (cancelled) DownloadItemState.Cancelled else DownloadItemState.Failed,
@@ -1553,7 +1713,11 @@ object ActionsRepository {
         val currentState = synchronized(queueLock) {
             _state.value.downloads.firstOrNull { it.id == initial.id }?.state
         }
-        if (currentState == DownloadItemState.Cancelled && outcome !is DownloadOutcome.Completed) {
+        if (currentState == null || (currentState == DownloadItemState.Cancelled && outcome !is DownloadOutcome.Completed)) {
+            if (currentState == null) {
+                runCatching { tempFile.delete() }
+                metadataStore.delete(initial.id)
+            }
             return
         }
         when (outcome) {

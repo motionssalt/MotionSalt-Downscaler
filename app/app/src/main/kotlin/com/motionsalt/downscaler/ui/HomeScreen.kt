@@ -1,7 +1,9 @@
 package com.motionsalt.downscaler.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -44,6 +47,7 @@ import com.motionsalt.core.DownloadItemState
 import com.motionsalt.core.FileProgress
 import com.motionsalt.core.JobRecord
 import com.motionsalt.core.JobResultSelectionState
+import com.motionsalt.core.ProjectSelectionState
 import com.motionsalt.core.ResultTarget
 import com.motionsalt.core.StoreSecretState
 import com.motionsalt.downscaler.data.ActionsRepository
@@ -81,40 +85,224 @@ fun HomeScreen(
     val activeJobs = remember(visibleJobs) { visibleJobs.filter { it.isActive } }
     val pastJobs = remember(visibleJobs) { visibleJobs.filterNot { it.isActive } }
 
+    var multiSelect by remember { mutableStateOf(ProjectSelectionState()) }
+    var confirmBulkDelete by remember { mutableStateOf(false) }
+    var deletePhoneVideos by remember { mutableStateOf(false) }
+
+    LaunchedEffect(visibleJobs) {
+        multiSelect = multiSelect.retainedWith(visibleJobs.map { it.jobId })
+    }
+    if (multiSelect.active) {
+        BackHandler { multiSelect = multiSelect.exit() }
+    }
+
+    if (confirmBulkDelete && multiSelect.selectedCount > 0) {
+        val count = multiSelect.selectedCount
+        AlertDialog(
+            onDismissRequest = { confirmBulkDelete = false },
+            title = { Text("Delete $count project${if (count == 1) "" else "s"}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "This removes the selected private releases, tags, and job files from GitHub, and cancels any active downloads, partial files, and download notifications for these projects.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { deletePhoneVideos = !deletePhoneVideos },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Checkbox(
+                                checked = deletePhoneVideos,
+                                onCheckedChange = { deletePhoneVideos = it },
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Also delete already downloaded videos from phone",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    "Completed files saved on your phone are kept unless checked.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    onClick = {
+                        val ids = multiSelect.selectedIds.toList()
+                        val wipePhone = deletePhoneVideos
+                        confirmBulkDelete = false
+                        multiSelect = multiSelect.exit()
+                        ActionsRepository.deleteProjects(ids, deletePhoneVideos = wipePhone)
+                    },
+                ) { Text("Delete ($count)") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBulkDelete = false }) { Text("Cancel") }
+            },
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Jobs", style = MaterialTheme.typography.headlineMedium)
-                    state.connection?.let { c ->
-                        Text(
-                            "@${c.username} · ${c.processorRepo}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                IconButton(
-                    enabled = !state.syncing,
-                    onClick = { ActionsRepository.syncHistory(showSpinner = true) },
+            if (multiSelect.active) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    if (state.syncing) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(MsIcons.Refresh, contentDescription = "Refresh jobs")
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            IconButton(
+                                enabled = !state.bulkDeleting,
+                                onClick = { multiSelect = multiSelect.exit() },
+                            ) {
+                                Icon(MsIcons.Close, contentDescription = "Exit selection")
+                            }
+                            Text(
+                                "${multiSelect.selectedCount} selected",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(
+                                enabled = multiSelect.selectedCount > 0 && !state.bulkDeleting,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError,
+                                ),
+                                onClick = {
+                                    deletePhoneVideos = false
+                                    confirmBulkDelete = true
+                                },
+                            ) {
+                                if (state.bulkDeleting) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(MsIcons.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Delete")
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TextButton(
+                                enabled = !state.bulkDeleting && multiSelect.selectedCount < visibleJobs.size,
+                                onClick = { multiSelect = multiSelect.selectAll(visibleJobs.map { it.jobId }) },
+                            ) { Text("Select All") }
+                            TextButton(
+                                enabled = !state.bulkDeleting && multiSelect.selectedCount > 0,
+                                onClick = { multiSelect = multiSelect.deselectAll() },
+                            ) { Text("Deselect All") }
+                        }
                     }
                 }
-                Button(onClick = onOpenNewJob) {
-                    Text("New job")
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Jobs", style = MaterialTheme.typography.headlineMedium)
+                        state.connection?.let { c ->
+                            Text(
+                                "@${c.username} · ${c.processorRepo}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    IconButton(
+                        enabled = !state.syncing && !state.bulkDeleting,
+                        onClick = { ActionsRepository.syncHistory(showSpinner = true) },
+                    ) {
+                        if (state.syncing || state.bulkDeleting) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(MsIcons.Refresh, contentDescription = "Refresh jobs")
+                        }
+                    }
+                    Button(onClick = onOpenNewJob) {
+                        Text("New job")
+                    }
+                }
+            }
+        }
+
+        state.bulkDeleteReport?.takeIf { it.hasFailures }?.let { report ->
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "Could not delete ${report.failures.size} project${if (report.failures.size == 1) "" else "s"} (${report.succeededIds.size} deleted)",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        report.failures.forEach { failure ->
+                            Text(
+                                "• ${failure.displayTitle}: ${failure.error ?: "Failed"}",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = !state.bulkDeleting,
+                                onClick = {
+                                    ActionsRepository.deleteProjects(
+                                        report.failedIds,
+                                        deletePhoneVideos = report.deletePhoneVideos,
+                                    )
+                                },
+                            ) {
+                                Icon(MsIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Retry failed")
+                            }
+                            TextButton(
+                                enabled = !state.bulkDeleting,
+                                onClick = { ActionsRepository.clearBulkDeleteReport() },
+                            ) { Text("Dismiss") }
+                        }
+                    }
                 }
             }
         }
@@ -174,7 +362,19 @@ fun HomeScreen(
                 )
             }
             items(activeJobs, key = { it.jobId }) { job ->
-                JobSummaryCard(job = job, onClick = { ActionsRepository.selectJob(job.jobId) })
+                JobSummaryCard(
+                    job = job,
+                    selectionMode = multiSelect.active,
+                    selected = multiSelect.isSelected(job.jobId),
+                    onClick = {
+                        if (multiSelect.active) multiSelect = multiSelect.toggle(job.jobId)
+                        else ActionsRepository.selectJob(job.jobId)
+                    },
+                    onLongClick = {
+                        multiSelect = if (multiSelect.active) multiSelect.toggle(job.jobId)
+                        else multiSelect.enterWith(job.jobId)
+                    },
+                )
             }
         }
 
@@ -188,23 +388,56 @@ fun HomeScreen(
                 )
             }
             items(pastJobs, key = { it.jobId }) { job ->
-                JobSummaryCard(job = job, onClick = { ActionsRepository.selectJob(job.jobId) })
+                JobSummaryCard(
+                    job = job,
+                    selectionMode = multiSelect.active,
+                    selected = multiSelect.isSelected(job.jobId),
+                    onClick = {
+                        if (multiSelect.active) multiSelect = multiSelect.toggle(job.jobId)
+                        else ActionsRepository.selectJob(job.jobId)
+                    },
+                    onLongClick = {
+                        multiSelect = if (multiSelect.active) multiSelect.toggle(job.jobId)
+                        else multiSelect.enterWith(job.jobId)
+                    },
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun JobSummaryCard(job: JobRecord, onClick: () -> Unit) {
+private fun JobSummaryCard(
+    job: JobRecord,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
+) {
     val activeFile = job.files.lastOrNull { it.stage !in setOf("done", "failed", "queued") }
     TonalCard(
-        modifier = Modifier.clickable(onClick = onClick),
+        containerColor = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        modifier = Modifier.combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick,
+        ),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (selectionMode) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = { onClick() },
+                )
+            }
             Text(
                 job.displayTitle,
                 style = MaterialTheme.typography.titleMedium,
