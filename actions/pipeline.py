@@ -21,7 +21,6 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 import uuid
-import zipfile
 
 JOB_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -303,8 +302,6 @@ def validate_job(job, *, job_id: str | None = None):
         raise ValueError("invalid subtitle_keep")
     if job.get("container", "mkv") not in CONTAINERS:
         raise ValueError("invalid container")
-    if job.get("package") not in (None, "zip"):
-        raise ValueError("invalid packaging mode")
     if job.get("allow_gpu") is not None and type(job.get("allow_gpu")) is not bool:
         raise ValueError("invalid allow_gpu")
     if job.get("storage_mode") not in (None, "release", "download_only"):
@@ -1262,47 +1259,6 @@ def process(
             state["completed_count"] = len(done_files)
         return failed
 
-    # Build optional ZIP archive by fetching verified single-file assets on demand (only when < 2 GiB).
-    if storage_mode != "download_only" and job.get("package") == "zip" and "outputs.zip" not in uploaded_names:
-        has_split = any(n.endswith(".manifest.json") for n in uploaded_names)
-        if has_split:
-            emit("package", "skipped", error="package_exceeds_release_limit")
-        elif asset_downloader is not None and done_files:
-            package_files: list[Path] = []
-            try:
-                for aname in sorted(uploaded_names):
-                    if aname in ("outputs.zip",) or aname.endswith(".torrent") or aname.endswith(".manifest.json") or ".part" in aname:
-                        continue
-                    target = work / aname
-                    try:
-                        asset_downloader(aname, target)
-                        if target.is_file():
-                            package_files.append(target)
-                    except Exception:
-                        pass
-                if package_files:
-                    total_bytes = sum(f.stat().st_size for f in package_files)
-                    ok_zip, _ = disk_guard(work, total_bytes, total_bytes, split_limit=eff_split_limit)
-                    if total_bytes >= LIMIT or not ok_zip:
-                        raise ValueError("package exceeds release limit or disk space")
-                    archive = work / "outputs.zip"
-                    emit("package", "packaging")
-                    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as z:
-                        for f in package_files:
-                            z.write(f, f.name)
-                    if archive.stat().st_size >= LIMIT:
-                        raise ValueError("package exceeds release limit")
-                    upload(archive)
-                    emit("package", "done", asset_name="outputs.zip", final_bytes=archive.stat().st_size)
-                    archive.unlink(missing_ok=True)
-            except Exception:
-                failed.append("package")
-                emit("package", "failed", error="package_or_publish_failed")
-            finally:
-                for f in package_files:
-                    f.unlink(missing_ok=True)
-                (work / "outputs.zip").unlink(missing_ok=True)
-                _log_df(work, "package")
     return failed
 
 
@@ -1529,7 +1485,7 @@ def _extract_checkpoint(
     completed_files: set[str] = set()
     completed_sources: set[str] = set()
     for f, ev in latest_by_file.items():
-        if f in ("job", "package") or ev.get("stage") != "done":
+        if f == "job" or ev.get("stage") != "done":
             continue
         srt_ok = (not ev.get("srt_asset")) or (ev["srt_asset"] in uploaded_names)
         if ev.get("manifest_asset"):
@@ -1587,7 +1543,6 @@ def _init_state(store, job_id: str, runner_id: str, release_assets: list[dict], 
             "preset": job.get("preset"),
             "height": job.get("height"),
             "container": job.get("container", "mkv"),
-            "package": job.get("package"),
             "source_count": len(job.get("sources") or []),
         }
     st["tasks"] = tasks

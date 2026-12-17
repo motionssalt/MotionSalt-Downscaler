@@ -35,13 +35,25 @@ object Destinations {
             ?: "Custom folder"
     }
 
-    fun createInTree(c: Context, tree: Uri, filename: String, mime: String): Uri {
-        val folder = DocumentFile.fromTreeUri(c, tree) ?: throw IOException("Save folder is not available")
+    fun createInTree(c: Context, tree: Uri, relPath: String, mime: String): Uri {
+        var folder = DocumentFile.fromTreeUri(c, tree) ?: throw IOException("Save folder is not available")
+        val segments = relPath.split('/').filter { it.isNotBlank() && it != "." && it != ".." }
+        val dirs = if (segments.size > 1) segments.dropLast(1) else emptyList()
+        val filename = segments.lastOrNull() ?: "output.mkv"
+        for (dir in dirs) {
+            folder = folder.findFile(dir)?.takeIf { it.isDirectory }
+                ?: folder.createDirectory(dir)
+                ?: throw IOException("Cannot create subfolder $dir in chosen folder")
+        }
         return (folder.createFile(mime, filename) ?: throw IOException("Cannot create file in chosen folder")).uri
     }
 
-    fun createFallbackAppFile(c: Context, filename: String): Uri {
-        val dir = File(c.getExternalFilesDir(null) ?: c.filesDir, "downloads")
+    fun createFallbackAppFile(c: Context, relPath: String): Uri {
+        val baseDir = File(c.getExternalFilesDir(null) ?: c.filesDir, "downloads")
+        val segments = relPath.split('/').filter { it.isNotBlank() && it != "." && it != ".." }
+        val sub = if (segments.size > 1) segments.dropLast(1).joinToString("/") else ""
+        val filename = segments.lastOrNull() ?: "output.mkv"
+        val dir = if (sub.isNotEmpty()) File(baseDir, sub) else baseDir
         dir.mkdirs()
         var file = File(dir, filename)
         var n = 1

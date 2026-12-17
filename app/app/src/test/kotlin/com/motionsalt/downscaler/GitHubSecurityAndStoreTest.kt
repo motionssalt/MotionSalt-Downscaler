@@ -82,7 +82,7 @@ class GitHubSecurityAndStoreTest {
         assertEquals(conn.username, AppPrefs(ctx).connection?.username)
         assertEquals(StoreSecretState.Configured, AppPrefs(ctx).connection?.storeSecretState)
 
-        val cfg = JobConfig(mode = CompressionMode.Balanced, targetHeight = 480, packageZip = true)
+        val cfg = JobConfig(mode = CompressionMode.Balanced, targetHeight = 480)
         p.jobConfig = cfg
         assertEquals(cfg, AppPrefs(ctx).jobConfig)
 

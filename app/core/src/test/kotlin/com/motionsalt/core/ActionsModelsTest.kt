@@ -12,7 +12,6 @@ class ActionsModelsTest {
             targetHeight = 720,
             container = OutputContainer.Mp4,
             aiSubtitles = AiSubtitleOutput.Embed,
-            packageZip = true,
         ).normalized()
         assertEquals(AiSubtitleOutput.Srt, cfg.aiSubtitles)
         val restored = JobConfig.fromJsonString(cfg.toJsonString())
@@ -22,7 +21,7 @@ class ActionsModelsTest {
         assertEquals("lossless", manifest.getString("mode"))
         assertEquals(720, manifest.getInt("height"))
         assertEquals("srt", manifest.getString("subtitles"))
-        assertEquals("zip", manifest.getString("package"))
+        assertFalse(manifest.has("package"))
     }
 
     @Test fun `job record parses private release timeline, savings and display names`() {
@@ -47,7 +46,6 @@ class ActionsModelsTest {
                 JSONArray()
                     .put(JSONObject().put("id", 1L).put("name", "file1-1.mkv").put("size", 250L).put("state", "uploaded"))
                     .put(JSONObject().put("id", 2L).put("name", "file1-1.srt").put("size", 80L).put("state", "uploaded"))
-                    .put(JSONObject().put("id", 3L).put("name", "outputs.zip").put("size", 400L).put("state", "uploaded")),
             )
         val rec = JobRecord(jobId = "abc").withRelease(release)
         assertTrue(rec.isComplete)
@@ -55,10 +53,10 @@ class ActionsModelsTest {
         assertEquals(1, rec.files.size) // parent `file1` collapsed into `file1-1`
         assertEquals("Episode 01.mkv", rec.displayNameForAsset("file1-1.mkv"))
         assertEquals("Episode 01.srt", rec.displayNameForAsset("file1-1.srt"))
-        assertEquals("Season 1.zip", rec.displayNameForAsset("outputs.zip"))
+        assertEquals("Season 1/Episode 01.mkv", ActionsFormat.sanitizeRelativePath("Season 1\\Episode 01.mkv"))
         assertEquals(75.0, rec.totalReductionPct!!, 0.01)
         assertEquals(2, rec.outputAssets.size)
-        assertNotNull(rec.zipAsset)
+        assertEquals(2L, rec.subtitleAssetFor("file1-1.mkv")?.id)
     }
 
     @Test fun `formatters handle bytes, eta, savings and source validation`() {

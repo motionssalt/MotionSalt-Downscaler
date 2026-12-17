@@ -8,7 +8,6 @@ import subprocess
 import sys
 import threading
 import time
-import zipfile
 
 import pytest
 
@@ -73,7 +72,8 @@ def test_download_encode_upload(tmp_path, monkeypatch):
         server.server_close()
 
     done = next(e for e in events if e["file"] == "file1-1" and e["stage"] == "done")
-    assert failed == ["file2"] and uploaded == ["file1-1.mkv", "outputs.zip"]
+    assert failed == ["file2"] and uploaded == ["file1-1.mkv"]
+    assert not (tmp_path / "outputs.zip").exists()
     assert done["final_bytes"] < done["original_bytes"]
     assert done["reduction_pct"] > 0
     assert done["asset_name"] == "file1-1.mkv"
@@ -83,9 +83,7 @@ def test_download_encode_upload(tmp_path, monkeypatch):
     assert "missing.mp4" not in json.dumps(events)
 
     output = tmp_path / "file1-1.mkv"
-    with zipfile.ZipFile(tmp_path / "outputs.zip") as archive:
-        assert archive.namelist() == [output.name]
-        assert archive.read(output.name) == output.read_bytes()
+    assert output.is_file() and output.stat().st_size > 0
     info = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(output)]))
     assert {s["codec_type"] for s in info["streams"]} == {"video", "audio", "subtitle"}
     assert next(s["height"] for s in info["streams"] if s["codec_type"] == "video") == 360
@@ -198,7 +196,7 @@ def test_checkpoint_resume_and_deadline_continuation(tmp_path, monkeypatch):
         monkeypatch.setenv("MSD_ALLOW_PRIVATE", "1")
         url = f"http://127.0.0.1:{server.server_port}/"
 
-        # 1. Resume skipping file1-1, rebuild outputs.zip using asset_downloader for file1-1.mkv
+        # 1. Resume skipping file1-1, upload file2-1 individually with no ZIP archive created
         prior_dir = tmp_path / "prior"
         prior_dir.mkdir()
         (prior_dir / "file1-1.mkv").write_bytes(b"already-encoded-bytes")
@@ -217,10 +215,9 @@ def test_checkpoint_resume_and_deadline_continuation(tmp_path, monkeypatch):
         assert failed == []
         assert state["timed_out"] is False
         assert "file1-1" in state["skipped_files"]
-        assert uploaded == ["file2-1.mkv", "outputs.zip"]
-        with zipfile.ZipFile(tmp_path / "outputs.zip") as zf:
-            assert set(zf.namelist()) == {"file1-1.mkv", "file2-1.mkv"}
-            assert zf.read("file1-1.mkv") == b"already-encoded-bytes"
+        assert uploaded == ["file2-1.mkv"]
+        assert not (tmp_path / "outputs.zip").exists()
+        assert not any(n.endswith(".zip") for n in uploaded)
 
         # 2. Deadline already reached triggers clean pause/continuation with zero failures
         state2, uploaded2 = {}, []

@@ -11,7 +11,7 @@ class SavePolicyTest {
             val v = (SavePolicy.evaluateWrite(sdk, false, "video/x-matroska", "a.mkv") as StorageReadiness.Ready).plan
             assertEquals(SaveTarget.MediaStoreMedia, v.target)
             assertEquals("Movies/MotionSalt Downscaler", v.displayPath)
-            val z = (SavePolicy.evaluateWrite(sdk, false, "application/zip", "a.zip") as StorageReadiness.Ready).plan
+            val z = (SavePolicy.evaluateWrite(sdk, false, "application/octet-stream", "a.bin") as StorageReadiness.Ready).plan
             assertEquals(SaveTarget.MediaStoreDownloads, z.target)
             assertEquals("Download/MotionSalt Downscaler", z.displayPath)
             val srt = (SavePolicy.evaluateWrite(sdk, false, "application/x-subrip", "a.srt") as StorageReadiness.Ready).plan

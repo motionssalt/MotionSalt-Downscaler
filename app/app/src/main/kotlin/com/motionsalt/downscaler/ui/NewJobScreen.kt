@@ -450,7 +450,7 @@ fun NewJobScreen(
                                     } else {
                                         append("${linkLines.size} links queued. ")
                                     }
-                                    append("GitHub Releases limit each asset to <2 GiB (larger outputs split automatically) and standard runners have ~14 GB SSD per file. Very large archives risk hitting GitHub storage limits.")
+                                    append("Standard runners have ~14 GB SSD per file. Single videos over ~2 GiB transfer seamlessly and reassemble automatically on your phone.")
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -594,24 +594,6 @@ fun NewJobScreen(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Also package as ZIP", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "Individual files are still uploaded immediately as they finish. ZIP must be under 2 GiB total.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = config.packageZip,
-                        onCheckedChange = { ActionsRepository.updateJobConfig(config.copy(packageZip = it)) },
-                    )
-                }
 
                 TextButton(onClick = { showAdvanced = !showAdvanced }) {
                     Icon(if (showAdvanced) MsIcons.ExpandLess else MsIcons.ExpandMore, contentDescription = null)

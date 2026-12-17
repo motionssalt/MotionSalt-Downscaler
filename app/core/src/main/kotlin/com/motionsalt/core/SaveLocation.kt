@@ -96,7 +96,7 @@ object SavePolicy {
         )
     }
 
-    /** Only video goes to Movies (MediaStore.Video); subtitles, ZIP and parts go to Download/MotionSalt Downscaler. */
+    /** Only video goes to Movies (MediaStore.Video); subtitles and individual non-video files go to Download/MotionSalt Downscaler. */
     fun isMediaOutput(mime: String, filename: String): Boolean = isVideoOutput(mime, filename)
 
     fun isVideoOutput(mime: String, filename: String): Boolean {

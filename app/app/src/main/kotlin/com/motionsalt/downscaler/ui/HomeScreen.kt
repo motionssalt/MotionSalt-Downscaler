@@ -442,8 +442,7 @@ private fun JobDetailScreen(
         // Available private release assets (download while processing supported!)
         val outputs = job.outputAssets
         val splitPackages = job.splitPackages
-        val zip = job.zipAsset
-        if (outputs.isNotEmpty() || splitPackages.isNotEmpty() || zip != null) {
+        if (outputs.isNotEmpty() || splitPackages.isNotEmpty()) {
             item {
                 TonalCard {
                     Row(
@@ -490,16 +489,6 @@ private fun JobDetailScreen(
                                 Icon(MsIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Download all (${outputs.size})")
-                            }
-                        }
-                        if (zip != null) {
-                            OutlinedButton(onClick = {
-                                ActionsRepository.downloadAsset(job, zip)
-                                onOpenDownloads()
-                            }) {
-                                Icon(MsIcons.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("ZIP (${ActionsFormat.formatBytes(zip.sizeBytes)})")
                             }
                         }
                     }
@@ -563,11 +552,11 @@ private fun JobDetailScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(pkg.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val meta = buildString {
-                                    append("${pkg.partAssets.size} parts · ${ActionsFormat.formatBytes(pkg.totalBytes)}")
+                                    append(ActionsFormat.formatBytes(pkg.totalBytes))
                                     when (dlItem?.state) {
                                         DownloadItemState.Downloading -> append(" · Downloading ${String.format(Locale.US, "%.0f%%", dlItem.progress * 100f)}")
-                                        DownloadItemState.Done -> append(" · Reassembled")
-                                        DownloadItemState.Failed -> append(" · Failed (resume ready)")
+                                        DownloadItemState.Done -> append(" · Saved")
+                                        DownloadItemState.Failed -> append(" · Failed")
                                         else -> {}
                                     }
                                 }

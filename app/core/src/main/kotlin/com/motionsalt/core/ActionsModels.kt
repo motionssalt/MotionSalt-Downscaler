@@ -135,7 +135,6 @@ data class JobConfig(
     val aiWhen: AiSubtitleWhen = AiSubtitleWhen.MissingOnly,
     val aiModel: AiSubtitleModel = AiSubtitleModel.Small,
     val aiLanguage: String = "auto",
-    val packageZip: Boolean = false,
     val downloadOnly: Boolean = false,
 ) {
     fun normalized(): JobConfig {
@@ -162,7 +161,6 @@ data class JobConfig(
             manifest.put("model", n.aiModel.id)
             manifest.put("language", n.aiLanguage.ifBlank { "auto" })
         }
-        if (n.packageZip && !n.downloadOnly) manifest.put("package", "zip")
         if (n.downloadOnly) manifest.put("storage_mode", "download_only")
         return manifest
     }
@@ -178,7 +176,6 @@ data class JobConfig(
         .put("ai_when", aiWhen.id)
         .put("ai_model", aiModel.id)
         .put("ai_lang", aiLanguage)
-        .put("zip", packageZip)
         .put("download_only", downloadOnly)
         .toString()
 
@@ -197,7 +194,6 @@ data class JobConfig(
                 aiWhen = AiSubtitleWhen.fromId(j.optString("ai_when")),
                 aiModel = AiSubtitleModel.fromId(j.optString("ai_model")),
                 aiLanguage = j.optString("ai_lang", "auto").ifBlank { "auto" },
-                packageZip = j.optBoolean("zip", false),
                 downloadOnly = j.optBoolean("download_only", false),
             ).normalized()
         }
@@ -311,7 +307,6 @@ data class FileProgress(
             "subtitles" -> "Generating subtitles"
             "verifying" -> "Verifying"
             "uploading" -> "Uploading"
-            "packaging" -> "Creating ZIP"
             "inspecting" -> "Fetching torrent files"
             "inspected" -> "Inspected"
             "done" -> "Done"
@@ -434,15 +429,11 @@ data class JobRecord(
                     partAssets = parts,
                     missingParts = missing,
                     totalBytes = parts.sumOf { it.sizeBytes },
+                    savePath = savePathForAsset(base),
                 )
             }
         }
 
-    val zipAsset: ReleaseAsset?
-        get() = assets.firstOrNull { it.state == "uploaded" && it.name == "outputs.zip" }
-
-    val allDownloadableAssets: List<ReleaseAsset>
-        get() = outputAssets + listOfNotNull(zipAsset)
 
     val totalOriginalBytes: Long
         get() = files.filter { it.stage == "done" && it.fileKey != "package" }.sumOf { it.originalBytes ?: 0L }
@@ -457,18 +448,38 @@ data class JobRecord(
         get() = files.count { it.stage == "done" && it.fileKey != "package" }
 
     fun displayNameForAsset(assetName: String): String {
-        if (assetName == "outputs.zip") {
-            val base = title?.takeIf { it.isNotBlank() }?.let { ActionsFormat.sanitizeFileName(it) } ?: jobId.take(12)
-            return "$base.zip"
-        }
         val byVideo = files.firstOrNull { it.assetName == assetName }?.displayName
         if (!byVideo.isNullOrBlank()) return ActionsFormat.sanitizeFileName(byVideo)
         val bySrt = files.firstOrNull { it.srtAsset == assetName }?.displayName
         if (!bySrt.isNullOrBlank()) {
-            val stem = bySrt.substringBeforeLast('.', bySrt)
+            val leaf = bySrt.replace('\\', '/').substringAfterLast('/')
+            val stem = leaf.substringBeforeLast('.', leaf)
             return ActionsFormat.sanitizeFileName("$stem.srt")
         }
         return ActionsFormat.sanitizeFileName(assetName)
+    }
+
+    /** Preserves relative subfolder paths (e.g. "Season 1/Ep 01.mkv" and "Season 1/Ep 01.srt"). */
+    fun savePathForAsset(assetName: String): String {
+        val byVideo = files.firstOrNull { it.assetName == assetName }?.displayName
+        if (!byVideo.isNullOrBlank()) return ActionsFormat.sanitizeRelativePath(byVideo)
+        val bySrt = files.firstOrNull { it.srtAsset == assetName }?.displayName
+        if (!bySrt.isNullOrBlank()) {
+            val norm = bySrt.replace('\\', '/')
+            val dot = norm.lastIndexOf('.')
+            val slash = norm.lastIndexOf('/')
+            val stem = if (dot > slash) norm.substring(0, dot) else norm
+            return ActionsFormat.sanitizeRelativePath("$stem.srt")
+        }
+        return ActionsFormat.sanitizeFileName(assetName)
+    }
+
+    /** Finds the companion external subtitle asset (if any) for a video or split package. */
+    fun subtitleAssetFor(videoAssetName: String): ReleaseAsset? {
+        val srtName = files.firstOrNull {
+            it.assetName == videoAssetName || it.manifestAsset == "$videoAssetName.manifest.json"
+        }?.srtAsset ?: return null
+        return outputAssets.firstOrNull { it.name == srtName }
     }
 
     fun withRelease(release: JSONObject?): JobRecord {
@@ -819,6 +830,16 @@ object ActionsFormat {
         return cleaned.take(180).ifBlank { "output.mkv" }
     }
 
+    fun sanitizeRelativePath(raw: String): String {
+        val parts = raw.replace('\\', '/').split('/')
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it != "." && it != ".." }
+            .map { seg -> seg.replace(Regex("[\\x00-\\x1f\\x7f<>:\"|?*]+"), "_").take(140) }
+            .filter { it.isNotBlank() }
+        if (parts.isEmpty()) return "output.mkv"
+        return parts.joinToString("/")
+    }
+
     fun mimeForFileName(name: String): String {
         return when (name.lowercase().substringAfterLast('.', "")) {
             "mkv" -> "video/x-matroska"
@@ -828,7 +849,6 @@ object ActionsFormat {
             "avi" -> "video/x-msvideo"
             "srt" -> "application/x-subrip"
             "vtt" -> "text/vtt"
-            "zip" -> "application/zip"
             else -> "application/octet-stream"
         }
     }
@@ -846,7 +866,6 @@ object ActionsFormat {
     fun friendlyError(code: String?): String = when (code) {
         "source_fetch_failed" -> "Could not download the source file."
         "processing_or_publish_failed" -> "Encoding or uploading failed (files must be under 2 GiB)."
-        "package_or_publish_failed" -> "ZIP creation failed (archive must be under 2 GiB)."
         "insufficient_disk_space" -> "Runner did not have enough free disk space for this file."
         "handover_failed" -> "Automatic handover failed; checkpoint preserved for retry."
         "inspect_failed" -> "Could not retrieve torrent metadata (no peers or invalid link)."

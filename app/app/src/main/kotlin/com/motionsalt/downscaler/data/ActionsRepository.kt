@@ -1113,7 +1113,7 @@ object ActionsRepository {
                     jobId = job.jobId,
                     assetId = 0L,
                     assetName = "${pkg.baseName}.manifest.json",
-                    saveName = pkg.displayName,
+                    saveName = pkg.savePath,
                     sizeBytes = pkg.totalBytes,
                     state = DownloadItemState.Failed,
                     error = "Missing manifest asset (${pkg.baseName}.manifest.json). Upload may still be in progress.",
@@ -1126,7 +1126,7 @@ object ActionsRepository {
             jobId = job.jobId,
             assetId = manAsset.id,
             assetName = manAsset.name,
-            saveName = pkg.displayName,
+            saveName = pkg.savePath,
             sizeBytes = pkg.totalBytes,
             digest = manAsset.digest,
             state = DownloadItemState.Downloading,
@@ -1229,8 +1229,8 @@ object ActionsRepository {
                 }
                 SplitStorage.reassembleParts(manifest, splitDir, reassembledTemp, removeParts = true)
                 manFile.delete()
-                val mime = ActionsFormat.mimeForFileName(pkg.displayName)
-                val (savedUri, displayPath) = saveVerifiedFile(ctx, reassembledTemp, pkg.displayName, mime)
+                val mime = ActionsFormat.mimeForFileName(pkg.savePath)
+                val (savedUri, displayPath) = saveVerifiedFile(ctx, reassembledTemp, pkg.savePath, mime)
                 reassembledTemp.delete()
                 splitDir.deleteRecursively()
                 upsertDownload(
@@ -1288,7 +1288,7 @@ object ActionsRepository {
                     jobId = job.jobId,
                     assetId = asset.id,
                     assetName = asset.name,
-                    saveName = job.displayNameForAsset(asset.name),
+                    saveName = job.savePathForAsset(asset.name),
                     sizeBytes = asset.sizeBytes,
                     digest = asset.digest,
                 )).copy(
@@ -1305,7 +1305,7 @@ object ActionsRepository {
             it.id == id && it.state == DownloadItemState.Downloading
         }
         if (existing != null) return
-        val saveName = job.displayNameForAsset(asset.name)
+        val saveName = job.savePathForAsset(asset.name)
         val initial = DownloadItem(
             id = id,
             jobId = job.jobId,
