@@ -298,8 +298,8 @@
       {
         "id": "R5",
         "title": "Remove ZIP & split-archive creation across UI, app, and backend; individual files + external SRT + transparent large-video reassembly",
-        "status": "pending",
-        "notes": ""
+        "status": "done",
+        "notes": "Root causes: JobConfig.packageZip emitted manifest package=zip, actions/pipeline.py created and uploaded outputs.zip, NewJobScreen exposed Also package as ZIP, HomeScreen exposed ZIP download button, and ActionsFormat.sanitizeFileName + Destinations.createInTree flattened subfolder paths. Fix: Removed ZIP packaging across pipeline, models, settings, UI, and tests; added ActionsFormat.sanitizeRelativePath + JobRecord.savePathForAsset + SAF/fallback subfolder creation preserving names & folder paths for videos and external SRT subtitles, while keeping seamless single large-video split reassembly. Verified in backend-tests (pytest) and android-build-release run 50141607337 (NoZipIndividualDeliveryTest + :core:test + :app:testDebugUnitTest)."
       },
       {
         "id": "R6",
@@ -324,7 +324,8 @@
       "R1",
       "R2",
       "R3",
-      "R4"
+      "R4",
+      "R5"
     ]
   }
 }
