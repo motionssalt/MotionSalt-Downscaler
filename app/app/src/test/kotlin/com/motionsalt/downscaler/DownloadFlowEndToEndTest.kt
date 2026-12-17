@@ -1,6 +1,7 @@
 package com.motionsalt.downscaler
 
 import android.content.Context
+import android.net.Uri
 import android.os.Looper
 import com.motionsalt.core.ActionsConnection
 import com.motionsalt.core.DownloadItemState
@@ -63,6 +64,7 @@ class DownloadFlowEndToEndTest {
         ctx.getSharedPreferences("msd_secure_creds", Context.MODE_PRIVATE).edit().clear().commit()
         File(ctx.filesDir, "dl_store").deleteRecursively()
         File(ctx.filesDir, "downloads").deleteRecursively()
+        ctx.getExternalFilesDir(null)?.let { File(it, "downloads").deleteRecursively() }
         keyProvider = InMemoryAesKeyProvider()
     }
 
@@ -288,13 +290,25 @@ class DownloadFlowEndToEndTest {
             })
 
             // Verify every saved file on disk is 100% byte-identical and kept its subfolder path!
-            val dlRoot = File(ctx.filesDir, "downloads/Season 1")
-            assertArrayEquals(v1Bytes, File(dlRoot, "Ep 01.mkv").readBytes())
-            assertArrayEquals(s1Bytes, File(dlRoot, "Ep 01.srt").readBytes())
-            assertArrayEquals(v2Bytes, File(dlRoot, "Ep 02.mkv").readBytes())
-            assertArrayEquals(s2Bytes, File(dlRoot, "Ep 02.srt").readBytes())
-            assertArrayEquals(v3Bytes, File(dlRoot, "Ep 03.mkv").readBytes())
-            assertArrayEquals(s3Bytes, File(dlRoot, "Ep 03.srt").readBytes())
+            val doneById = ActionsRepository.state.value.downloads.associateBy { it.id }
+            fun readSavedBytes(id: String, expectedSuffix: String): ByteArray {
+                val dlItem = doneById[id] ?: error("Missing download $id")
+                val uriStr = dlItem.savedUri ?: error("Missing savedUri for $id")
+                val uri = Uri.parse(uriStr)
+                if (uri.scheme == "file") {
+                    val file = File(uri.path!!)
+                    assertTrue("Expected subfolder suffix $expectedSuffix in ${file.absolutePath}", file.absolutePath.endsWith(expectedSuffix))
+                    return file.readBytes()
+                }
+                return ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Cannot open savedUri $uriStr for $id")
+            }
+            assertArrayEquals(v1Bytes, readSavedBytes(v1Id, "Season 1/Ep 01.mkv"))
+            assertArrayEquals(s1Bytes, readSavedBytes("job-e2e:102", "Season 1/Ep 01.srt"))
+            assertArrayEquals(v2Bytes, readSavedBytes(v2Id, "Season 1/Ep 02.mkv"))
+            assertArrayEquals(s2Bytes, readSavedBytes("job-e2e:202", "Season 1/Ep 02.srt"))
+            assertArrayEquals(v3Bytes, readSavedBytes(v3Id, "Season 1/Ep 03.mkv"))
+            assertArrayEquals(s3Bytes, readSavedBytes("job-e2e:302", "Season 1/Ep 03.srt"))
         } finally {
             server.shutdown()
         }
