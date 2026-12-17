@@ -35,11 +35,12 @@ sealed class DownloadOutcome {
 class DownloadControlHandle {
     val paused = AtomicBoolean(false)
     val cancelled = AtomicBoolean(false)
+    val internalAborted = AtomicBoolean(false)
     private val activeCalls = ConcurrentHashMap<Int, Call>()
 
     fun registerCall(workerId: Int, call: Call) {
         activeCalls[workerId] = call
-        if (paused.get() || cancelled.get()) {
+        if (paused.get() || cancelled.get() || internalAborted.get()) {
             call.cancel()
         }
     }
@@ -55,6 +56,11 @@ class DownloadControlHandle {
 
     fun cancel() {
         cancelled.set(true)
+        activeCalls.values.forEach { runCatching { it.cancel() } }
+    }
+
+    fun abortInternal() {
+        internalAborted.set(true)
         activeCalls.values.forEach { runCatching { it.cancel() } }
     }
 }
@@ -469,7 +475,7 @@ class SegmentedDownloader(
         fatalErrorRef: AtomicReference<Throwable?>,
     ) {
         val readBuf = ByteArray(128 * 1024)
-        while (!control.paused.get() && !control.cancelled.get() &&
+        while (!control.paused.get() && !control.cancelled.get() && !control.internalAborted.get() &&
             linkExpiredRef.get() == null && linkChangedRef.get() == null && fatalErrorRef.get() == null
         ) {
             val seg = allocator.claimWorkOrSplit(workerId, maxConnections) ?: break
@@ -477,7 +483,7 @@ class SegmentedDownloader(
             var refreshedForThisSeg = false
             var segDoneOrAborted = false
 
-            while (!segDoneOrAborted && !control.paused.get() && !control.cancelled.get() &&
+            while (!segDoneOrAborted && !control.paused.get() && !control.cancelled.get() && !control.internalAborted.get() &&
                 linkExpiredRef.get() == null && linkChangedRef.get() == null && fatalErrorRef.get() == null
             ) {
                 val liveSeg = allocator.currentSegment(seg.index) ?: break
@@ -533,7 +539,7 @@ class SegmentedDownloader(
                         val body = res.body ?: throw IOException("Empty response body")
                         var firstChunkChecked = false
                         BufferedInputStream(body.byteStream(), bufferSize).use { input ->
-                            while (!control.paused.get() && !control.cancelled.get()) {
+                            while (!control.paused.get() && !control.cancelled.get() && !control.internalAborted.get()) {
                                 val n = input.read(readBuf)
                                 if (n < 0) break
                                 if (n == 0) continue
@@ -563,31 +569,41 @@ class SegmentedDownloader(
                 } catch (e: LinkChangedException) {
                     allocator.releaseWorker(seg.index, workerId, failed = true)
                     linkChangedRef.compareAndSet(null, e)
-                    control.pause() // Stop sibling sockets promptly
+                    control.abortInternal() // Stop sibling sockets promptly without setting user pause
                     segDoneOrAborted = true
                 } catch (e: LinkExpiredException) {
-                    if (!refreshedForThisSeg && linkRefresher != null && !control.paused.get() && !control.cancelled.get()) {
+                    var linkChangedErr: LinkChangedException? = null
+                    val refreshed = if (!refreshedForThisSeg && linkRefresher != null && !control.paused.get() && !control.cancelled.get() && !control.internalAborted.get()) {
                         refreshedForThisSeg = true
-                        val refreshed = tryRefreshOnce(
-                            refreshMutex = refreshMutex,
-                            failedUrl = urlRef.get(),
-                            urlRef = urlRef,
-                            etagRef = etagRef,
-                            metaSnapshot = metaSnapshot,
-                            partialFile = partialFile,
-                            currentSegs = allocator.snapshotSegments(),
-                        )
-                        if (refreshed) continue
-                    }
+                        try {
+                            tryRefreshOnce(
+                                refreshMutex = refreshMutex,
+                                failedUrl = urlRef.get(),
+                                urlRef = urlRef,
+                                etagRef = etagRef,
+                                metaSnapshot = metaSnapshot,
+                                partialFile = partialFile,
+                                currentSegs = allocator.snapshotSegments(),
+                            )
+                        } catch (lc: LinkChangedException) {
+                            linkChangedErr = lc
+                            false
+                        }
+                    } else false
+                    if (refreshed) continue
                     allocator.releaseWorker(seg.index, workerId, failed = true)
-                    linkExpiredRef.compareAndSet(null, e)
-                    control.pause()
+                    if (linkChangedErr != null) {
+                        linkChangedRef.compareAndSet(null, linkChangedErr)
+                    } else {
+                        linkExpiredRef.compareAndSet(null, e)
+                    }
+                    control.abortInternal()
                     segDoneOrAborted = true
                 } catch (e: CancellationException) {
                     allocator.releaseWorker(seg.index, workerId)
                     throw e
                 } catch (e: Throwable) {
-                    if (control.paused.get() || control.cancelled.get()) {
+                    if (control.paused.get() || control.cancelled.get() || control.internalAborted.get()) {
                         allocator.releaseWorker(seg.index, workerId)
                         segDoneOrAborted = true
                         break

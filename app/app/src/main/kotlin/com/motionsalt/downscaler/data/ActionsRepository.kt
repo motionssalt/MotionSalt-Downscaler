@@ -30,6 +30,14 @@ import com.motionsalt.core.SplitStorage
 import com.motionsalt.core.StagedTorrentSource
 import com.motionsalt.core.StoreSecretState
 import com.motionsalt.core.TorrentParser
+import com.motionsalt.core.dl.DownloadControlHandle
+import com.motionsalt.core.dl.DownloadMetadata
+import com.motionsalt.core.dl.DownloadMetadataStore
+import com.motionsalt.core.dl.DownloadOutcome
+import com.motionsalt.core.dl.DownloadSourceKind
+import com.motionsalt.core.dl.HttpClientFactory
+import com.motionsalt.core.dl.LinkProber
+import com.motionsalt.core.dl.SegmentedDownloader
 import com.motionsalt.downscaler.MainActivity
 import com.motionsalt.downscaler.R
 import com.motionsalt.downscaler.dl.Destinations
@@ -70,6 +78,7 @@ data class ActionsUiState(
     val notice: String? = null,
     val jobConfig: JobConfig = JobConfig(),
     val autoDownloadFinished: Boolean = false,
+    val downloadConnections: Int = DownloadMetadata.DEFAULT_CONNECTIONS,
     val storageWarnGb: Int = ActionsDefaults.DEFAULT_STORAGE_WARN_GB,
     val activeInspectJobId: String? = null,
 ) {
@@ -92,6 +101,10 @@ object ActionsRepository {
         private set
     private lateinit var creds: SecureCredentialStore
     private var client: GitHubClient = GitHubClient()
+    private val dlApiClient by lazy { HttpClientFactory.createApiClient() }
+    private val dlTransferClient by lazy { HttpClientFactory.createTransferClient(maxConnections = DownloadMetadata.MAX_CONNECTIONS) }
+    private lateinit var metadataStore: DownloadMetadataStore
+    private val activeControlHandles = ConcurrentHashMap<String, DownloadControlHandle>()
     private var pollJob: Job? = null
     private val activeDownloadJobs = ConcurrentHashMap<String, Pair<Job, AtomicBoolean>>()
     private val autoQueuedAssets = ConcurrentHashMap.newKeySet<String>()
@@ -107,6 +120,7 @@ object ActionsRepository {
         appContext = ctx
         if (customClient != null) client = customClient
         prefs = AppPrefs(ctx)
+        metadataStore = DownloadMetadataStore(File(ctx.filesDir, "dl_store"))
         creds = SecureCredentialStore(ctx)
         ensureNotificationChannel(ctx)
 
@@ -122,6 +136,7 @@ object ActionsRepository {
             downloads = cachedDownloads,
             jobConfig = prefs.jobConfig,
             autoDownloadFinished = prefs.autoDownloadFinished,
+            downloadConnections = prefs.downloadConnections,
             storageWarnGb = prefs.storageWarnGb,
         )
         if (conn != null) {
@@ -184,6 +199,12 @@ object ActionsRepository {
         val clamped = gb.coerceIn(1, 5000)
         prefs.storageWarnGb = clamped
         _state.update { it.copy(storageWarnGb = clamped) }
+    }
+
+    fun setDownloadConnections(connections: Int) {
+        val clamped = connections.coerceIn(1, DownloadMetadata.MAX_CONNECTIONS)
+        prefs.downloadConnections = clamped
+        _state.update { it.copy(downloadConnections = clamped) }
     }
 
     fun setAutoDownloadFinished(enabled: Boolean) {
@@ -786,6 +807,37 @@ object ActionsRepository {
         onResult(Result.success(httpLinks.size))
     }
 
+    private fun makeProber(): LinkProber = LinkProber(
+        apiClient = dlApiClient,
+        transferClient = dlTransferClient,
+        baseUrl = client.apiBaseUrl,
+        allowLocalhostForTests = client.apiBaseUrl.contains("127.0.0.1") || client.apiBaseUrl.contains("localhost"),
+    )
+
+    private fun makeDownloader(patProvider: (() -> String)? = null, connOwner: String = "", connRepo: String = ""): SegmentedDownloader {
+        val prober = makeProber()
+        val refresher: (suspend (DownloadMetadata) -> String)? = if (patProvider != null) {
+            { meta ->
+                if (meta.sourceKind == DownloadSourceKind.GitHubReleaseAsset && meta.assetId > 0L) {
+                    prober.resolveGitHubAssetUrl(
+                        pat = patProvider(),
+                        owner = meta.owner.ifBlank { connOwner },
+                        repo = meta.repo.ifBlank { connRepo },
+                        assetId = meta.assetId,
+                    )
+                } else {
+                    meta.sourceUrl ?: throw IllegalStateException("No source URL")
+                }
+            }
+        } else null
+        return SegmentedDownloader(
+            transferClient = dlTransferClient,
+            prober = prober,
+            store = metadataStore,
+            linkRefresher = refresher,
+        )
+    }
+
     private fun startDirectDownload(ctx: Context, dlId: String, url: String, saveName: String) {
         val existing = _state.value.downloads.firstOrNull { it.id == dlId && it.state == DownloadItemState.Downloading }
         if (existing != null) return
@@ -801,45 +853,70 @@ object ActionsRepository {
         )
         upsertDownload(initial)
         val cancelFlag = AtomicBoolean(false)
+        val control = DownloadControlHandle()
+        activeControlHandles[dlId] = control
         val dlJob = scope.launch {
-            val cacheDir = File(ctx.cacheDir, "msd_dl").apply { mkdirs() }
-            val tempFile = File(cacheDir, "${dlId.replace(':', '_')}.tmp")
+            val partDir = File(ctx.filesDir, "dl_store/partial").apply { mkdirs() }
+            val tempFile = File(partDir, "${dlId.replace(':', '_')}.part")
             try {
-                val totalRead = tempFile.outputStream().use { out ->
-                    client.downloadPublicDirect(
-                        url = url,
-                        target = out,
-                        onProgress = { dl, tot, bps ->
-                            upsertDownload(
-                                initial.copy(
-                                    state = DownloadItemState.Downloading,
-                                    downloadedBytes = dl,
-                                    sizeBytes = tot,
-                                    speedBps = bps,
-                                    updatedAtMs = System.currentTimeMillis(),
-                                ),
-                                persist = false,
-                            )
-                        },
-                        isCancelled = { cancelFlag.get() },
+                val meta = metadataStore.load(dlId)?.copy(sourceUrl = url) ?: DownloadMetadata(
+                    id = dlId,
+                    jobId = "direct",
+                    sourceKind = DownloadSourceKind.DirectUrl,
+                    saveName = saveName,
+                    sourceUrl = url,
+                    partialFilePath = tempFile.absolutePath,
+                    connections = prefs.downloadConnections,
+                )
+                val outcome = makeDownloader().download(meta, control) { snap ->
+                    upsertDownload(
+                        initial.copy(
+                            state = DownloadItemState.Downloading,
+                            downloadedBytes = snap.downloadedBytes,
+                            sizeBytes = snap.totalBytes,
+                            speedBps = snap.speedBps,
+                            updatedAtMs = System.currentTimeMillis(),
+                        ),
+                        persist = false,
                     )
                 }
-                val mime = ActionsFormat.mimeForFileName(saveName)
-                val (savedUri, displayPath) = saveVerifiedFile(ctx, tempFile, saveName, mime)
-                upsertDownload(
-                    initial.copy(
-                        state = DownloadItemState.Done,
-                        sizeBytes = totalRead,
-                        downloadedBytes = totalRead,
-                        speedBps = 0L,
-                        savedUri = savedUri.toString(),
-                        savedDisplayPath = displayPath,
-                        updatedAtMs = System.currentTimeMillis(),
-                    ),
-                )
-                log("INFO", "Direct downloaded $saveName (${ActionsFormat.formatBytes(totalRead)}) with zero GitHub storage.")
+                when (outcome) {
+                    is DownloadOutcome.Completed -> {
+                        val mime = ActionsFormat.mimeForFileName(saveName)
+                        val (savedUri, displayPath) = saveVerifiedFile(ctx, tempFile, saveName, mime)
+                        tempFile.delete()
+                        metadataStore.delete(dlId)
+                        upsertDownload(
+                            initial.copy(
+                                state = DownloadItemState.Done,
+                                sizeBytes = outcome.metadata.totalBytes,
+                                downloadedBytes = outcome.metadata.totalBytes,
+                                speedBps = 0L,
+                                savedUri = savedUri.toString(),
+                                savedDisplayPath = displayPath,
+                                updatedAtMs = System.currentTimeMillis(),
+                            ),
+                        )
+                        log("INFO", "Direct downloaded $saveName (${ActionsFormat.formatBytes(outcome.metadata.totalBytes)}) with zero GitHub storage.")
+                    }
+                    is DownloadOutcome.Cancelled -> {
+                        upsertDownload(initial.copy(state = DownloadItemState.Cancelled, speedBps = 0L, updatedAtMs = System.currentTimeMillis()))
+                    }
+                    is DownloadOutcome.Paused -> {
+                        upsertDownload(initial.copy(state = DownloadItemState.Cancelled, downloadedBytes = outcome.metadata.bytesDownloaded, sizeBytes = outcome.metadata.totalBytes, speedBps = 0L, updatedAtMs = System.currentTimeMillis()))
+                    }
+                    is DownloadOutcome.LinkExpired -> {
+                        upsertDownload(initial.copy(state = DownloadItemState.Failed, downloadedBytes = outcome.metadata.bytesDownloaded, sizeBytes = outcome.metadata.totalBytes, speedBps = 0L, error = outcome.reason, updatedAtMs = System.currentTimeMillis()))
+                    }
+                    is DownloadOutcome.LinkChanged -> {
+                        upsertDownload(initial.copy(state = DownloadItemState.Failed, downloadedBytes = outcome.metadata.bytesDownloaded, sizeBytes = outcome.metadata.totalBytes, speedBps = 0L, error = outcome.reason, updatedAtMs = System.currentTimeMillis()))
+                    }
+                    is DownloadOutcome.Failed -> {
+                        upsertDownload(initial.copy(state = DownloadItemState.Failed, downloadedBytes = outcome.metadata.bytesDownloaded, sizeBytes = outcome.metadata.totalBytes, speedBps = 0L, error = outcome.error, updatedAtMs = System.currentTimeMillis()))
+                    }
+                }
             } catch (t: Throwable) {
-                val cancelled = cancelFlag.get() || t is CancellationException
+                val cancelled = cancelFlag.get() || control.cancelled.get() || t is CancellationException
                 upsertDownload(
                     initial.copy(
                         state = if (cancelled) DownloadItemState.Cancelled else DownloadItemState.Failed,
@@ -849,7 +926,7 @@ object ActionsRepository {
                     ),
                 )
             } finally {
-                tempFile.delete()
+                activeControlHandles.remove(dlId)
                 activeDownloadJobs.remove(dlId)
             }
         }
@@ -942,29 +1019,46 @@ object ActionsRepository {
                     }
                     partFile.delete()
                     val asset = liveAssets.getValue(part.name)
-                    partFile.outputStream().use { out ->
-                        client.downloadProcessingAsset(
-                            pat = pat,
-                            owner = conn.storageOwner,
-                            repo = conn.storageRepo,
-                            assetId = asset.id,
-                            size = part.size,
-                            digest = "sha256:${part.sha256}",
-                            target = out,
-                            onProgress = { dl, _, bps ->
-                                upsertDownload(
-                                    initial.copy(
-                                        state = DownloadItemState.Downloading,
-                                        sizeBytes = totalBytes,
-                                        downloadedBytes = completedBytes + dl,
-                                        speedBps = bps,
-                                        updatedAtMs = System.currentTimeMillis(),
-                                    ),
-                                    persist = false,
-                                )
-                            },
-                            isCancelled = { cancelFlag.get() },
+                    val partMetaId = "${id}_part_${part.name}"
+                    val partControl = DownloadControlHandle()
+                    activeControlHandles[id] = partControl
+                    val partMeta = metadataStore.load(partMetaId)?.copy(
+                        expectedSha256 = "sha256:${part.sha256}",
+                        connections = prefs.downloadConnections,
+                    ) ?: DownloadMetadata(
+                        id = partMetaId,
+                        jobId = job.jobId,
+                        sourceKind = DownloadSourceKind.GitHubReleaseAsset,
+                        assetId = asset.id,
+                        assetName = asset.name,
+                        saveName = part.name,
+                        owner = conn.storageOwner,
+                        repo = conn.storageRepo,
+                        totalBytes = part.size,
+                        expectedSha256 = "sha256:${part.sha256}",
+                        partialFilePath = partFile.absolutePath,
+                        connections = prefs.downloadConnections,
+                    )
+                    val dl = makeDownloader(patProvider = { currentPat() }, connOwner = conn.storageOwner, connRepo = conn.storageRepo)
+                    val partOutcome = dl.download(partMeta, partControl) { snap ->
+                        upsertDownload(
+                            initial.copy(
+                                state = DownloadItemState.Downloading,
+                                sizeBytes = totalBytes,
+                                downloadedBytes = completedBytes + snap.downloadedBytes,
+                                speedBps = snap.speedBps,
+                                updatedAtMs = System.currentTimeMillis(),
+                            ),
+                            persist = false,
                         )
+                    }
+                    when (partOutcome) {
+                        is DownloadOutcome.Completed -> metadataStore.delete(partMetaId)
+                        is DownloadOutcome.Cancelled -> throw CancellationException("Download cancelled")
+                        is DownloadOutcome.Paused -> throw CancellationException("Download paused")
+                        is DownloadOutcome.LinkExpired -> throw IOException(partOutcome.reason)
+                        is DownloadOutcome.LinkChanged -> throw IOException(partOutcome.reason)
+                        is DownloadOutcome.Failed -> throw IOException(partOutcome.error)
                     }
                     if (!SplitStorage.isPartAlreadyVerified(partFile, part.size, part.sha256)) {
                         partFile.delete()
@@ -1005,6 +1099,7 @@ object ActionsRepository {
                 )
                 if (!cancelled) log("ERROR", "Split download failed for ${pkg.displayName}: ${safeErr(t)}")
             } finally {
+                activeControlHandles.remove(id)
                 activeDownloadJobs.remove(id)
             }
         }
@@ -1036,50 +1131,80 @@ object ActionsRepository {
         )
         upsertDownload(initial)
         val cancelFlag = AtomicBoolean(false)
+        val control = DownloadControlHandle()
+        activeControlHandles[id] = control
         val dlJob = scope.launch {
-            val cacheDir = File(ctx.cacheDir, "msd_dl").apply { mkdirs() }
-            val tempFile = File(cacheDir, "${job.jobId}_${asset.id}.tmp")
+            val partDir = File(ctx.filesDir, "dl_store/partial").apply { mkdirs() }
+            val tempFile = File(partDir, "${job.jobId}_${asset.id}.part")
             try {
                 val pat = currentPat()
-                tempFile.outputStream().use { out ->
-                    client.downloadProcessingAsset(
-                        pat = pat,
-                        owner = conn.storageOwner,
-                        repo = conn.storageRepo,
-                        assetId = asset.id,
-                        size = asset.sizeBytes,
-                        digest = asset.digest,
-                        target = out,
-                        onProgress = { dl, _, bps ->
-                            upsertDownload(
-                                initial.copy(
-                                    state = DownloadItemState.Downloading,
-                                    downloadedBytes = dl,
-                                    speedBps = bps,
-                                    updatedAtMs = System.currentTimeMillis(),
-                                ),
-                                persist = false,
-                            )
-                        },
-                        isCancelled = { cancelFlag.get() },
-                    )
-                }
-                val mime = ActionsFormat.mimeForFileName(saveName)
-                val (savedUri, displayPath) = saveVerifiedFile(ctx, tempFile, saveName, mime)
-                upsertDownload(
-                    initial.copy(
-                        state = DownloadItemState.Done,
-                        downloadedBytes = asset.sizeBytes,
-                        speedBps = 0L,
-                        savedUri = savedUri.toString(),
-                        savedDisplayPath = displayPath,
-                        updatedAtMs = System.currentTimeMillis(),
-                    ),
+                val existingMeta = metadataStore.load(id)
+                val meta = existingMeta?.copy(
+                    expectedSha256 = asset.digest ?: existingMeta.expectedSha256,
+                    connections = prefs.downloadConnections,
+                ) ?: DownloadMetadata(
+                    id = id,
+                    jobId = job.jobId,
+                    sourceKind = DownloadSourceKind.GitHubReleaseAsset,
+                    assetId = asset.id,
+                    assetName = asset.name,
+                    saveName = saveName,
+                    owner = conn.storageOwner,
+                    repo = conn.storageRepo,
+                    totalBytes = asset.sizeBytes,
+                    expectedSha256 = asset.digest,
+                    partialFilePath = tempFile.absolutePath,
+                    connections = prefs.downloadConnections,
                 )
-                log("INFO", "Downloaded and verified $saveName (${ActionsFormat.formatBytes(asset.sizeBytes)}).")
-                notifyUser("Downloaded $saveName", "Saved to $displayPath", openDownloads = true)
+                val downloader = makeDownloader(patProvider = { currentPat() }, connOwner = conn.storageOwner, connRepo = conn.storageRepo)
+                when (val outcome = downloader.download(meta, control) { snap ->
+                    upsertDownload(
+                        initial.copy(
+                            state = DownloadItemState.Downloading,
+                            downloadedBytes = snap.downloadedBytes,
+                            speedBps = snap.speedBps,
+                            updatedAtMs = System.currentTimeMillis(),
+                        ),
+                        persist = false,
+                    )
+                }) {
+                    is DownloadOutcome.Completed -> {
+                        val mime = ActionsFormat.mimeForFileName(saveName)
+                        val (savedUri, displayPath) = saveVerifiedFile(ctx, tempFile, saveName, mime)
+                        tempFile.delete()
+                        metadataStore.delete(id)
+                        upsertDownload(
+                            initial.copy(
+                                state = DownloadItemState.Done,
+                                downloadedBytes = asset.sizeBytes,
+                                speedBps = 0L,
+                                savedUri = savedUri.toString(),
+                                savedDisplayPath = displayPath,
+                                updatedAtMs = System.currentTimeMillis(),
+                            ),
+                        )
+                        log("INFO", "Downloaded and verified $saveName (${ActionsFormat.formatBytes(asset.sizeBytes)}).")
+                        notifyUser("Downloaded $saveName", "Saved to $displayPath", openDownloads = true)
+                    }
+                    is DownloadOutcome.Cancelled -> {
+                        upsertDownload(initial.copy(state = DownloadItemState.Cancelled, speedBps = 0L, updatedAtMs = System.currentTimeMillis()))
+                    }
+                    is DownloadOutcome.Paused -> {
+                        upsertDownload(initial.copy(state = DownloadItemState.Cancelled, downloadedBytes = outcome.metadata.bytesDownloaded, speedBps = 0L, updatedAtMs = System.currentTimeMillis()))
+                    }
+                    is DownloadOutcome.LinkExpired -> {
+                        upsertDownload(initial.copy(state = DownloadItemState.Failed, downloadedBytes = outcome.metadata.bytesDownloaded, speedBps = 0L, error = outcome.reason, updatedAtMs = System.currentTimeMillis()))
+                    }
+                    is DownloadOutcome.LinkChanged -> {
+                        upsertDownload(initial.copy(state = DownloadItemState.Failed, downloadedBytes = outcome.metadata.bytesDownloaded, speedBps = 0L, error = outcome.reason, updatedAtMs = System.currentTimeMillis()))
+                    }
+                    is DownloadOutcome.Failed -> {
+                        upsertDownload(initial.copy(state = DownloadItemState.Failed, downloadedBytes = outcome.metadata.bytesDownloaded, speedBps = 0L, error = outcome.error, updatedAtMs = System.currentTimeMillis()))
+                        log("ERROR", "Download failed for $saveName: ${outcome.error}")
+                    }
+                }
             } catch (t: Throwable) {
-                val cancelled = cancelFlag.get() || t is CancellationException
+                val cancelled = cancelFlag.get() || control.cancelled.get() || t is CancellationException
                 upsertDownload(
                     initial.copy(
                         state = if (cancelled) DownloadItemState.Cancelled else DownloadItemState.Failed,
@@ -1090,7 +1215,7 @@ object ActionsRepository {
                 )
                 if (!cancelled) log("ERROR", "Download failed for $saveName: ${safeErr(t)}")
             } finally {
-                tempFile.delete()
+                activeControlHandles.remove(id)
                 activeDownloadJobs.remove(id)
             }
         }
@@ -1103,7 +1228,7 @@ object ActionsRepository {
             val dest = Destinations.createInTree(ctx, tree, saveName, mime)
             try {
                 tempFile.inputStream().use { input ->
-                    ctx.contentResolver.openOutputStream(dest, "w")?.use { input.copyTo(it) }
+                    ctx.contentResolver.openOutputStream(dest, "w")?.use { input.copyTo(it, bufferSize = 512 * 1024) }
                         ?: throw IOException("Cannot write to chosen folder")
                 }
                 return dest to Destinations.label(ctx)
@@ -1118,7 +1243,7 @@ object ActionsRepository {
             uri to folder
         }.getOrElse {
             val fallback = Destinations.createFallbackAppFile(ctx, saveName)
-            File(fallback.path!!).outputStream().use { out -> tempFile.inputStream().use { it.copyTo(out) } }
+            File(fallback.path!!).outputStream().use { out -> tempFile.inputStream().use { it.copyTo(out, bufferSize = 512 * 1024) } }
             fallback to "App Downloads"
         }
     }
@@ -1150,6 +1275,7 @@ object ActionsRepository {
     }
 
     fun cancelDownload(id: String) {
+        activeControlHandles[id]?.cancel()
         activeDownloadJobs[id]?.let { (j, flag) ->
             flag.set(true)
             j.cancel()

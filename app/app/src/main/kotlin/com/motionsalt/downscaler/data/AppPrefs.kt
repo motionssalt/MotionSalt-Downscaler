@@ -7,6 +7,7 @@ import com.motionsalt.core.ActionsDefaults
 import com.motionsalt.core.DownloadItem
 import com.motionsalt.core.JobConfig
 import com.motionsalt.core.JobRecord
+import com.motionsalt.core.dl.DownloadMetadata
 import com.motionsalt.downscaler.ui.theme.NavStyle
 import com.motionsalt.downscaler.ui.theme.ThemeChoice
 import org.json.JSONArray
@@ -58,6 +59,10 @@ class AppPrefs(ctx: Context) {
     var autoDownloadFinished: Boolean
         get() = sp.getBoolean("auto_download_finished", false)
         set(v) { sp.edit().putBoolean("auto_download_finished", v).apply() }
+    var downloadConnections: Int
+        get() = sp.getInt("download_connections", DownloadMetadata.DEFAULT_CONNECTIONS).coerceIn(1, DownloadMetadata.MAX_CONNECTIONS)
+        set(v) { sp.edit().putInt("download_connections", v.coerceIn(1, DownloadMetadata.MAX_CONNECTIONS)).apply() }
+
     var storageWarnGb: Int
         get() = sp.getInt("storage_warn_gb", ActionsDefaults.DEFAULT_STORAGE_WARN_GB).coerceIn(1, 5000)
         set(v) { sp.edit().putInt("storage_warn_gb", v.coerceIn(1, 5000)).apply() }

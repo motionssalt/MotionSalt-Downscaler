@@ -86,7 +86,7 @@ object SavedFolder {
         val uri = ctx.contentResolver.insert(collection, values) ?: throw IOException("Could not create the file in $rel")
         try {
             val written = file.inputStream().use { input ->
-                ctx.contentResolver.openOutputStream(uri, "w")?.use { input.copyTo(it) } ?: throw IOException("Could not write the file")
+                ctx.contentResolver.openOutputStream(uri, "w")?.use { input.copyTo(it, bufferSize = 512 * 1024) } ?: throw IOException("Could not write the file")
             }
             if (written != file.length()) throw IOException("The saved copy is incomplete. Tap Retry.")
             ctx.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
@@ -104,7 +104,7 @@ object SavedFolder {
         if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not create the MotionSalt Downscaler folder.")
         val dest = File(dir, SavePolicy.uniqueFileName(name, dir.list()?.map { it.lowercase() }?.toSet().orEmpty()))
         try {
-            file.inputStream().use { i -> dest.outputStream().use { o -> i.copyTo(o) } }
+            file.inputStream().use { i -> dest.outputStream().use { o -> i.copyTo(o, bufferSize = 512 * 1024) } }
             if (dest.length() != file.length()) throw IOException("The saved copy is incomplete. Tap Retry.")
             var scanned: Uri? = null
             val latch = CountDownLatch(1)
