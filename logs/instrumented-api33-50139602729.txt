@@ -1,0 +1,252 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.7.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core:processResources NO-SOURCE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:processDebugNavigationResources
+> Task :app:javaPreCompileDebug
+> Task :app:mapDebugSourceSetPaths
+> Task :app:parseDebugLocalResources
+> Task :app:checkDebugAarMetadata
+> Task :app:compileDebugNavigationResources
+> Task :app:generateDebugRFile
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:mergeDebugResources
+> Task :app:preDebugAndroidTestBuild SKIPPED
+> Task :app:mergeDebugAndroidTestManifest
+> Task :app:processDebugAndroidTestManifest
+> Task :app:generateDebugAndroidTestBuildConfig
+> Task :app:generateDebugAndroidTestResources
+> Task :app:packageDebugAndroidTestResources
+> Task :app:processDebugAndroidTestNavigationResources
+> Task :app:processDebugManifestForPackage
+> Task :app:parseDebugAndroidTestLocalResources
+> Task :app:javaPreCompileDebugAndroidTest
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:generateDebugAndroidTestRFile
+> Task :app:mergeDebugAssets
+> Task :app:compressDebugAssets
+> Task :app:processDebugResources
+> Task :app:generateDebugGlobalSynthetics
+> Task :app:desugarDebugFileDependencies
+> Task :app:mergeDebugJniLibFolders
+> Task :app:checkDebugDuplicateClasses
+> Task :app:validateSigningDebug
+> Task :app:writeDebugAppMetadata
+> Task :app:writeDebugSigningConfigVersions
+> Task :app:generateDebugAndroidTestAssets UP-TO-DATE
+> Task :app:mergeDebugAndroidTestAssets
+> Task :app:compressDebugAndroidTestAssets
+> Task :app:generateDebugAndroidTestGlobalSynthetics
+> Task :app:desugarDebugAndroidTestFileDependencies
+> Task :app:checkDebugAndroidTestDuplicateClasses
+> Task :app:checkDebugAndroidTestAarMetadata
+> Task :app:mapDebugAndroidTestSourceSetPaths
+> Task :app:compileDebugAndroidTestNavigationResources
+> Task :app:mergeDebugAndroidTestResources
+> Task :app:processDebugAndroidTestResources
+> Task :app:mergeDebugAndroidTestJniLibFolders
+> Task :app:validateSigningDebugAndroidTest
+> Task :app:writeDebugAndroidTestSigningConfigVersions
+> Task :app:mergeExtDexDebugAndroidTest
+> Task :core:compileKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/core/src/main/kotlin/com/motionsalt/core/dl/SegmentedDownloader.kt:144:40 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+
+> Task :app:mergeExtDexDebug
+> Task :core:compileJava NO-SOURCE
+> Task :core:classes UP-TO-DATE
+> Task :core:jar
+> Task :app:mergeDebugNativeLibs
+> Task :app:mergeDebugAndroidTestNativeLibs NO-SOURCE
+> Task :app:stripDebugAndroidTestDebugSymbols NO-SOURCE
+
+> Task :app:stripDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libandroidx.graphics.path.so. Run with --info option to learn more.
+
+> Task :app:mergeLibDexDebugAndroidTest
+> Task :app:mergeLibDexDebug
+
+> Task :app:compileDebugKotlin
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/ConnectScreen.kt:97:53 'fun interface VisualTransformation : Any' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to OutputTransformation.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/ConnectScreen.kt:97:84 'constructor(mask: Char = ...): PasswordVisualTransformation' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to BasicSecureTextField and other SecureTextField composables for password inputs.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/HomeScreen.kt:587:47 Unnecessary non-null assertion (!!) on a non-null receiver of type 'DownloadItem'.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/SettingsScreen.kt:104:58 'fun interface VisualTransformation : Any' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to OutputTransformation.
+w: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/app/src/main/kotlin/com/motionsalt/downscaler/ui/SettingsScreen.kt:104:89 'constructor(mask: Char = ...): PasswordVisualTransformation' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to BasicSecureTextField and other SecureTextField composables for password inputs.
+
+> Task :app:compileDebugJavaWithJavac
+> Task :app:processDebugJavaRes
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:mergeDebugJavaResource
+> Task :app:compileDebugAndroidTestKotlin
+> Task :app:dexBuilderDebug
+> Task :app:compileDebugAndroidTestJavaWithJavac
+> Task :app:processDebugAndroidTestJavaRes
+> Task :app:mergeDebugAndroidTestJavaResource
+> Task :app:dexBuilderDebugAndroidTest
+> Task :app:mergeProjectDexDebugAndroidTest
+> Task :app:mergeProjectDexDebug
+> Task :app:packageDebugAndroidTest
+> Task :app:createDebugAndroidTestApkListingFileRedirect
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+
+> Task :app:connectedDebugAndroidTest
+Running tests on devices: test(AVD) - 13
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__reactivecircus_android-emulator-runner-1797536195607.json
+
+[Incubating] Problems report is available at: file:///home/runner/work/MotionSalt-Downscaler/MotionSalt-Downscaler/app/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 1m 40s
+74 actionable tasks: 74 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.7.1/userguide/configuration_cache_enabling.html
+=== logcat (msd / AndroidRuntime / test) ===
+12-17 19:37:58.880   484  2486 W JobScheduler: Job didn't exist in JobStore: a0321cf #u0a118/-43 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:37:59.035   484  2486 W JobScheduler: Job didn't exist in JobStore: 8abff5b #u0a118/-49 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:37:59.389   484  2486 W JobScheduler: Job didn't exist in JobStore: be1b083 #u0a118/-43 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:37:59.705   484  2490 W JobScheduler: Job didn't exist in JobStore: 67cf00e #u0a118/-43 com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService
+12-17 19:38:03.793   484   538 V BackupManagerService: [UserID:0] restoreAtInstall pkg=com.motionsalt.downscaler token=1 restoreSet=0
+12-17 19:38:03.915   950   950 D MediaPlayerList: Name of package changed: com.motionsalt.downscaler
+12-17 19:38:03.938   977   977 D CarrierSvcBindHelper: onPackageAdded: com.motionsalt.downscaler
+12-17 19:38:03.967   484   732 I SdkSandboxManager: No SDKs used. Skipping SDK data reconcilation for CallingInfo{mUid=10174, mPackageName='com.motionsalt.downscaler'}
+12-17 19:38:04.009   977   977 D ImsResolver: maybeAddedImsService, packageName: com.motionsalt.downscaler
+12-17 19:38:04.060   484   535 E VerityUtils: Failed to measure fs-verity, errno 1: /data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/base.apk
+12-17 19:38:04.179   484   538 V BackupManagerService: [UserID:0] restoreAtInstall pkg=com.motionsalt.downscaler.test token=2 restoreSet=0
+12-17 19:38:04.197   950   950 D MediaPlayerList: Name of package changed: com.motionsalt.downscaler
+12-17 19:38:04.199   484  1533 W BackupTransportManager: Package com.motionsalt.downscaler enabled setting: 0
+12-17 19:38:04.249  1527  1527 I AiAiEcho: EchoSearch: AppFetcherImpl is initialized with [19] apps [time=9, reason=com.motionsalt.downscaler is added]
+12-17 19:38:04.253   977   977 D CarrierSvcBindHelper: onPackageModified: com.motionsalt.downscaler
+12-17 19:38:04.265   977   977 D ImsResolver: maybeAddedImsService, packageName: com.motionsalt.downscaler
+12-17 19:38:04.278   484   732 I SdkSandboxManager: No SDKs used. Skipping SDK data reconcilation for CallingInfo{mUid=10175, mPackageName='com.motionsalt.downscaler.test'}
+12-17 19:38:04.284   950   950 D MediaPlayerList: Name of package changed: com.motionsalt.downscaler.test
+12-17 19:38:04.304   977   977 D CarrierSvcBindHelper: onPackageAdded: com.motionsalt.downscaler.test
+12-17 19:38:04.372   977   977 D ImsResolver: maybeAddedImsService, packageName: com.motionsalt.downscaler.test
+12-17 19:38:04.391   950   950 D MediaPlayerList: Name of package changed: com.motionsalt.downscaler.test
+12-17 19:38:04.404   977   977 D CarrierSvcBindHelper: onPackageModified: com.motionsalt.downscaler.test
+12-17 19:38:04.409   977   977 D ImsResolver: maybeAddedImsService, packageName: com.motionsalt.downscaler.test
+12-17 19:38:04.419   484  1533 W BackupTransportManager: Package com.motionsalt.downscaler.test enabled setting: 0
+12-17 19:38:04.451  1527  1527 I AiAiEcho: EchoSearch: AppFetcherImpl is initialized with [19] apps [time=3, reason=com.motionsalt.downscaler.test is added]
+12-17 19:38:04.571  6104  6215 I BlockstoreStorage: Clearing Blockstore Data for package com.motionsalt.downscaler [CONTEXT service_id=258 ]
+12-17 19:38:04.713  6121  6331 I ProximityAuth: [RecentAppsMediator] Package added: (user=UserHandle{0}) com.motionsalt.downscaler
+12-17 19:38:04.722  6121  6341 I FontLog : Package com.motionsalt.downscaler has no metadata [CONTEXT service_id=132 ]
+12-17 19:38:04.810   484   535 E VerityUtils: Failed to measure fs-verity, errno 1: /data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.apk
+12-17 19:38:04.912  6121  6342 I ProximityAuth: [RecentAppsMediator] Package added: (user=UserHandle{0}) com.motionsalt.downscaler.test
+12-17 19:38:04.915  6121  6340 I FontLog : Package com.motionsalt.downscaler.test has no metadata [CONTEXT service_id=132 ]
+12-17 19:38:04.929  6104  6213 I BlockstoreStorage: Clearing Blockstore Data for package com.motionsalt.downscaler.test [CONTEXT service_id=258 ]
+12-17 19:38:04.940   484   501 I ActivityManager: Background started FGS: Allowed [callingPackage: com.google.android.apps.wellbeing; callingUid: 10113; uidState: BTOP; intent: Intent { cmp=com.google.android.apps.wellbeing/com.google.apps.tiktok.concurrent.InternalForegroundService (has extras) }; code:BACKGROUND_ACTIVITY_PERMISSION; tempAllowListReason:<null>; targetSdkVersion:33; callerTargetSdkVersion:33; startForegroundCount:0; bindFromPackage:null]
+12-17 19:38:05.203  6407  6407 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-17 19:38:05.227  6407  6407 I AndroidRuntime: Using default boot image
+12-17 19:38:05.227  6407  6407 I AndroidRuntime: Leaving lock profiling enabled
+12-17 19:38:05.557  6407  6407 D AndroidRuntime: Calling main entry com.android.commands.am.Am
+12-17 19:38:05.576   484   906 I ActivityManager: Force stopping com.motionsalt.downscaler appid=10174 user=0: start instr
+12-17 19:38:05.603   484   516 I ActivityManager: Start proc 6450:com.motionsalt.downscaler/u0a174 for added application com.motionsalt.downscaler
+12-17 19:38:05.784   484  2368 I ActivityManager: Background started FGS: Allowed [callingPackage: com.google.android.apps.wellbeing; callingUid: 10113; uidState: BTOP; intent: Intent { cmp=com.google.android.apps.wellbeing/com.google.apps.tiktok.concurrent.InternalForegroundService (has extras) }; code:BACKGROUND_ACTIVITY_PERMISSION; tempAllowListReason:<null>; targetSdkVersion:33; callerTargetSdkVersion:33; startForegroundCount:0; bindFromPackage:null]
+12-17 19:38:05.818  6450  6450 W ActivityThread: Package uses different ABI(s) than its instrumentation: package[com.motionsalt.downscaler]: x86_64, null instrumentation[com.motionsalt.downscaler.test]: null, null
+12-17 19:38:05.827  6450  6450 D nativeloader: Configuring classloader-namespace for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/lib/x86_64:/data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/lib/x86_64:/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.apk!/lib/x86_64:/data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/base.apk!/lib/x86_64, permitted_path=/data:/mnt/expand:/data/user/0/com.motionsalt.downscaler
+12-17 19:38:05.828  6450  6450 D nativeloader: Configuring classloader-namespace for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/lib/x86_64:/data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/lib/x86_64:/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.apk!/lib/x86_64:/data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/base.apk!/lib/x86_64, permitted_path=/data:/mnt/expand:/data/user/0/com.motionsalt.downscaler
+12-17 19:38:05.831  6450  6450 W ziparchive: Unable to open '/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.dm': No such file or directory
+12-17 19:38:05.831  6450  6450 W ziparchive: Unable to open '/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.dm': No such file or directory
+12-17 19:38:05.843   484  2368 W JobScheduler: Job didn't exist in JobStore: fe5f273 #u0a76/10 DownloadManager:com.android.providers.downloads
+12-17 19:38:05.868  6450  6450 W ziparchive: Unable to open '/data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/base.dm': No such file or directory
+12-17 19:38:05.868  6450  6450 W ziparchive: Unable to open '/data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/base.dm': No such file or directory
+12-17 19:38:06.384  6450  6450 D nativeloader: Configuring classloader-namespace for other apk /data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.apk:/data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/base.apk. target_sdk_version=37, uses_libraries=, library_path=/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/lib/x86_64:/data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/lib/x86_64:/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.apk!/lib/x86_64:/data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/base.apk!/lib/x86_64, permitted_path=/data:/mnt/expand:/data/user/0/com.motionsalt.downscaler
+12-17 19:38:06.403  6450  6450 V GraphicsEnvironment: ANGLE Developer option for 'com.motionsalt.downscaler' set to: 'default'
+12-17 19:38:06.404  6450  6450 V GraphicsEnvironment: ANGLE GameManagerService for com.motionsalt.downscaler: false
+12-17 19:38:06.411  6450  6450 W ziparchive: Unable to open '/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.dm': No such file or directory
+12-17 19:38:06.411  6450  6450 W ziparchive: Unable to open '/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.dm': No such file or directory
+12-17 19:38:06.448  6450  6450 W ziparchive: Unable to open '/data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/base.dm': No such file or directory
+12-17 19:38:06.448  6450  6450 W ziparchive: Unable to open '/data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/base.dm': No such file or directory
+12-17 19:38:06.807  6450  6450 I AndroidJUnitRunner: newApplication com.motionsalt.downscaler.MsdApp
+12-17 19:38:07.258  6450  6497 I TestRequestBuilder: Scanning classpath to find tests in paths [/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.apk]
+12-17 19:38:07.480  6450  6497 W ScanningTestLoader: Could not load class: androidx.test.uiautomator.UiAutomatorInstrumentationTestRunner
+12-17 19:38:07.480  6450  6497 W ScanningTestLoader: java.lang.ClassNotFoundException: androidx.test.uiautomator.UiAutomatorInstrumentationTestRunner
+12-17 19:38:07.480  6450  6497 W ScanningTestLoader: Caused by: java.lang.ClassNotFoundException: androidx.test.uiautomator.UiAutomatorInstrumentationTestRunner
+12-17 19:38:07.480  6450  6497 W ScanningTestLoader: Caused by: java.lang.NoClassDefFoundError: Failed resolution of: Landroid/test/InstrumentationTestRunner;
+12-17 19:38:07.480  6450  6497 W ScanningTestLoader: Caused by: java.lang.ClassNotFoundException: Didn't find class "android.test.InstrumentationTestRunner" on path: DexPathList[[zip file "/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.apk", zip file "/data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/base.apk"],nativeLibraryDirectories=[/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/lib/x86_64, /data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/lib/x86_64, /data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.apk!/lib/x86_64, /data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/base.apk!/lib/x86_64, /system/lib64, /system_ext/lib64]]
+12-17 19:38:07.483  6450  6497 W ScanningTestLoader: Caused by: java.lang.ClassNotFoundException: Didn't find class "android.test.InstrumentationTestCase" on path: DexPathList[[zip file "/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.apk", zip file "/data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/base.apk"],nativeLibraryDirectories=[/data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/lib/x86_64, /data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/lib/x86_64, /data/app/~~04MgCDrolEkIPtnwJWJI5Q==/com.motionsalt.downscaler.test-xM9FZ77FHx1gtVi48XSAOg==/base.apk!/lib/x86_64, /data/app/~~roOirLRPVNdqWI9b3qQbEg==/com.motionsalt.downscaler-nTOFEsXkou4keTo4RBkOKg==/base.apk!/lib/x86_64, /system/lib64, /system_ext/lib64]]
+12-17 19:38:07.509  6450  6497 I TestRunner: run started: 1 tests
+12-17 19:38:07.509  6450  6497 I TestRunner: started: notificationAppearsAndEachButtonWorks(com.motionsalt.downscaler.NotificationInstrumentedTest)
+12-17 19:38:07.664  6450  6497 I UiAutomationPermGranter: Attempting to grant android.permission.POST_NOTIFICATIONS to com.motionsalt.downscaler
+12-17 19:38:07.893   484  1908 I ActivityManager: Background started FGS: Allowed [callingPackage: com.motionsalt.downscaler; callingUid: 10174; uidState: FGS ; intent: Intent { cmp=com.motionsalt.downscaler/.dl.DownloadService }; code:ACTIVITY_STARTER; tempAllowListReason:<null>; targetSdkVersion:37; callerTargetSdkVersion:37; startForegroundCount:0; bindFromPackage:null]
+12-17 19:38:08.087   484  1489 I ActivityManager: Background started FGS: Allowed [callingPackage: com.motionsalt.downscaler; callingUid: 10174; uidState: FGS ; intent: Intent { cmp=com.motionsalt.downscaler/.dl.DownloadService }; code:ACTIVITY_STARTER; tempAllowListReason:<null>; targetSdkVersion:37; callerTargetSdkVersion:37; startForegroundCount:0; bindFromPackage:null]
+12-17 19:38:08.291  6450  6497 I TestRunner: finished: notificationAppearsAndEachButtonWorks(com.motionsalt.downscaler.NotificationInstrumentedTest)
+12-17 19:38:08.293  6450  6497 I TestRunner: run finished: 1 tests, 0 failed, 0 ignored
+12-17 19:38:08.333   484  2492 I ActivityManager: Force stopping com.motionsalt.downscaler appid=10174 user=0: finished inst
+12-17 19:38:08.340   484   484 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|4201|null|10174
+12-17 19:38:08.341   484  2492 I ActivityManager: Killing 6450:com.motionsalt.downscaler/u0a174 (adj 0): stop com.motionsalt.downscaler due to finished inst
+12-17 19:38:08.353   484   484 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|4201|null|10174
+12-17 19:38:08.354  6407  6407 I AndroidRuntime: VM exiting with result code 0.
+12-17 19:38:08.372   484   484 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|4201|null|10174
+12-17 19:38:08.372   484   484 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|4201|null|10174
+12-17 19:38:08.408   484   484 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|4201|null|10174
+12-17 19:38:08.408   484   484 I NotificationService: Cannot find enqueued record for key: 0|com.motionsalt.downscaler|4201|null|10174
+12-17 19:38:08.476   484  1786 V ActivityManager: Got obituary of 6450:com.motionsalt.downscaler
+12-17 19:38:08.840   484   515 I ActivityManager: Force stopping com.motionsalt.downscaler appid=10174 user=-1: deletePackageX
+12-17 19:38:08.854   484   538 I PackageManager: Removing permission com.motionsalt.downscaler.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION that used to be declared by com.motionsalt.downscaler
+12-17 19:38:08.901   484   538 I ActivityManager: Force stopping com.motionsalt.downscaler appid=10174 user=0: pkg removed
+12-17 19:38:08.951   484   594 V StorageManagerService: Package com.motionsalt.downscaler does not have legacy storage
+12-17 19:38:08.964   484   569 I RollbackManager: broadcast=ACTION_PACKAGE_FULLY_REMOVED pkg=com.motionsalt.downscaler
+12-17 19:38:08.971   484   688 W WifiService: Couldn't get PackageInfo for package:com.motionsalt.downscaler
+12-17 19:38:08.971   484   688 D WifiService: Remove settings for package:com.motionsalt.downscaler
+12-17 19:38:08.972   484   688 D WifiConfigManager: Remove all networks for app ApplicationInfo{7162c84 com.motionsalt.downscaler}
+12-17 19:38:08.987   484   515 I ActivityManager: Force stopping com.motionsalt.downscaler.test appid=10175 user=-1: deletePackageX
+12-17 19:38:09.009   484   688 I PasspointManager: No app ops listener found for com.motionsalt.downscaler
+12-17 19:38:09.040   484   688 W WifiService: Couldn't get PackageInfo for package:com.motionsalt.downscaler
+12-17 19:38:09.041   484   688 D WifiService: Remove settings for package:com.motionsalt.downscaler
+12-17 19:38:09.044   484   688 D WifiConfigManager: Remove all networks for app ApplicationInfo{d8a3ce4 com.motionsalt.downscaler}
+12-17 19:38:09.051   977   977 D CarrierSvcBindHelper: onPackageRemoved: com.motionsalt.downscaler
+12-17 19:38:09.058   484   688 I PasspointManager: No app ops listener found for com.motionsalt.downscaler
+12-17 19:38:09.071   484   538 I ActivityManager: Force stopping com.motionsalt.downscaler.test appid=10175 user=0: pkg removed
+12-17 19:38:09.108   484   688 W WifiService: Couldn't get PackageInfo for package:com.motionsalt.downscaler.test
+12-17 19:38:09.108   484   688 D WifiService: Remove settings for package:com.motionsalt.downscaler.test
+12-17 19:38:09.108   484   688 D WifiConfigManager: Remove all networks for app ApplicationInfo{80fa9b0 com.motionsalt.downscaler.test}
+12-17 19:38:09.111   484   594 V StorageManagerService: Package com.motionsalt.downscaler.test does not have legacy storage
+12-17 19:38:09.119   977   977 D CarrierSvcBindHelper: onPackageRemoved: com.motionsalt.downscaler.test
+12-17 19:38:09.133  6121  6341 I ProximityAuth: [RecentAppsMediator] Package removed: (user=UserHandle{0}) com.motionsalt.downscaler
+12-17 19:38:09.138   484   569 I RollbackManager: broadcast=ACTION_PACKAGE_FULLY_REMOVED pkg=com.motionsalt.downscaler.test
+12-17 19:38:09.142   484   688 I PasspointManager: No app ops listener found for com.motionsalt.downscaler.test
+12-17 19:38:09.142   484   688 W WifiService: Couldn't get PackageInfo for package:com.motionsalt.downscaler.test
+12-17 19:38:09.142   484   688 D WifiService: Remove settings for package:com.motionsalt.downscaler.test
+12-17 19:38:09.142   484   688 D WifiConfigManager: Remove all networks for app ApplicationInfo{c33d70d com.motionsalt.downscaler.test}
+12-17 19:38:09.143   484   484 I GameManagerService: Disabling downscale for com.motionsalt.downscaler
+12-17 19:38:09.144  6104  6209 I BlockstoreStorage: Clearing all the Blockstore Data for package com.motionsalt.downscaler [CONTEXT service_id=258 ]
+12-17 19:38:09.156   484   688 I PasspointManager: No app ops listener found for com.motionsalt.downscaler.test
+12-17 19:38:09.176  6121  6342 I ProximityAuth: [RecentAppsMediator] Package removed: (user=UserHandle{0}) com.motionsalt.downscaler.test
+12-17 19:38:09.184  6104  6182 I Icing   : doRemovePackageData com.motionsalt.downscaler
+12-17 19:38:09.215   484   484 I Telecom : CarModeTracker: Package com.motionsalt.downscaler is not tracked.: SSH.oR@AlI
+12-17 19:38:09.242   484   484 I ConditionProviders: Disallowing condition provider com.motionsalt.downscaler (userSet: true)
+12-17 19:38:09.250   484   484 I GameManagerService: Disabling downscale for com.motionsalt.downscaler.test
+12-17 19:38:09.260   484   484 I Telecom : CarModeTracker: Package com.motionsalt.downscaler.test is not tracked.: SSH.oR@AlQ
+12-17 19:38:09.278  6104  6205 W SQLiteLog: (28) double-quoted string literal: "com.motionsalt.downscaler"
+12-17 19:38:09.279   484   484 I ConditionProviders: Disallowing condition provider com.motionsalt.downscaler.test (userSet: true)
+12-17 19:38:09.342  1013  1013 D Launcher.Model: package removed received com.motionsalt.downscaler
+12-17 19:38:09.343  1013  1073 D PackageUpdatedTask: Removing app iconcom.motionsalt.downscaler
+12-17 19:38:09.347  1013  1073 D ModelWriter: removing items from db . Reason: [removed because the corresponding package or component is removed. mOp=3 removedPackages=[com.motionsalt.downscaler] removedComponents=[]]
+12-17 19:38:09.375  1013  1013 D Launcher.Model: package removed received com.motionsalt.downscaler.test
+12-17 19:38:09.375  1013  1073 D PackageUpdatedTask: Removing app iconcom.motionsalt.downscaler.test
+12-17 19:38:09.379  1013  1073 D ModelWriter: removing items from db . Reason: [removed because the corresponding package or component is removed. mOp=3 removedPackages=[com.motionsalt.downscaler.test] removedComponents=[]]
+12-17 19:38:09.403  6104  6209 I BlockstoreStorage: Clearing all the Blockstore Data for package com.motionsalt.downscaler.test [CONTEXT service_id=258 ]
+12-17 19:38:09.414  6104  6242 I Icing   : doRemovePackageData com.motionsalt.downscaler.test
+12-17 19:38:09.425  6104  6213 W SQLiteLog: (28) double-quoted string literal: "com.motionsalt.downscaler.test"
+12-17 19:38:09.598  4533  4533 D PersistedStoragePackageUninstalledReceiver: Received android.intent.action.PACKAGE_FULLY_REMOVED for com.motionsalt.downscaler for u0
+12-17 19:38:09.614  1676  2372 D MediaProvider: Deleted 0 Android/media items belonging to com.motionsalt.downscaler on /data/user/0/com.google.android.providers.media.module/databases/external.db
+12-17 19:38:09.615  1676  2372 D MediaGrants: Removed 0 media_grants for com.motionsalt.downscaler. Reason: Package orphaned
+12-17 19:38:09.647  4533  4533 D PersistedStoragePackageUninstalledReceiver: Received android.intent.action.PACKAGE_FULLY_REMOVED for com.motionsalt.downscaler.test for u0
+12-17 19:38:09.650  1676  2372 D MediaProvider: Deleted 0 Android/media items belonging to com.motionsalt.downscaler.test on /data/user/0/com.google.android.providers.media.module/databases/external.db
+12-17 19:38:09.650  1676  2372 D MediaGrants: Removed 0 media_grants for com.motionsalt.downscaler.test. Reason: Package orphaned
+=== ./app/build/outputs/androidTest-results/connected/debug/TEST-test(AVD) - 13.xml
+<?xml version='1.0' encoding='UTF-8' ?>
+<testsuites tests="1" failures="0" errors="0" skipped="0" time="0.000" timestamp="2026-12-17T19:38:08" hostname="localhost">
+  <testsuite name="com.motionsalt.downscaler.NotificationInstrumentedTest" tests="1" failures="0" errors="0" skipped="0" time="0.430" timestamp="2026-12-17T19:38:08" hostname="localhost">
+    <properties>
+      <property name="device" value="emulator-5554" />
+    </properties>
+    <testcase name="notificationAppearsAndEachButtonWorks" classname="com.motionsalt.downscaler.NotificationInstrumentedTest" time="0.430" />
+  </testsuite>
+</testsuites>
