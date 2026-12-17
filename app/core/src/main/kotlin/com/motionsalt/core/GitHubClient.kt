@@ -32,6 +32,7 @@ class GitHubClient(
     private val baseUrl: String = "https://api.github.com",
     client: OkHttpClient? = null,
 ) {
+    val apiBaseUrl: String get() = baseUrl
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val repoNameRegex = Regex("[A-Za-z0-9._-]{1,100}")
     private val jobIdRegex = Regex("[A-Za-z0-9_-]{1,64}")
