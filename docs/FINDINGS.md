@@ -231,3 +231,45 @@ Per user directive, the supplied GitHub PAT was used strictly via in-memory envi
 
 - **Backend unit tests:** [49878127437](https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49878127437) (`48f0c79`) — **62 passed in 7.89s** (`test_actions_pipeline.py` 27, `test_media_and_subtitles.py` 3, `test_release_flow.py` 11, `test_storage.py` 21). *(Prior run `49875831861` hung transiently and was cancelled.)*
 - **Android CI & signed APK release:** [49876729717](https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49876729717) (`48f0c79`) — `:core:test` + `:app:testDebugUnitTest` passed (`BUILD SUCCESSFUL in 48s`); signed & verified 4 ABIs (`versionCode=41`, `versionName=1.0.41`, cert SHA-256 `b9039a9d63cd19bc83b6f16862b3d359412a77206b12c217a9cb646de0ee4fe8`) and published [`app-v1.0.41`](https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.41).
+
+
+---
+
+## Fix Round 2: Pre-change Trace — How a Finished File Is Produced, Located, Authorised & Fetched
+
+Recorded before modifying any downloader code, directly from the current repository code (`actions/pipeline.py`, `actions/storage.py`, `app/core/.../GitHubClient.kt`, `ActionsModels.kt`, `SplitStorage.kt`, `app/app/.../ActionsRepository.kt`, `Destinations.kt`, `SavedFolder.kt`) and live header probes.
+
+### 1. How a finished file is produced (`actions/pipeline.py` & `actions/storage.py`)
+1. The Android app stages an encrypted-at-rest (Android Keystore AES-256-GCM) PAT-authorised private job manifest at `jobs/<job_id>.json` in the **private** storage repo (`motionssalt/motionsalt-download-runner`) via `GitHubClient.stageProcessingJob`, and optionally stages `.torrent` files at `jobs/<job_id>/t<index>.torrent`.
+2. The app dispatches `.github/workflows/msd-process.yml` on the **public** compute repo (`motionssalt/MotionSalt-Downscaler`) with ONLY opaque inputs (`job_id`, optional `generation`, `handover_id`). No URLs, filenames, or tokens ever enter the public workflow or logs.
+3. `actions/pipeline.py` creates or reads a private GitHub Release tagged `job-<job_id>` in `motionssalt/motionsalt-download-runner`.
+4. A producer thread downloads one source file at a time (HTTP/Direct, Google Drive with virus-scan confirm, or `.torrent`/magnet via `aria2c`); a consumer thread encodes via FFmpeg (`hevc_nvenc` or `libx265`) and optionally generates/embeds Faster-Whisper subtitles.
+5. **Size & splitting (`upload_output` / `upload_asset`):**
+   - If the finished file size is within GitHub's 2 GiB cap minus 64 MiB margin (`<= 1.9375 GiB`, i.e., `2,080,374,784 B`), it is uploaded directly as a single release asset named `file<src>-<idx>.<ext>` (first uploaded as `<name>.uploading`, verified for `state == "uploaded"`, exact `size`, and `sha256` via GitHub's `digest` field or fallback download, then `PATCH`-renamed to `<name>`).
+   - If larger, `storage.split_iter` streams contiguous `1.9375 GiB` parts (`<name>.part001`, `<name>.part002`, ...), uploads and verifies each part, deletes the local part immediately, and finally uploads `<name>.manifest.json` containing `original_name`, `original_size`, `original_sha256`, `part_size`, and ordered `parts[]` (`name`, `size`, `sha256`).
+   - If `package == "zip"` (and `<= 1.9375 GiB`), an additional `outputs.zip` asset is uploaded.
+   - Structured JSON timeline events (`Events`, max 200 entries / `< 115 KB`) are written to the private release `body` (containing `display_name`, `asset_name`, `manifest_asset`, `part_assets`, `final_bytes`, etc.) and checkpoint state is persisted to `state/<job_id>.json` (with `.prev.json` backup) via GitHub Contents API CAS.
+6. **Download-only mode (`storage_mode == "download_only"`):** skips Actions & private GitHub Release storage completely; Android fetches public HTTP(S) URLs directly via `GitHubClient.downloadPublicDirect` (`ActionsRepository.submitDirectDownloadOnly`).
+
+### 2. How a finished file is located (`GitHubClient.kt`, `ActionsModels.kt`, `ActionsRepository.kt`)
+1. `ActionsRepository.syncHistory` / `refreshSingleJob` calls:
+   - `GET /repos/{storageOwner}/{storageRepo}/releases/tags/job-{jobId}` (or `GET /releases?per_page=40`) to obtain the release metadata, JSON `body` (file timeline with `asset_name` ↔ `display_name` mapping), and `assets[]` (`id`, `name`, `size`, `state`, `digest`).
+   - `GET /repos/{processorOwner}/{processorRepo}/actions/workflows/msd-process.yml/runs` and `GET /repos/{storageOwner}/{storageRepo}/contents/state/{jobId}.json` for live status/handover state.
+2. `JobRecord.outputAssets` filters `assets` where `state == "uploaded"` and excludes `.torrent`, `.manifest.json`, `.partNNN`, `.uploading`, and `outputs.zip`.
+3. `JobRecord.splitPackages` groups `<base>.manifest.json` and `<base>.partNNN` assets into `SplitPackage` entries.
+4. `JobRecord.displayNameForAsset` maps opaque `file1-1.mkv` back to the human `display_name` from the private release body timeline.
+
+### 3. How a finished file is authorised and fetched (`GitHubClient.kt` & `ActionsRepository.kt`)
+1. **GitHub Release assets (single or split):**
+   - `ActionsRepository` reads the PAT from `SecureCredentialStore` (Android Keystore AES-256-GCM).
+   - `GitHubClient.downloadProcessingAsset` issues `GET https://api.github.com/repos/{owner}/{repo}/releases/assets/{assetId}` with `Authorization: Bearer <PAT>` and `Accept: application/octet-stream` using `noRedirectHttp` (`followRedirects(false)`).
+   - GitHub API responds `HTTP 302` with `Location: https://release-assets.githubusercontent.com/...?...` (backed by `Windows-Azure-Blob/1.0`, signed via short-lived Azure SAS query params `se` expiring ~60 minutes after issuance).
+   - `GitHubClient` validates the redirect host (`isHttps`, port `443`, no userinfo, host in `*.githubusercontent.com` or `github-production-release-asset-2e65be.s3.amazonaws.com`) and issues a plain `GET` to the signed URL **with NO `Authorization` header**.
+   - **Verified live probe (2026-12-16):** `release-assets.githubusercontent.com` supports HTTP/2 (`HTTP/2 206`), `Accept-Ranges: bytes`, `Range: bytes=...` (`206 Partial Content` + `Content-Range`), `ETag`, `Last-Modified`, and `If-Match` (`412` on mismatch), while **ignoring `If-Range` on ETag mismatch** (still returns `206`).
+2. **Direct HTTP(S) downloads:** `GitHubClient.downloadPublicDirect` issues an unauthenticated `GET` with `User-Agent: MotionSalt-Downscaler-Android/2.0`.
+3. **Current storage path on phone:** Downloads stream sequentially on a single connection into `cacheDir/msd_dl/<job>_<asset>.tmp` (or `cacheDir/msd_split/<job>/<base>/` for split parts, followed by `SplitStorage.reassembleParts`), then copy into either the user's SAF tree (`Destinations.createInTree` + `openOutputStream(dest, "w")`), `MediaStore` (`SavedFolder.save` -> `Movies/MotionSalt Downscaler` or `Download/MotionSalt Downscaler`), or app-private fallback `getExternalFilesDir/downloads`.
+
+### 4. Root gaps observed in the current downloader before fault-injection testing
+- Single-connection streaming only (`downloadProcessingAsset` / `downloadPublicDirect` never send `Range` or split segments).
+- No crash/pause/network-drop resume for single assets or direct downloads: `ActionsRepository` deletes `tempFile` in `finally` on any failure/cancel, and `DownloadItem.toJson()` overwrites `Downloading` to `Cancelled`.
+- No foreground service (`Service`) or UIDT `JobService`, no `WakeLock` / `WifiLock`, no `NetworkCallback`, no retry/backoff, no stall detection, no signed-URL refresh mid-transfer, no concurrent download queue limit, and `saveVerifiedFile` silently swallows `SavedFolder.save` errors (including full disk / revoked permissions) into an unrequested fallback.

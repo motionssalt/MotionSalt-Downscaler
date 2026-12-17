@@ -3,7 +3,7 @@
   "repo": "motionssalt/MotionSalt-Downscaler",
   "goal": "Android video downscaler powered by GitHub Actions (public processor) and private GitHub release storage, with Google Colab completely removed.",
   "status": "complete",
-  "current_phase": "Complete: Round 2 release-based storage, splitting, guarded delete, 5h handover & signed app-v1.0.41",
+  "current_phase": "Fix Round 2: Download Manager (tracing, research & diagnosis)",
   "queue": [
     {
       "id": "M1",
@@ -211,5 +211,59 @@
     "public_log_leak_audit": "18 runs x 19 canaries = 0 leaks",
     "android_ci_release": "https://github.com/motionssalt/MotionSalt-Downscaler/actions/runs/49876729717",
     "release_url": "https://github.com/motionssalt/MotionSalt-Downscaler/releases/tag/app-v1.0.41"
+  },
+  "fix_round_2": {
+    "status": "in_progress",
+    "queue": [
+      {
+        "id": "D0",
+        "title": "Trace current download flow, add host-frontend placeholder, and write docs/DOWNLOADER_RESEARCH.md",
+        "status": "in_progress",
+        "notes": "Pre-change trace appended to docs/FINDINGS.md; researching IDM, FDM/1DM/aria2, Android UIDT/FGS limits, and GitHub Release CDN limits."
+      },
+      {
+        "id": "D1",
+        "title": "Diagnose current downloader with fault injection across all 12 failure modes",
+        "status": "pending",
+        "notes": ""
+      },
+      {
+        "id": "D2",
+        "title": "Build downloader as 11 separate, testable components with Android Keystore credential isolation",
+        "status": "pending",
+        "notes": ""
+      },
+      {
+        "id": "D3",
+        "title": "Implement full engine (dynamic in-half splitting, preallocation, crash-safe resume, retry/stall, link refresh, fault-injection tests)",
+        "status": "pending",
+        "notes": ""
+      },
+      {
+        "id": "D4",
+        "title": "Benchmark 1/4/8/16/32 connections against real download source, tune buffers & HTTP/1.1 vs HTTP/2, set default",
+        "status": "pending",
+        "notes": ""
+      },
+      {
+        "id": "D5",
+        "title": "Implement UIDT (API 34+) + FGS (<34), wake/Wi-Fi locks, battery exemption guide, notifications, reboot recovery, Turbo/Balanced priority",
+        "status": "pending",
+        "notes": ""
+      },
+      {
+        "id": "D6",
+        "title": "Replace download UI (Material 3 dark, Active/Queued/Finished/Failed, detail segment map & per-connection view, queue/speed/Wi-Fi/SAF settings, screenshot tests)",
+        "status": "pending",
+        "notes": ""
+      },
+      {
+        "id": "D7",
+        "title": "Publish signed universal + per-ABI APK release and complete final verification report",
+        "status": "pending",
+        "notes": ""
+      }
+    ],
+    "completed": []
   }
 }
