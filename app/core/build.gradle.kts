@@ -9,4 +9,11 @@ dependencies {
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 }
-tasks.test { systemProperty("repo", rootProject.projectDir.parentFile.absolutePath) }
+tasks.test {
+    systemProperty("repo", rootProject.projectDir.parentFile.absolutePath)
+    testLogging {
+        events("passed", "failed", "skipped")
+        showStandardStreams = true
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
