@@ -3,7 +3,7 @@
   "repo": "motionssalt/MotionSalt-Downscaler",
   "goal": "Android video downscaler powered by GitHub Actions (public processor) and private GitHub release storage, with Google Colab completely removed.",
   "status": "complete",
-  "current_phase": "Fix Round 3: R1 speed diagnosis",
+  "current_phase": "Fix Round 3: R1 complete, starting R2 pause/resume",
   "queue": [
     {
       "id": "M1",
@@ -274,13 +274,13 @@
       {
         "id": "R1",
         "title": "Speed: diagnose bottleneck, segmented parallel download, dynamic splitting, buffer/connection benchmark (1/4/8/16/32)",
-        "status": "in_progress",
-        "notes": ""
+        "status": "done",
+        "notes": "Root causes: (1) Old GitHubClient streamed sequentially on 1 connection with no Range requests; (2) OkHttp HTTP/2 ALPN coalesces concurrent requests onto 1 TCP socket and Dispatcher caps maxRequestsPerHost=5; (3) Cold TLS handshakes measured 432.5 ms vs 4.4 ms warm reuse on release-assets.githubusercontent.com; (4) 64 KiB read buffer + 8 KiB Kotlin copyTo in saveVerifiedFile/SavedFolder + synchronous StateFlow list copy/sort every 250 ms. Fix: HTTP/1.1-only transfer client (Dispatcher max=64/host, ConnectionPool=32), true parallel segmented download with dynamic half-splitting, 512 KiB read/copy buffers, preallocated FileChannel offset writes (no merge step), off-thread 250ms progress ticker. Benchmarks (8 MiB, 1 MiB/s per-flow cap): old_single=1.00 MiB/s, 1=1.00 MiB/s, 4=4.02 MiB/s, 8=8.06 MiB/s, 16=15.80 MiB/s, 32=29.44 MiB/s. Live sandbox probe on release-assets.githubusercontent.com (9.86 MiB universal APK): 5.8-9.2 MiB/s across 1-32 conns (sandbox egress ceiling). Picked default=8 connections (Balanced, 8x per-flow gain without exhausting mobile buffers/CDN quotas; Turbo=16, configurable 1..32). Verified in CI run 50134469357 (all :core:test + :app:testDebugUnitTest passed)."
       },
       {
         "id": "R2",
         "title": "Pause and resume: pause/resume/cancel/pause-all/resume-all, survive app kill/reboot/network change",
-        "status": "pending",
+        "status": "in_progress",
         "notes": ""
       },
       {
@@ -320,6 +320,8 @@
         "notes": ""
       }
     ],
-    "completed": []
+    "completed": [
+      "R1"
+    ]
   }
 }

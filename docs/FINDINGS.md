@@ -287,3 +287,21 @@ Verified current code in `main` (`121cd6a`) against `fix_round_2` and user-repor
 6. **ZIP (`R5`):** `JobConfig.packageZip`, `outputs.zip` generation in `actions/pipeline.py`, and ZIP download UI in `NewJobScreen.kt` / `HomeScreen.kt` are still present.
 7. **Select & Download (`R6`):** `HomeScreen.kt` has partial checkboxes for >1 single output only (excludes split packages, has no Select All/Deselect All/total size, and launches concurrent `downloadAsset` coroutines instead of sequential per-item queueing).
 8. **Bulk Project Delete (`R8`):** `ActionsRepository.deleteRemoteJob` handles single-job remote deletion (`release`, `tag`, `jobs/<id>.json`, `state/<id>.json`, `state/<id>.prev.json`) only; it does not cancel active downloads/notifications or remove partial files, and `HomeScreen.kt` has no multi-select deletion mode.
+
+### R1: Speed Diagnosis, Implementation & Benchmark Results (2026-12-17)
+- **Root Causes:**
+  1. `GitHubClient.downloadProcessingAsset` and `downloadPublicDirect` used a single HTTP connection without `Range` headers, capping throughput at a single TCP flow's `cwnd/RTT` or per-connection rate limit.
+  2. Live probe on `release-assets.githubusercontent.com` (`MotionSalt-Downscaler-1.0.41-universal.apk`, 9.86 MiB): `302` redirect in `272.9 ms`, cold TLS + `Range: bytes=0-0` in `432.5 ms` vs warm reused keep-alive `Range: bytes=1-1` in `4.4 ms` (`98x` faster). On the AI Studio sandbox network itself, warm connections plateaued at `4.4–9.2 MiB/s` (container network ceiling).
+  3. OkHttp's default `HTTP_2` ALPN coalesces parallel streams onto 1 TCP socket and default `Dispatcher` limits `maxRequestsPerHost = 5`.
+  4. `GitHubClient` used `64 KiB` buffers + synchronous `_state.update` list-copy+sort on every 250ms read tick, and `saveVerifiedFile` / `SavedFolder` used Kotlin's default `8 KiB` `copyTo` buffer.
+- **Fix (`wip` -> `main`):**
+  - Added `:core/dl` engine: `HttpClientFactory` (`Protocol.HTTP_1_1` for true separate TCP sockets, `Dispatcher(64/64)`, `ConnectionPool(32, 5m)`), `LinkProber`, `SegmentAllocator` (preallocated `RandomAccessFile`, lock-free `FileChannel.write` at exact byte offsets with zero merge step, dynamic half-splitting `minSplitBytes = 512 KiB`), `SegmentedDownloader` (`512 KiB` buffered reads, off-thread `250 ms` sliding-window progress ticker).
+  - Upgraded `SavedFolder` and `ActionsRepository.saveVerifiedFile` copy buffer from `8 KiB` to `512 KiB`.
+- **CI Benchmark (`SegmentedDownloaderBenchmarkTest`, run `50134469357`, 8 MiB payload @ 1 MiB/s per-connection cap):**
+  - `old_single`: `1.00 MiB/s` (`7.976s`)
+  - `conns= 1`: `1.00 MiB/s` (`8.009s`), `tcp_sockets=1`, `http_reqs=2`
+  - `conns= 4`: `4.02 MiB/s` (`1.989s`), `tcp_sockets=3`, `http_reqs=5`
+  - `conns= 8`: `8.06 MiB/s` (`0.992s`), `tcp_sockets=4`, `http_reqs=9`
+  - `conns=16`: `15.80 MiB/s` (`0.506s`), `tcp_sockets=8`, `http_reqs=17`
+  - `conns=32`: `29.44 MiB/s` (`0.272s`), `tcp_sockets=16`, `http_reqs=33`
+- **Default chosen:** `8` connections (8× per-flow speedup, ~4 MiB buffer footprint, low risk of mobile/CDN `429`), with `16` for Turbo mode and `1/4/8/16/32` configurable.
