@@ -47,6 +47,10 @@ import com.motionsalt.core.dl.SegmentedDownloader
 import com.motionsalt.downscaler.MainActivity
 import com.motionsalt.downscaler.R
 import com.motionsalt.downscaler.dl.Destinations
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.map
+import com.motionsalt.downscaler.dl.DownloadHost
+import com.motionsalt.downscaler.dl.DownloadNotifications
 import com.motionsalt.downscaler.dl.SavedFolder
 import java.io.File
 import java.io.IOException
@@ -130,6 +134,7 @@ object ActionsRepository {
         metadataStore = DownloadMetadataStore(File(ctx.filesDir, "dl_store"))
         creds = SecureCredentialStore(ctx)
         ensureNotificationChannel(ctx)
+        startNotificationSupervisor()
 
         val hasPat = creds.hasPat()
         val conn = if (hasPat) prefs.connection else null
@@ -165,6 +170,7 @@ object ActionsRepository {
             } else base
         }.sortedByDescending { it.updatedAtMs }
         registerNetworkCallback(ctx)
+        DownloadNotifications.ensureChannels(ctx)
         _state.value = ActionsUiState(
             initialized = true,
             hasPat = hasPat,
@@ -181,6 +187,50 @@ object ActionsRepository {
             startPolling()
             scope.launch { syncHistory(showSpinner = false) }
         }
+    }
+
+    private var notifJob: Job? = null
+    private var lastDownloadStates: Map<String, DownloadItemState> = emptyMap()
+
+    private fun startNotificationSupervisor() {
+        if (notifJob?.isActive == true) return
+        lastDownloadStates = _state.value.downloads.associate { it.id to it.state }
+        notifJob = scope.launch {
+            _state.map { it.downloads }.conflate().collect { items ->
+                runCatching { handleDownloadNotifications(items) }
+                delay(600)
+            }
+        }
+    }
+
+    /** Re-evaluates the persistent notification right now (used after notification button taps). */
+    fun refreshDownloadNotification() {
+        runCatching { handleDownloadNotifications(_state.value.downloads) }
+    }
+
+    private fun handleDownloadNotifications(items: List<DownloadItem>) {
+        val ctx = appContext ?: return
+        val previous = lastDownloadStates
+        items.forEach { it0 ->
+            val before = previous[it0.id]
+            if (before != null && before != it0.state) {
+                if (it0.state == DownloadItemState.Done) DownloadNotifications.notifyDone(ctx, it0)
+                if (it0.state == DownloadItemState.Failed) DownloadNotifications.notifyFailed(ctx, it0)
+            }
+        }
+        lastDownloadStates = items.associate { it.id to it.state }
+        val n = DownloadNotifications.buildProgress(ctx, items)
+        if (n == null) {
+            DownloadNotifications.clearProgress(ctx)
+            return
+        }
+        if (DownloadNotifications.needsHost(items)) DownloadHost.ensureRunning(ctx)
+        DownloadNotifications.postProgress(ctx, n)
+    }
+
+    @androidx.annotation.VisibleForTesting
+    fun seedDownloadsForTest(items: List<DownloadItem>) {
+        items.forEach { upsertDownload(it, persist = false) }
     }
 
     private fun ensureNotificationChannel(ctx: Context) {
@@ -1172,7 +1222,6 @@ object ActionsRepository {
                     ),
                 )
                 log("INFO", "Downloaded, verified, and reassembled ${pkg.displayName} (${manifest.parts.size} parts).")
-                notifyUser("Reassembled ${pkg.displayName}", "Saved to $displayPath", openDownloads = true)
             } catch (t: Throwable) {
                 val paused = t is PauseSignalException || activeControlHandles[id]?.paused?.get() == true
                 val cancelled = !paused && (cancelFlag.get() || t is CancellationException)
@@ -1282,7 +1331,6 @@ object ActionsRepository {
                             ),
                         )
                         log("INFO", "Downloaded and verified $saveName (${ActionsFormat.formatBytes(asset.sizeBytes)}).")
-                        notifyUser("Downloaded $saveName", "Saved to $displayPath", openDownloads = true)
                     }
                     is DownloadOutcome.Cancelled -> {
                         upsertDownload(initial.copy(state = DownloadItemState.Cancelled, speedBps = 0L, updatedAtMs = System.currentTimeMillis()))

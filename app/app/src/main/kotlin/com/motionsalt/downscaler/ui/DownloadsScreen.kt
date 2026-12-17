@@ -16,6 +16,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +57,7 @@ fun DownloadsScreen(state: ActionsUiState) {
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item { NotificationAccessBanner() }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -273,5 +275,41 @@ private fun DownloadRowCard(item: DownloadItem) {
                 Text("Retry")
             }
         }
+    }
+}
+
+/** Shows when notifications are blocked: asks on Android 13+, then explains how to enable them. */
+@Composable
+private fun NotificationAccessBanner() {
+    val ctx = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) tick++ }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    val enabled = remember(tick) { androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled() }
+    if (enabled) return
+    fun openSettings() {
+        val i = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { ctx.startActivity(i) }
+    }
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted -> tick++; if (!granted) openSettings() }
+    TonalCard {
+        Text("Notifications are off", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Turn them on to see download progress, speed and Pause / Cancel buttons while the app is closed. " +
+                "If the system dialog does not appear: Settings > Apps > MotionSalt Downscaler > Notifications.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(onClick = {
+            if (android.os.Build.VERSION.SDK_INT >= 33) launcher.launch(android.Manifest.permission.POST_NOTIFICATIONS) else openSettings()
+        }) { Text("Enable notifications") }
     }
 }
