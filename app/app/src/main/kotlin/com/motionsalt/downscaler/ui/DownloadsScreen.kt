@@ -42,7 +42,9 @@ import java.util.Locale
 fun DownloadsScreen(state: ActionsUiState) {
     val ctx = LocalContext.current
     val folderLabel = remember(state.downloads.size) { Destinations.label(ctx) }
-    val hasFinished = state.downloads.any { it.state != DownloadItemState.Downloading && it.state != DownloadItemState.Queued }
+    val hasFinished = state.downloads.any { !it.isActiveOrPaused }
+    val hasPausable = state.downloads.any { it.state == DownloadItemState.Downloading || it.state == DownloadItemState.Queued || it.state == DownloadItemState.WaitingForNetwork }
+    val hasResumable = state.downloads.any { it.state == DownloadItemState.Paused || it.state == DownloadItemState.WaitingForNetwork }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -61,6 +63,16 @@ fun DownloadsScreen(state: ActionsUiState) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (hasPausable) {
+                    TextButton(onClick = { ActionsRepository.pauseAllDownloads() }) {
+                        Text("Pause all")
+                    }
+                }
+                if (hasResumable) {
+                    TextButton(onClick = { ActionsRepository.resumeAllDownloads() }) {
+                        Text("Resume all")
+                    }
                 }
                 if (hasFinished) {
                     TextButton(onClick = { ActionsRepository.clearFinishedDownloads() }) {
@@ -101,8 +113,8 @@ private fun DownloadRowCard(item: DownloadItem) {
         ) {
             val (icon, tint) = when (item.state) {
                 DownloadItemState.Done -> MsIcons.CheckCircle to Ms.colors.success
-                DownloadItemState.Failed -> MsIcons.Error to MaterialTheme.colorScheme.error
-                DownloadItemState.Cancelled -> MsIcons.Warning to Ms.colors.warning
+                DownloadItemState.Failed, DownloadItemState.LinkExpired -> MsIcons.Error to MaterialTheme.colorScheme.error
+                DownloadItemState.Cancelled, DownloadItemState.Paused, DownloadItemState.WaitingForNetwork -> MsIcons.Warning to Ms.colors.warning
                 else -> MsIcons.Download to MaterialTheme.colorScheme.primary
             }
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
@@ -113,7 +125,15 @@ private fun DownloadRowCard(item: DownloadItem) {
                     DownloadItemState.Downloading -> buildString {
                         append(String.format(Locale.US, "%.0f%%", item.progress * 100f))
                         if (item.speedBps > 0L) append(" · ${ActionsFormat.formatSpeed(item.speedBps)}")
+                        item.etaSeconds?.let { append(" · ETA ${ActionsFormat.formatEta(it)}") }
+                        if (item.activeConnections > 0) append(" · ${item.activeConnections} conn")
                     }
+                    DownloadItemState.Paused -> buildString {
+                        append("Paused · ${String.format(Locale.US, "%.0f%%", item.progress * 100f)}")
+                        if (!item.supportsRanges) append(" · No resume support")
+                    }
+                    DownloadItemState.WaitingForNetwork -> "Waiting for network · ${String.format(Locale.US, "%.0f%%", item.progress * 100f)}"
+                    DownloadItemState.LinkExpired -> item.error ?: "Link expired"
                     DownloadItemState.Done -> "Saved to ${item.savedDisplayPath ?: "device"}"
                     DownloadItemState.Cancelled -> "Cancelled"
                     DownloadItemState.Failed -> item.error ?: "Download failed"
@@ -135,8 +155,30 @@ private fun DownloadRowCard(item: DownloadItem) {
                 style = MsMonoSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) {
-                Text("Cancel")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { ActionsRepository.pauseDownload(item.id) }) {
+                    Text("Pause")
+                }
+                OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) {
+                    Text("Cancel")
+                }
+            }
+        } else if (item.state == DownloadItemState.Paused || item.state == DownloadItemState.WaitingForNetwork || item.state == DownloadItemState.Queued) {
+            LinearProgressIndicator(progress = { item.progress }, modifier = Modifier.fillMaxWidth())
+            Text(
+                "${ActionsFormat.formatBytes(item.downloadedBytes)} / ${ActionsFormat.formatBytes(item.sizeBytes)}",
+                style = MsMonoSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (item.state != DownloadItemState.Queued) {
+                    Button(onClick = { ActionsRepository.resumeDownload(item.id) }) {
+                        Text("Resume")
+                    }
+                }
+                OutlinedButton(onClick = { ActionsRepository.cancelDownload(item.id) }) {
+                    Text("Cancel")
+                }
             }
         } else if (item.state == DownloadItemState.Done) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

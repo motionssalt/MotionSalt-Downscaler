@@ -3,6 +3,8 @@ package com.motionsalt.core
 import java.net.URI
 import java.security.MessageDigest
 import java.util.Locale
+import com.motionsalt.core.dl.DownloadMetadata
+import com.motionsalt.core.dl.SegmentState
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -641,7 +643,16 @@ data class JobRecord(
     }
 }
 
-enum class DownloadItemState { Queued, Downloading, Done, Failed, Cancelled }
+enum class DownloadItemState {
+    Queued,
+    Downloading,
+    Paused,
+    WaitingForNetwork,
+    LinkExpired,
+    Done,
+    Failed,
+    Cancelled,
+}
 
 data class DownloadItem(
     val id: String,
@@ -654,6 +665,16 @@ data class DownloadItem(
     val state: DownloadItemState = DownloadItemState.Queued,
     val downloadedBytes: Long = 0L,
     val speedBps: Long = 0L,
+    val etaSeconds: Long? = null,
+    val activeConnections: Int = 0,
+    val maxConnections: Int = DownloadMetadata.DEFAULT_CONNECTIONS,
+    val supportsRanges: Boolean = true,
+    val segments: List<SegmentState> = emptyList(),
+    val needsUserLinkUpdate: Boolean = false,
+    val queueOrder: Long = 0L,
+    val isSubtitle: Boolean = false,
+    val parentVideoId: String? = null,
+    val relPath: String = saveName,
     val savedUri: String? = null,
     val savedDisplayPath: String? = null,
     val error: String? = null,
@@ -663,16 +684,30 @@ data class DownloadItem(
     val progress: Float
         get() = if (sizeBytes > 0L) (downloadedBytes.toDouble() / sizeBytes.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
 
+    val isActiveOrPaused: Boolean
+        get() = state == DownloadItemState.Downloading ||
+            state == DownloadItemState.Queued ||
+            state == DownloadItemState.Paused ||
+            state == DownloadItemState.WaitingForNetwork ||
+            state == DownloadItemState.LinkExpired
+
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
         .put("job_id", jobId)
         .put("asset_id", assetId)
         .put("asset_name", assetName)
         .put("save_name", saveName)
+        .put("rel_path", relPath)
         .put("size_bytes", sizeBytes)
         .putOpt("digest", digest)
-        .put("state", if (state == DownloadItemState.Downloading) DownloadItemState.Cancelled.name else state.name)
+        .put("state", if (state == DownloadItemState.Downloading) DownloadItemState.Paused.name else state.name)
         .put("downloaded_bytes", downloadedBytes)
+        .put("max_connections", maxConnections)
+        .put("supports_ranges", supportsRanges)
+        .put("needs_user_link_update", needsUserLinkUpdate)
+        .put("queue_order", queueOrder)
+        .put("is_subtitle", isSubtitle)
+        .putOpt("parent_video_id", parentVideoId)
         .putOpt("saved_uri", savedUri)
         .putOpt("saved_path", savedDisplayPath)
         .putOpt("error", error)
@@ -682,16 +717,26 @@ data class DownloadItem(
     companion object {
         fun fromJson(j: JSONObject): DownloadItem? {
             val id = j.optString("id").takeIf { it.isNotBlank() } ?: return null
+            val rawState = runCatching { DownloadItemState.valueOf(j.optString("state")) }.getOrDefault(DownloadItemState.Paused)
+            val restoredState = if (rawState == DownloadItemState.Downloading) DownloadItemState.Paused else rawState
+            val saveName = j.optString("save_name")
             return DownloadItem(
                 id = id,
                 jobId = j.optString("job_id"),
                 assetId = j.optLong("asset_id", 0L),
                 assetName = j.optString("asset_name"),
-                saveName = j.optString("save_name"),
+                saveName = saveName,
+                relPath = j.optString("rel_path").ifBlank { saveName },
                 sizeBytes = j.optLong("size_bytes", 0L),
                 digest = j.optString("digest").takeIf { it.isNotBlank() && !j.isNull("digest") },
-                state = runCatching { DownloadItemState.valueOf(j.optString("state")) }.getOrDefault(DownloadItemState.Failed),
+                state = restoredState,
                 downloadedBytes = j.optLong("downloaded_bytes", 0L),
+                maxConnections = j.optInt("max_connections", DownloadMetadata.DEFAULT_CONNECTIONS),
+                supportsRanges = j.optBoolean("supports_ranges", true),
+                needsUserLinkUpdate = j.optBoolean("needs_user_link_update", false),
+                queueOrder = j.optLong("queue_order", 0L),
+                isSubtitle = j.optBoolean("is_subtitle", false),
+                parentVideoId = j.optString("parent_video_id").takeIf { it.isNotBlank() && !j.isNull("parent_video_id") },
                 savedUri = j.optString("saved_uri").takeIf { it.isNotBlank() && !j.isNull("saved_uri") },
                 savedDisplayPath = j.optString("saved_path").takeIf { it.isNotBlank() && !j.isNull("saved_path") },
                 error = j.optString("error").takeIf { it.isNotBlank() && !j.isNull("error") },
