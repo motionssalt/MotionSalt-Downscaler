@@ -84,7 +84,7 @@ class DownloadFlowEndToEndTest {
         ).savePat("github_pat_TEST_E2E_12345")
     }
 
-    private fun waitUntil(timeoutMs: Long = 20_000L, cond: () -> Boolean): Boolean {
+    private fun waitUntil(timeoutMs: Long = 30_000L, cond: () -> Boolean): Boolean {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -147,24 +147,25 @@ class DownloadFlowEndToEndTest {
                     val start = spec.getOrNull(0)?.toIntOrNull() ?: 0
                     val end = spec.getOrNull(1)?.toIntOrNull()?.coerceAtMost(bytes.size - 1) ?: (bytes.size - 1)
 
-                    if (id == "101" && v1Slow.get() && range != "bytes=0-0") {
-                        Thread.sleep(60)
-                    }
                     if (id == "201" && v2DropNetwork.get() && start >= bytes.size / 3) {
                         return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
                     }
                     if (id == "301" && v3Expired.get() && start >= bytes.size / 3) {
                         return MockResponse().setResponseCode(403).setBody("Expired SAS token")
                     }
-                    if (id == "399" && v3FreshSlow.get() && range != "bytes=0-0") {
-                        Thread.sleep(80)
-                    }
-                    return MockResponse()
+                    val resp = MockResponse()
                         .setResponseCode(206)
                         .addHeader("Accept-Ranges", "bytes")
                         .addHeader("ETag", "\"etag-e2e-$id\"")
                         .addHeader("Content-Range", "bytes $start-$end/${bytes.size}")
                         .setBody(Buffer().write(bytes, start, end - start + 1))
+                    if (id == "101" && v1Slow.get() && start > 0) {
+                        resp.throttleBody(32L * 1024L, 120L, TimeUnit.MILLISECONDS)
+                    }
+                    if (id == "399" && v3FreshSlow.get() && start > 0) {
+                        resp.throttleBody(32L * 1024L, 150L, TimeUnit.MILLISECONDS)
+                    }
+                    return resp
                 }
                 if (path.contains("/releases")) return MockResponse().setResponseCode(200).setBody("[]")
                 if (path.contains("/actions/runs")) return MockResponse().setResponseCode(200).setBody("""{"workflow_runs":[]}""")

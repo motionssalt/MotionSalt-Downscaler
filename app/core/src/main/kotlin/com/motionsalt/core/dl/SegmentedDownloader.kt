@@ -527,7 +527,7 @@ class SegmentedDownloader(
                             throw TransientHttpException(code, "Server busy (HTTP $code)")
                         }
                         if (code !in 200..299) {
-                            throw IOException("Unexpected HTTP $code for segment ${seg.index}")
+                            throw HttpStatusException(code, "Unexpected HTTP $code for segment ${seg.index}")
                         }
                         if (allocator.supportsRanges && code == 200 && startOffset > 0L) {
                             throw LinkChangedException("Server ignored Range header (returned 200 instead of 206)")

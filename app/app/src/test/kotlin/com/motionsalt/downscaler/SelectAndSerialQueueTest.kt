@@ -200,7 +200,7 @@ class SelectAndSerialQueueTest {
     @Test
     fun `failure and expired link do not block remaining queued items and queue survives restart`() {
         val v1 = Random(11).nextBytes(1024 * 1024)
-        val v2 = Random(12).nextBytes(600 * 1024)
+        val v2 = Random(12).nextBytes(1200 * 1024)
         val v3 = Random(13).nextBytes(600 * 1024)
 
         val server = MockWebServer()

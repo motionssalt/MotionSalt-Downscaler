@@ -38,7 +38,7 @@ class LinkProber(
                 return url
             }
             if (res.code != 302 && res.code != 301 && res.code != 307 && res.code != 308) {
-                throw IOException("Unexpected GitHub asset status HTTP ${res.code}")
+                throw HttpStatusException(res.code, "Unexpected GitHub asset status HTTP ${res.code}")
             }
             val loc = res.header("Location") ?: throw IOException("Missing redirect location for asset")
             val parsed = loc.toHttpUrl()
@@ -77,7 +77,7 @@ class LinkProber(
                 return probeHead(parsed.toString())
             }
             if (code !in 200..299) {
-                throw IOException("HTTP $code while probing link")
+                throw HttpStatusException(code, "HTTP $code while probing link")
             }
             val contentType = res.header("Content-Type")?.lowercase()
             val etag = res.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }

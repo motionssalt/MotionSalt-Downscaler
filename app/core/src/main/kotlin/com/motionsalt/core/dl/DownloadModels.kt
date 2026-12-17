@@ -210,6 +210,7 @@ data class DownloadMetadata(
 }
 
 class LinkExpiredException(val httpCode: Int?, message: String) : Exception(message)
+class HttpStatusException(val httpCode: Int, message: String) : Exception(message)
 class LinkChangedException(message: String) : Exception(message)
 class DownloadPausedException : Exception("Download paused")
 class DownloadCancelledException : Exception("Download cancelled")
