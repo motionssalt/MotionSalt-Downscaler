@@ -79,14 +79,13 @@ class NoZipIndividualDeliveryTest {
         val full = part1 + part2
         fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
         val manifest = SplitManifest(
-            version = 1,
             originalName = "Movie.mkv",
-            totalBytes = full.size.toLong(),
-            totalSha256 = sha(full),
-            partSizeBytes = 5L,
+            originalSize = full.size.toLong(),
+            originalSha256 = sha(full),
+            partSize = 5L,
             parts = listOf(
-                SplitPart(1, "movie.mkv.part001", part1.size.toLong(), sha(part1)),
-                SplitPart(2, "movie.mkv.part002", part2.size.toLong(), sha(part2)),
+                SplitPart("movie.mkv.part001", part1.size.toLong(), sha(part1)),
+                SplitPart("movie.mkv.part002", part2.size.toLong(), sha(part2)),
             ),
         )
         val out = File(tmp.newFolder("out"), "Movie.mkv")
