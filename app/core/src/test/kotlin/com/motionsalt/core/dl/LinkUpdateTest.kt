@@ -74,7 +74,7 @@ class LinkUpdateTest {
                 if (path.startsWith("/dying") && start >= size / 2) {
                     return MockResponse().setResponseCode(403).setBody("expired").setHeadersDelay(1500, TimeUnit.MILLISECONDS)
                 }
-                if (path.startsWith("/fresh") && phase2.get() == 1 && !(start == 0 && end == 0)) ranges.add(start to end)
+                if (path.startsWith("/fresh") && phase2.get() == 1 && end - start + 1 > 8192) ranges.add(start to end)
                 return MockResponse().setResponseCode(206)
                     .addHeader("Accept-Ranges", "bytes").addHeader("ETag", "\"same\"")
                     .addHeader("Content-Range", "bytes $start-$end/$size")

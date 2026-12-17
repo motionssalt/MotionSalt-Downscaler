@@ -25,7 +25,7 @@ object DownloadHost {
                     val info = JobInfo.Builder(JOB_ID, ComponentName(ctx, DownloadJobService::class.java))
                         .setUserInitiated(true)
                         .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                        .setEstimatedNetworkBytes(JobInfo.NETWORK_BYTES_UNKNOWN, 0L)
+                        .setEstimatedNetworkBytes(-1L, 0L)
                         .build()
                     js.schedule(info) == JobScheduler.RESULT_SUCCESS
                 }
