@@ -141,8 +141,10 @@ class SelectAndSerialQueueTest {
                         activeAssetIds.add(assetId)
                         val cur = activeAssetIds.size
                         maxConcurrentAssets.updateAndGet { prev -> maxOf(prev, cur) }
-                        if (cdnOrder.lastOrNull() != assetId) {
-                            cdnOrder.add(assetId)
+                        synchronized(cdnOrder) {
+                            if (cdnOrder.lastOrNull() != assetId) {
+                                cdnOrder.add(assetId)
+                            }
                         }
                         if (range.startsWith("bytes=")) {
                             rangedAssets.add(assetId)

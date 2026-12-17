@@ -148,7 +148,7 @@ class DownloadFlowEndToEndTest {
                     val end = spec.getOrNull(1)?.toIntOrNull()?.coerceAtMost(bytes.size - 1) ?: (bytes.size - 1)
 
                     if (id == "201" && v2DropNetwork.get() && start >= bytes.size / 3) {
-                        return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
+                        return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
                     }
                     if (id == "301" && v3Expired.get() && start >= bytes.size / 3) {
                         return MockResponse().setResponseCode(403).setBody("Expired SAS token")
